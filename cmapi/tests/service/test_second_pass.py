@@ -524,10 +524,10 @@ def test_the_baseline_an_owner_needs_is_a_command(tmp_path, args):
     # #1099: each created object's Update entry handed to its Apply entry, then every document applied server-side, in order.
     assert (state / "handed").read_text().split() == [f"{d['kind']}.{d['metadata']['name']}" for d in docs + issuer_docs]
     assert calls.count("oc apply --server-side --field-manager=kubectl -f -") == len(docs + issuer_docs)
-    # #724: the binding the earlier baseline shipped goes after its replacement is applied, and nothing else is deleted.
-    deletes = [line for line in calls.splitlines() if line.startswith("oc delete")]
-    assert deletes == ["oc delete clusterrolebinding cmapi-reader-monitoring --ignore-not-found"]
-    assert calls.index("oc create --field-manager=kubectl") < calls.index(deletes[0])
+    # #724, #1044: the binding the earlier baseline shipped is looked for after its replacement is applied, and goes only by its
+    # receipt (deploy/tests/crc-scripts-test.sh has the cases). None is there, so nothing is deleted, by name or otherwise.
+    assert [line for line in calls.splitlines() if line.startswith("oc delete")] == []
+    assert calls.index("oc create --field-manager=kubectl") < calls.index("oc get clusterrolebinding cmapi-reader-monitoring --ignore-not-found")
     assert "get secret cmapi-reader-token" not in calls
     assert token not in calls + r.stdout + r.stderr
     # #895: the token issuer's import beside the reader's (docs/02, "The token issuer"), after its RBAC, created at its first write.

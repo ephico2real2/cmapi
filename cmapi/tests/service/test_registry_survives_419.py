@@ -313,3 +313,14 @@ def test_a_secret_with_a_malformed_metadata_field_never_stops_the_pass(tmp_path:
     finally:
         reg.stop()
     assert reg.clusters["GOOD"].status == "connected"
+
+
+def test_import_error_does_not_log_secret_source(tmp_path):
+    from unittest.mock import patch
+    from cmapi.core.registry import DirImportSource
+
+    (tmp_path / "broken.yaml").write_text("[private-import-value}")
+    reg = ClusterRegistry({}, DirImportSource(tmp_path))
+    with patch("cmapi.core.registry.log") as log:
+        reg.refresh()
+    log.warning.assert_called_once_with("imports_list_failed", error_type="ParserError")

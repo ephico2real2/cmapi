@@ -51,7 +51,7 @@ Each KPI is measured for one instance. A ratio is a number from 0 to 1. A value 
 | Rebuild recovery (cluster bootstrap to Synced and Healthy, under 1 h) | The owner, 2026-11-13: "i don't think we should be measuring rebuilding a cluster in under 1 hour. this is not our place." A cluster rebuild is the platform team's work, not cmapi's. No code, test or dashboard had it |
 | Docs coverage (documented routes divided by routes, 100%) | It is a gate, not a measurement. An undocumented route stops the service at startup (`check_documented`), so the value is 100% or the service does not run. Nobody acts on the number |
 | Stability (restarts and OOM kills in a week) | It is an alert, not a KPI. `CmapiPodRestarting` is shipped, and the count comes from kube-state-metrics, not from cmapi. The System resources dashboard shows it |
-| Event-loop health (lag p99) | It is an alert, not a KPI. `CmapiEventLoopBlocked` is designed, and the probe is not built. Latency of the API is its symptom for a caller |
+| Event-loop health (lag p99) | It is an alert, not a KPI. `CmapiEventLoopBlocked` is designed, and the metric is not built (#1061); since #1127 the API's `/livez` reads an event-loop heartbeat, which is not a lag figure. Latency of the API is its symptom for a caller |
 | Validation reject rate (`docs/02` only) | `docs/02` said "Tracked, not targeted". It stays a panel of the Change flow dashboard (`cmapi_validation_failures_total{source}`), and nobody acts on it as a KPI |
 | "Lead time p90 (all)" in the API | The API mixed auto-approved and approved requests in one figure. Their targets differ by a factor of about 100, so the mix answered no question. The API now gives the two figures |
 

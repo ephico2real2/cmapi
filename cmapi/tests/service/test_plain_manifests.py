@@ -765,7 +765,7 @@ def rollback_missing(text, objects):
 
 
 def test_crc_rollback_names_every_object_the_run_creates():
-    """deploy/crc-rollback.sh deletes by name from a fixed list, so an object added to the manifests and not to the list would stay behind on a shared cluster, with nothing to say so."""
+    """deploy/crc-rollback.sh deletes from a fixed list, each object by its receipt (#1044), so an object added to the manifests and not to the list would stay behind on a shared cluster, with nothing to say so."""
     assert rollback_missing((ROOT / "deploy/crc-rollback.sh").read_text(), [*docs(), *crc_docs()]) == []
 
 

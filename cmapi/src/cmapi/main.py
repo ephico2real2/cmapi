@@ -3,10 +3,12 @@ documented routers, refuses to start with an undocumented route, serves /docs, /
 from __future__ import annotations
 
 import asyncio
+import gc
 import html
 import json
 import os
 import threading
+import traceback
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Mapping
@@ -43,6 +45,7 @@ from cmapi.core.etag import etag_of, not_modified
 from cmapi.core.http_settings import too_large
 from cmapi.core.component_samples import Sampler
 from cmapi.core.kpi import cgroup_figures, register_collectors
+from cmapi.core.loadshed import LoadSheddingMiddleware
 from cmapi.core.models import NUL_REFUSED, SURROGATE_CODE
 from cmapi.core.problem_docs import problem_html, problems_index_html
 from cmapi.core.observability import api_metrics, configure_logging, instrument, log
@@ -266,6 +269,17 @@ def openapi_document(cfg: InstanceConfig, cluster_environments: Mapping[str, str
     return api_app(cfg, cfg.raw_instance["instance"]["auth"]["issuer"], cluster_environments=cluster_environments)[0].openapi()
 
 
+def release_frames(exc: BaseException) -> None:
+    """Free now what a refusal of FastAPI keeps of its request: the request's body and its decoded document.
+
+    FastAPI raises a body's refusal from a frame that holds it (FastAPI 0.162.2 routing.py:476-499, `validation_error` and
+    `http_error`), so the exception, its traceback and that frame's body form a cycle, which only the garbage collector
+    frees. With its first threshold at CMAPI_GC_YOUNG_THRESHOLD (#1126) that is hundreds of requests later: 800 requests of
+    1 MB that JSON could not read, with no token, held 1.5 GB (docs/reviews/2026-12-18-issue-1126, review F2). Clearing the
+    finished frames of the traceback breaks the cycle; the frame still running is left as it is (traceback.clear_frames)."""
+    traceback.clear_frames(exc.__traceback__)
+
+
 def create_app(s: Settings | None = None, ctx: AppContext | None = None) -> FastAPI:
     s = s or settings()
     configure_logging(s.log_level)
@@ -318,6 +332,9 @@ def create_app(s: Settings | None = None, ctx: AppContext | None = None) -> Fast
                        max_bytes=ctx.cfg.max_request_body_bytes)
     app.add_middleware(UnhandledToProblemMiddleware, problem_response=problem_response)
     app.add_middleware(RefuseNulMiddleware, problem_response=problem_response)
+    # Outside the three above, so a request refused for load costs nothing more; inside the request ID, the access log and
+    # CORS (instrument and the CORS middleware, added below), so its 503 has them as every other answer has (#1126).
+    app.add_middleware(LoadSheddingMiddleware, problem_response=problem_response, limit=s.max_concurrent_requests)
 
     instrument(app)
     # A value of cors.allowedOrigins that is not an origin stops the start here. The CORS middleware is added at the end, when
@@ -347,6 +364,7 @@ def create_app(s: Settings | None = None, ctx: AppContext | None = None) -> Fast
                        for place, message in places]
             if len(errors) >= MAX_VALIDATION_ERRORS:
                 break
+        release_frames(exc)
         return problem_response(validation_failed(errors[:MAX_VALIDATION_ERRORS]))
 
     @app.exception_handler(413)
@@ -421,6 +439,7 @@ def create_app(s: Settings | None = None, ctx: AppContext | None = None) -> Fast
             if isinstance(cause, ClientDisconnect):
                 raise cause
             if isinstance(cause, (ValueError, RecursionError)):
+                release_frames(exc)
                 return problem_response(validation_failed([{"field": "body", "message": "the body cannot be read as JSON",
                                                             "code": "json_invalid"}]))
             if cause is None:
@@ -683,6 +702,9 @@ def _add_servers(app: FastAPI, cfg: InstanceConfig) -> None:
 def run() -> None:
     import uvicorn
     s = settings()
+    # Python's default of 700 new objects made the collector walk the whole watch cache every few list pages (#1126). Why
+    # 100,000 is beside the default in settings.py. Only the first threshold changes; the other two stay Python's.
+    gc.set_threshold(s.gc_young_threshold, *gc.get_threshold()[1:])
     uvicorn.run("cmapi.main:create_app", factory=True, host="0.0.0.0", port=s.bind_port, log_level=s.log_level.lower(),
                 proxy_headers=True, forwarded_allow_ips="*", timeout_graceful_shutdown=20)
 

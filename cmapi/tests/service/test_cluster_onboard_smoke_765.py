@@ -549,7 +549,7 @@ def test_a_workload_list_that_keeps_failing_ends_the_prune_at_its_timeout(smoke_
 def test_the_prune_sends_the_uid_it_read_as_the_deletes_precondition(smoke_world, monkeypatch):
     """The window between the deliverer's read and its delete: the namespace read is the smoke one, and the one there when
     the delete arrives is not. The UID goes with the delete as DeleteOptions.preconditions, so the API server answers 409 and
-    nothing is deleted."""
+    nothing is deleted. The request says so and ends sync_failed, as every refused prune (#1051, #1052)."""
     client, ctx, git, kube, validator, keys = smoke_world
     op_id, smoke = to_the_prune(smoke_world)
     name, delete_id = smoke_name(op_id), smoke["outputs"]["deleteRequestId"]
@@ -560,11 +560,25 @@ def test_the_prune_sends_the_uid_it_read_as_the_deletes_precondition(smoke_world
     real = kube.get_object
     monkeypatch.setattr(kube, "get_object", lambda kind, ns, n: copy.deepcopy(read) if (kind, n) == ("Namespace", name)
                         else real(kind, ns, n))
+    send, conflicts = kube.delete, []
+
+    def record_delete(kind, namespace, target, *, uid=None):
+        # The DELETE is sent and the cluster answers it: the 409 is the API server's, not one the test supplies.
+        try:
+            return send(kind, namespace, target, uid=uid)
+        except KubeError as exc:
+            conflicts.append((kind, namespace, target, uid, exc.status))
+            raise
+
+    monkeypatch.setattr(kube, "delete", record_delete)
     confirm_prune(smoke_world, name)
-    with pytest.raises(KubeError) as refused:
-        drive(ctx)
-    assert refused.value.status == 409 and kube.objects[("Namespace", "", name)] == copied
-    assert request(smoke_world, delete_id)["status"] == "awaiting_prune"
+    drive(ctx)
+    assert conflicts == [("Namespace", None, name, read["metadata"]["uid"], 409)]
+    assert kube.objects[("Namespace", "", name)] == copied
+    refused = request(smoke_world, delete_id)
+    assert refused["status"] == "sync_failed", refused["status"]
+    expected = ("409", "nothing deleted", read["metadata"]["uid"], copied["metadata"]["uid"])
+    assert any(all(part in (e["note"] or "") for part in expected) for e in refused["events"]), refused["events"]
 
 
 @pytest.mark.parametrize("when", ["before-create", "after-create"])

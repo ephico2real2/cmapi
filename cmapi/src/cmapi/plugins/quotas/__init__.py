@@ -5,10 +5,13 @@ PATCH on the namespace is.
 
 Each row carries its usage verdict from the latest daily sweep (capacity/sweep.py, #310), read in one query and joined in
 memory: docs/01, "Rows come from the watch cache joined in memory with the latest verdicts and recommendations; nothing calls
-Thanos and nothing queries the database per row". Recommendations are docs/03's phase 6 and not built."""
+Thanos and nothing queries the database per row". Recommendations are docs/03's phase 6 and not built.
+
+One namespace that cmapi cannot fully read never fails the list: its row names what in `problems`, and the other rows are
+unchanged (#1159, a quantity; #1167, a tier that the catalog no longer has)."""
 from __future__ import annotations
 
-from typing import Annotated, Any, Iterator
+from typing import Annotated, Any, Iterator, Mapping
 
 from fastapi import Depends, Query, Request, Response
 from fastapi.responses import StreamingResponse
@@ -16,6 +19,7 @@ from fastapi.responses import StreamingResponse
 from cmapi import __version__
 from cmapi.capacity.sweep import LEAD_PERMISSION, VerdictRepo, row_verdict, shadow_until
 from cmapi.capacity.verdicts import VERDICTS
+from cmapi.core.clients.kube import WatchCache
 from cmapi.core.context import AppContext
 from cmapi.core.db.repo import AuditRepo, RequestRepo
 from cmapi.core.docs import DocumentedRouter
@@ -24,6 +28,7 @@ from cmapi.core.identity.claims import Identity
 from cmapi.core.listquery import ListQuery, severity
 from cmapi.core.models import (ChangeRequest, LimitRangePatch, LimitRangePut, LimitRangeView, PlanView, QuotaPage, QuotaPatch,
                                QuotaPut, QuotaView, Suggestions)
+from cmapi.core.registry import ClusterState
 from cmapi.core.render.manifests import objects_of, own_limit_range, own_quota
 from cmapi.core.tiers import BEYOND_TIER, TierCatalog, TierError
 from cmapi.plugins.namespaces.reads import READ_PROBLEMS, read_namespace, send_etag
@@ -60,46 +65,105 @@ COLUMNS = ["name", "clusterId", "env", "team", "tier", "cpuUsed", "cpuHard", "me
            "used", "expiresAt", "tierOutdated", "verdict"]
 
 
+def readable_caches(c: AppContext, who: Identity) -> Iterator[tuple[ClusterState, str, WatchCache]]:
+    """(cluster, its environment, its watch cache) of each connected cluster whose environment the caller may read."""
+    for st in c.registry.connected():
+        env = st.policy.environment if st.policy else None
+        if env is None or not c.cfg.roles.allowed(who, "objects:read", env):
+            continue
+        cache = st.cache                    # once: the registry clears it when the cluster drops, after `connected()` (#402)
+        if cache is None:
+            continue
+        yield st, env, cache
+
+
+def suggest_rows(c: AppContext, who: Identity) -> list[dict[str, Any]]:
+    """What a suggestion is matched on and shows (core/listquery.py, match_rank and Lister.suggest): the name, cluster, team
+    and app of each managed namespace that quota_rows lists.
+
+    Nothing from the database or the quotas (#1126). A suggestion is asked for on each keystroke: two in three calls of the
+    design load. Building the whole quota list for it, with its three database reads, was most of the route's CPU at 5,000
+    namespaces. A tier that tiers.yaml no longer has is no refusal here, as it is none in quota_rows (#1167): a suggestion
+    shows no tier."""
+    rows = []
+    for st, env, cache in readable_caches(c, who):
+        for ns in cache.all("Namespace"):
+            labels = ns["metadata"].get("labels") or {}
+            if labels.get("cmapi.net/managed") != "true":
+                continue
+            rows.append({"name": ns["metadata"]["name"], "clusterId": st.cluster_id, "team": c.cfg.metadata.team_of(labels),
+                         "app": labels.get("cmapi.net/app")})
+    return rows
+
+
+def _tier_outdated(c: AppContext, env: str | None, tier: str | None, tier_hash: str | None) -> tuple[bool, dict | None]:
+    """(tier-outdated, the row's problem) of a tier label. A label that the catalog does not have here, such as a retired
+    tier, is not outdated, as GET .../quota reads it (_tier_facts), and the row names the TierError that resolving the live
+    label gives (#1167). A change of the namespace checks the tier that Git holds (review of PR #1172, F6)."""
+    if not tier or not env:
+        return False, None
+    try:
+        return c.cfg.tiers.is_outdated(env, tier, tier_hash), None
+    except TierError as exc:
+        return False, {"code": exc.code, "detail": exc.detail}
+
+
+def _unread_problem(quota: str, keys: tuple[str, ...]) -> dict[str, str]:
+    """The problem of a quota whose quantities of `keys` cmapi cannot read (#1159): capacity_ledger.py, _list_usage. It names
+    the quota, as a namespace can hold several and the row shows one (review of PR #1172, F3)."""
+    return {"code": "quantity-unreadable",
+            "detail": f"cmapi cannot read {', '.join(keys)} of ResourceQuota {quota}: a quantity does not parse, or used over "
+                      "hard is out of range. `used` leaves it out"}
+
+
+def _pair(used: Mapping[str, Any], hard: Mapping[str, Any], key: str) -> list[str | None]:
+    """[used, hard] of one key, as text: a raw value of another JSON type is shown, as GET .../quota shows it, and does not
+    fail the page (review of PR #1172, F5)."""
+    return [None if v is None else str(v) for v in (used.get(key, "0"), hard.get(key))]
+
+
 def quota_rows(c: AppContext, who: Identity) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     with c.db.session() as s:
         open_map = RequestRepo(s).open_namespaces()
         verdicts = VerdictRepo(s).latest() if c.usage.configured else {}
         first = VerdictRepo(s).first_days() if c.usage.configured else {}
-    for st in c.registry.connected():
-        env = st.policy.environment if st.policy else None
-        if env is None or not c.cfg.roles.allowed(who, "objects:read", env):
-            continue
+    for st, env, cache in readable_caches(c, who):
         # docs/03, "Shadow period": a cluster's verdicts reach teams 30 days after its first sweep; platform leads
         # (reports:read) see them from the first day.
         until = shadow_until(first.get(st.cluster_id), c.analysis.shadow_days)
         hidden = until if until is not None and not c.cfg.roles.allowed(who, LEAD_PERMISSION, env) else None
-        cache = st.cache                    # once: the registry clears it when the cluster drops, after `connected()` (#402)
-        if cache is None:
-            continue
-        quotas = {q["metadata"]["namespace"]: q for q in cache.all("ResourceQuota")
-                  if (q["metadata"].get("labels") or {}).get("cmapi.net/managed") == "true"}
+        # The row shows one managed quota of its namespace, the last that the cache holds; it names every one that cmapi
+        # cannot read, so a second quota never hides it (review of PR #1172, F3).
+        quotas: dict[str, dict[str, Any]] = {}
+        unread: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
+        for q in cache.all("ResourceQuota"):
+            meta = q["metadata"]
+            if (meta.get("labels") or {}).get("cmapi.net/managed") != "true":
+                continue
+            quotas[meta["namespace"]] = q
+            if q.get("_listUnread"):
+                unread.setdefault(meta["namespace"], []).append((meta["name"], q["_listUnread"]))
         for ns in cache.all("Namespace"):
             m = ns["metadata"]
             labels, ann = m.get("labels") or {}, m.get("annotations") or {}
             if labels.get("cmapi.net/managed") != "true":
                 continue
             q = quotas.get(m["name"], {})
-            hard, used = q.get("spec", {}).get("hard", {}), q.get("status", {}).get("used", {})
-
-            usage = q["_listUsage"] if q else 0.0
-            if usage is None:
-                raise ValueError("Invalid ResourceQuota quantity")
+            hard, used = (q.get("spec") or {}).get("hard") or {}, (q.get("status") or {}).get("used") or {}
             tier = labels.get("cmapi.net/tier")
             tier_hash = (q.get("metadata", {}).get("annotations") or {}).get("cmapi.net/tier-hash")
+            outdated, tier_problem = _tier_outdated(c, env, tier, tier_hash)
+            problems = [_unread_problem(name, keys) for name, keys in sorted(unread.get(m["name"], []))]
+            if tier_problem:
+                problems.append(tier_problem)
             rows.append({"name": m["name"], "clusterId": st.cluster_id, "env": labels.get("cmapi.net/env"),
                          "team": c.cfg.metadata.team_of(labels), "app": labels.get("cmapi.net/app"), "tier": tier,
-                         "cpu": [used.get("requests.cpu", "0"), hard.get("requests.cpu")],
-                         "memory": [used.get("requests.memory", "0"), hard.get("requests.memory")],
-                         "pods": [used.get("pods", "0"), hard.get("pods")],
-                         "used": usage,
+                         "cpu": _pair(used, hard, "requests.cpu"), "memory": _pair(used, hard, "requests.memory"),
+                         "pods": _pair(used, hard, "pods"),
+                         "used": q["_listUsage"] if q else 0.0,
                          "expiresAt": ann.get("cmapi.net/expires-at"), "tierHash": tier_hash,
-                         "tierOutdated": bool(tier and env and c.cfg.tiers.is_outdated(env, tier, tier_hash)),
+                         "tierOutdated": outdated, "problems": problems,
                          "openRequest": open_map.get((st.cluster_id, m["name"])),
                          **row_verdict(verdicts.get((st.cluster_id, m["name"])), c.usage.configured, hidden)})
     return rows
@@ -154,10 +218,13 @@ def quotas(q: Text = "", env: Env = None, cluster_id: ClusterFilter = None, team
     verdict from the latest daily sweep, and the attention counts over the current filters."""
     rows = quota_rows(c, who)
     query = _query(q, env, cluster_id, team, tier, sort, limit, cursor, starts_with, state, verdict)
-    page = c.lister.page(_in_state(rows, state), query, facets=FACETS)
-    if state:
-        # The attention counts are over the other filters, not over the chosen state: each chip keeps its number.
-        page["facets"] = {name: sum(1 for r in c.lister.filtered(rows, query) if test(r)) for name, test in FACETS.items()}
+    if not state:
+        return c.lister.page(rows, query, facets=FACETS)
+    # The attention counts are over the other filters, not over the chosen state: each chip keeps its number. The rows of
+    # the other filters are found once for all seven counts (#1126), not once for each.
+    page = c.lister.page(_in_state(rows, state), query)
+    others = c.lister.filtered(rows, query)
+    page["facets"] = {name: sum(1 for r in others if test(r)) for name, test in FACETS.items()}
     return page
 
 
@@ -168,7 +235,7 @@ def suggest(q: str = Query(default="", examples=["pay"],
                            description="The text to match. Fewer than two characters return no match."), who: Identity = Depends(require("objects:read")),
             c: AppContext = Depends(ctx)) -> dict:
     """Up to ten namespaces whose name starts with the text, then contains it, then whose team or app label matches."""
-    return {"items": c.lister.suggest(quota_rows(c, who), q)}
+    return {"items": c.lister.suggest(suggest_rows(c, who), q)}
 
 
 @router.read("/quotas:export", summary="Export the quota list as CSV",

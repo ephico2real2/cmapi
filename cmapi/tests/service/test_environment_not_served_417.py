@@ -51,11 +51,10 @@ def test_every_advertised_status_has_a_producer_and_only_those_metrics(monkeypat
         assert set(STATUSES) == set(produced.values()), "every listed cluster status needs a reachable producer"
         samples = [sample for metric in metrics.collect() for sample in metric.samples]
         assert {sample.labels["status"] for sample in samples} == set(handlers)
-        for expected in handlers.keys() - {"not-imported"}:
+        for expected in handlers:
             series = {sample.labels["status"]: sample.value for sample in samples
                       if sample.labels["cluster_id"] == cid[expected]}
             assert series == {status: int(status == expected) for status in handlers}
-        assert not any(sample.labels["cluster_id"] == cid["not-imported"] for sample in samples)
         for st in reg.clusters.values():
             status = st.status
             if status != "connected":

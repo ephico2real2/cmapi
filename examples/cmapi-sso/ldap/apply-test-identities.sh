@@ -5,7 +5,11 @@
 #
 #   apply-test-identities.sh                         the groups (cmapi-groups.ldif) and the users (test-identities.tsv), with their passwords in Secret cmapi-ldap-test-users
 #   apply-test-identities.sh --remove-old-groups     deletes the ten cmapi-* groups these replace, each by its full dn, and nothing else
-#   apply-test-identities.sh --remove-test-identities   deletes what the first form adds, each by its full dn, and the Secret by name (deploy/crc-rollback.sh)
+#   apply-test-identities.sh --remove-test-identities   deletes the entries the first form adds, each by its full dn (deploy/crc-rollback.sh)
+#
+# The first form records the uid of the Secret it creates (deploy/kind-import/receipts.sh, scope crc). This script never deletes the
+# Secret: deploy/crc-rollback.sh does, by that receipt, after the users are gone (#1153). Run alone, the removal leaves the Secret, and
+# a later first form gives the users the same passwords again.
 #
 # Every form measures the rest of the directory before and after, and fails when it moved. It fails, never warns: this is a server other projects log in through.
 #
@@ -17,6 +21,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 ldap_ns=${LDAP_NAMESPACE:-ldap-testing}
 app_ns=${CMAPI_NAMESPACE:-cmapi}
 secret=cmapi-ldap-test-users
+receipts=$here/../../../deploy/kind-import/receipts.sh
 bind_secret=cmapi-ldap-bind
 table=$here/test-identities.tsv
 groups_ldif=$here/cmapi-groups.ldif
@@ -38,6 +43,9 @@ esac
 OC=${CMAPI_OC:-oc}
 # shellcheck disable=SC2086  # CMAPI_OC may carry --kubeconfig
 oc_() { $OC "$@"; }
+# Every call below that reads, creates or deletes a Secret sends the client's stderr nowhere (2>/dev/null): at -v=8 and above
+# client-go logs request and response bodies there (rest/request.go, logBody), and those are the Secret, whatever the output
+# template keeps (#1044). So a failure says only that the call failed.
 die() { echo "FAIL: $*" >&2; exit 1; }
 
 umask 077
@@ -155,7 +163,7 @@ no_gate_for_tests() { # no_gate_for_tests <measured>. The gate must be readable 
 
 secret_data_path() { printf '{.data.%s}' "$(printf %s "$1" | sed 's/\./\\./g')"; }
 read_secret_key() { # read_secret_key <uid> <file>: a value in a 0600 file, never in a variable that could reach an argument.
-  oc_ get secret "$secret" -n "$app_ns" -o "jsonpath=$(secret_data_path "$1")" </dev/null | base64 -d > "$2"
+  oc_ get secret "$secret" -n "$app_ns" -o "jsonpath=$(secret_data_path "$1")" </dev/null 2>/dev/null | base64 -d > "$2"
   [ -s "$2" ] || die "Secret $secret has no key $1"
 }
 
@@ -248,8 +256,7 @@ remove_new() {
   if [ -s "$tmp/still" ]; then delete_exact < "$tmp/still"; fi
   measure "$tmp/ours" 0 > "$tmp/after"
   same_rest "$tmp/before" "$tmp/after"
-  oc_ delete secret "$secret" -n "$app_ns" --ignore-not-found >/dev/null
-  echo "ok   the test users, the new groups and Secret $secret are gone: $(wc -l < "$tmp/still" | tr -d ' ') entries deleted by this run. Nothing was restored"
+  echo "ok   the test users and the new groups are gone: $(wc -l < "$tmp/still" | tr -d ' ') entries deleted by this run. Nothing was restored. Secret $secret stays: the rollback deletes it by its receipt"
 }
 
 case "$mode" in
@@ -280,9 +287,9 @@ users | while read -r uid number; do echo "$number $(user_dn "$uid")"; done | in
   done
 '
 
-[ -n "$(oc_ get secret "$bind_secret" -n "$app_ns" --ignore-not-found -o name)" ] || die "no Secret $bind_secret in $app_ns: the bind user comes first (apply-bind-user.sh)"
-oc_ get secret "$bind_secret" -n "$app_ns" -o 'jsonpath={.data.password}' | base64 -d > "$tmp/bind-password"
-bind_dn=$(oc_ get secret "$bind_secret" -n "$app_ns" -o 'jsonpath={.data.bindDN}' | base64 -d)
+[ -n "$(oc_ get secret "$bind_secret" -n "$app_ns" --ignore-not-found -o name 2>/dev/null)" ] || die "no Secret $bind_secret in $app_ns: the bind user comes first (apply-bind-user.sh)"
+oc_ get secret "$bind_secret" -n "$app_ns" -o 'jsonpath={.data.password}' 2>/dev/null | base64 -d > "$tmp/bind-password"
+bind_dn=$(oc_ get secret "$bind_secret" -n "$app_ns" -o 'jsonpath={.data.bindDN}' 2>/dev/null | base64 -d)
 if [ ! -s "$tmp/bind-password" ] || [ -z "$bind_dn" ]; then die "Secret $bind_secret has no password or bindDN"; fi
 
 as_bind_prog='
@@ -305,8 +312,10 @@ no_gate_for_tests "$tmp/before"
 
 # ---- the Secret, then the users. In that order: a stop between them leaves a password nobody has used, and a user whose password nobody has would be a stop on every later run.
 pw=$tmp/passwords; mkdir "$pw"
-if [ -n "$(oc_ get secret "$secret" -n "$app_ns" --ignore-not-found -o name)" ]; then
-  keys=$(oc_ get secret "$secret" -n "$app_ns" -o 'go-template={{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}' | LC_ALL=C sort)
+# A failed read is not "absent": it must not lead to new passwords and a create.
+found=$(oc_ get secret "$secret" -n "$app_ns" --ignore-not-found -o name 2>/dev/null) || die "cannot read Secret $secret (the client's message is withheld): nothing written"
+if [ -n "$found" ]; then
+  keys=$(oc_ get secret "$secret" -n "$app_ns" -o 'go-template={{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}' 2>/dev/null | LC_ALL=C sort)
   want=$(users | while read -r uid _; do echo "$uid"; done | LC_ALL=C sort)
   [ "$keys" = "$want" ] || die "Secret $secret does not hold exactly one key per test user: nothing written"
   users | while read -r uid _; do read_secret_key "$uid" "$pw/$uid"; done
@@ -320,8 +329,10 @@ else
     [ -s "$pw/$uid" ] || die "openssl gave no password for $uid: nothing written"
   done
   rm -f "$tmp/generated"
-  oc_ create secret generic "$secret" -n "$app_ns" --from-file="$pw" >/dev/null
-  echo "ok   Secret $secret: created, $(user_count) keys"
+  uid=$(oc_ create secret generic "$secret" -n "$app_ns" --from-file="$pw" -o 'jsonpath={.metadata.uid}' 2>/dev/null) ||
+    die "Secret $secret could not be created (the client's message is withheld)"
+  "$receipts" record crc Secret "$app_ns" "$secret" "$uid" || die "Secret $secret was created, but its receipt was not written: the rollback will leave it"
+  echo "ok   Secret $secret: created and recorded, $(user_count) keys"
 fi
 
 users | while read -r uid number; do

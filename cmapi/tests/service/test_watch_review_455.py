@@ -5,11 +5,12 @@ Offline: real KubeClient over httpx.MockTransport. Each test fails on #455's hea
 from __future__ import annotations
 
 import time
+from unittest.mock import Mock
 
 import httpx
 import pytest
 
-from cmapi.core.clients.kube import KubeClient, WatchCache
+from cmapi.core.clients.kube import BadResponse, KubeClient, WatchCache
 from cmapi.core.clients.nodes import NodeCache
 
 GOOD = {"items": [{"metadata": {"name": "a"}}], "metadata": {"resourceVersion": "1"}}
@@ -126,3 +127,17 @@ def test_the_kind_thread_survives_a_malformed_relist_and_recovers():
     thread.join(5)
     st = cache.state["Namespace"]
     assert st.resource_version == "3" and sorted(st.items) == ["/a", "/b"] and st.error is None
+
+
+def test_repeated_continue_does_not_publish_partial_list():
+    client = Mock()
+    page = {"items": [], "metadata": {"continue": "next", "resourceVersion": "2"}}
+    client.list.side_effect = [page, page, AssertionError("unexpected third call")]
+    watch = WatchCache(client, kinds=("Node",), chunk=1)
+    watch.state["Node"].resource_version = "1"
+
+    with pytest.raises(BadResponse):
+        watch._list("Node")
+
+    assert client.list.call_count == 2
+    assert watch.state["Node"].resource_version == "1"

@@ -10497,6 +10497,17 @@ export interface components {
              */
             pods: (string | null)[];
             /**
+             * Problems
+             * @description What cmapi could not read of this namespace (#1159, #1167). The row is still listed, with what cmapi did read; one such namespace never fails the list. Present only when there is one
+             * @example [
+             *       {
+             *         "code": "tier-unknown",
+             *         "detail": "No tier named retired"
+             *       }
+             *     ]
+             */
+            problems?: components["schemas"]["QuotaRowProblem"][];
+            /**
              * Team
              * @description Team
              * @example payments
@@ -10522,7 +10533,7 @@ export interface components {
             tierOutdated: boolean;
             /**
              * Used
-             * @description Highest used/hard ratio of the three
+             * @description Highest used/hard ratio of the three, over the keys with a positive hard that cmapi reads; 0 when there is none
              * @example 0
              */
             used: number;
@@ -10564,6 +10575,21 @@ export interface components {
              * @example null
              */
             verdictShadowUntil?: string | null;
+        };
+        /** QuotaRowProblem */
+        QuotaRowProblem: {
+            /**
+             * Code
+             * @description `quantity-unreadable`: cmapi cannot read a quantity of requests.cpu, requests.memory or pods of the ResourceQuota that `detail` names, or its used over hard is out of range, so `used` leaves that key out. `tier-unknown`, `tier-not-offered` or `environment-not-served`: the catalog cannot resolve the namespace's live tier label in this cluster's environment. A change of the namespace checks the tier that Git holds
+             * @example tier-unknown
+             */
+            code: string;
+            /**
+             * Detail
+             * @description What, in a sentence
+             * @example No tier named retired
+             */
+            detail: string;
         };
         /** QuotaView */
         QuotaView: {
@@ -12891,9 +12917,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -12935,7 +12961,7 @@ export interface operations {
                      * @example {
                      *       "paused": true,
                      *       "reason": "incident 1234",
-                     *       "setAt": "2026-12-11T09:25:04.502284+00:00",
+                     *       "setAt": "2026-12-11T19:26:22.767488+00:00",
                      *       "setBy": "ada"
                      *     }
                      */
@@ -13023,9 +13049,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -13067,7 +13093,7 @@ export interface operations {
                      * @example {
                      *       "paused": false,
                      *       "reason": "incident 1234 closed",
-                     *       "setAt": "2026-12-11T09:25:04.440075+00:00",
+                     *       "setAt": "2026-12-11T19:26:22.841876+00:00",
                      *       "setBy": "ada"
                      *     }
                      */
@@ -13155,9 +13181,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -13252,9 +13278,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -13358,9 +13384,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -13413,7 +13439,7 @@ export interface operations {
                      *           "cpuThrottledSeconds": null,
                      *           "cpuUsageSeconds": null,
                      *           "intervalSeconds": null,
-                     *           "measuredAt": 1796981090.599203,
+                     *           "measuredAt": 1797017165.133921,
                      *           "memoryBytes": null,
                      *           "memoryLimitBytes": null,
                      *           "memoryRatio": null,
@@ -13446,7 +13472,7 @@ export interface operations {
                      *           },
                      *           "unavailableReason": null,
                      *           "unit": "seconds",
-                     *           "value": 0.536074,
+                     *           "value": 0.684889,
                      *           "window": "30d"
                      *         },
                      *         {
@@ -13815,8 +13841,8 @@ export interface operations {
                      *       "unavailable": "a null value means not measured, never zero",
                      *       "window": {
                      *         "days": 30,
-                     *         "since": "2026-11-11T09:24:50.599203Z",
-                     *         "until": "2026-12-11T09:24:50.599203Z"
+                     *         "since": "2026-11-11T19:26:05.133921Z",
+                     *         "until": "2026-12-11T19:26:05.133921Z"
                      *       }
                      *     }
                      */
@@ -13865,9 +13891,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -14096,9 +14122,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -14143,7 +14169,7 @@ export interface operations {
                      *       "approval": {
                      *         "approvals": [
                      *           {
-                     *             "at": "2026-12-11T09:25:06.160704Z",
+                     *             "at": "2026-12-11T19:26:25.298938Z",
                      *             "comment": "",
                      *             "relayedBy": null,
                      *             "sub": "sub-amy",
@@ -14170,81 +14196,81 @@ export interface operations {
                      *       "baseSha": "5cd34037b420a55b4ace695dc8cfe0a34d7b5cf4",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:06.056137Z",
+                     *       "createdAt": "2026-12-11T19:26:25.073440Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:06.078132Z",
+                     *           "at": "2026-12-11T19:26:25.123037Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
                      *           "status": "pending_approval"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:06.185589Z",
+                     *           "at": "2026-12-11T19:26:25.331481Z",
                      *           "by": "amy",
                      *           "event": "approval",
                      *           "note": "",
                      *           "status": "pending_approval"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:06.200690Z",
+                     *           "at": "2026-12-11T19:26:25.349698Z",
                      *           "by": "amy",
                      *           "event": "approved",
                      *           "note": "approval count met",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:06.290483Z",
+                     *           "at": "2026-12-11T19:26:25.464151Z",
                      *           "by": "cmapi-bot",
                      *           "event": "branch_pushed",
                      *           "note": "cmapi/CRC/req-20261211-0014 at 99d62fc0 on 5cd34037 (created)",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:06.378413Z",
+                     *           "at": "2026-12-11T19:26:25.558810Z",
                      *           "by": "cmapi-bot",
                      *           "event": "pr_opened",
                      *           "note": "cmapi/CRC/req-20261211-0014 #13",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:06.423356Z",
+                     *           "at": "2026-12-11T19:26:25.602707Z",
                      *           "by": "ci",
                      *           "event": "ci",
                      *           "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:06.475556Z",
+                     *           "at": "2026-12-11T19:26:25.659181Z",
                      *           "by": "cmapi-bot",
                      *           "event": "merge_started",
                      *           "note": "merging 99d62fc0 into main",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:06.487613Z",
+                     *           "at": "2026-12-11T19:26:25.670632Z",
                      *           "by": "worker",
                      *           "event": "merge_verified",
                      *           "note": "merged 99d62fc0; the folder at it is the plan's",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:06.504359Z",
+                     *           "at": "2026-12-11T19:26:25.685083Z",
                      *           "by": "cmapi-bot",
                      *           "event": "merged",
                      *           "note": "merged 99d62fc0",
                      *           "status": "merged"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:06.572535Z",
+                     *           "at": "2026-12-11T19:26:25.769884Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "prune_pending",
                      *           "note": "Prune=confirm: waiting for an operator to confirm the prune",
                      *           "status": "awaiting_prune"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:06.692154Z",
+                     *           "at": "2026-12-11T19:26:25.910726Z",
                      *           "by": "opal",
                      *           "event": "prune_confirm",
                      *           "note": "operator confirmed the prune",
@@ -14294,7 +14320,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "awaiting_prune",
-                     *       "updatedAt": "2026-12-11T09:25:06.533422Z"
+                     *       "updatedAt": "2026-12-11T19:26:25.779012Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -14394,9 +14420,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -14538,9 +14564,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -14587,7 +14613,7 @@ export interface operations {
                      * @example {
                      *       "clusters": [
                      *         {
-                     *           "asOf": "2026-12-11T09:25:00Z",
+                     *           "asOf": "2026-12-11T19:26:00Z",
                      *           "basis": "simulated",
                      *           "boundBy": "cpu",
                      *           "clusterId": "CRC",
@@ -14832,9 +14858,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -14991,9 +15017,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -15039,7 +15065,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "from": "2026-12-04T09:25:14.990937Z",
+                     *       "from": "2026-12-04T19:26:42.249402Z",
                      *       "groupBy": [
                      *         "environment"
                      *       ],
@@ -15089,7 +15115,7 @@ export interface operations {
                      *       ],
                      *       "hiddenClusters": 0,
                      *       "resolution": "1d",
-                     *       "to": "2026-12-11T09:25:14.990937Z"
+                     *       "to": "2026-12-11T19:26:42.249402Z"
                      *     }
                      */
                     "application/json": components["schemas"]["FleetCapacityHistory"];
@@ -15163,9 +15189,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -15219,15 +15245,15 @@ export interface operations {
                      *                 "clusterId": "CRC",
                      *                 "environment": "dev",
                      *                 "observations": 0,
-                     *                 "placedAt": "2026-12-11T09:25:12.926645+00:00",
-                     *                 "placementId": "pl-20261211-891c0d16",
+                     *                 "placedAt": "2026-12-11T19:26:38.188230+00:00",
+                     *                 "placementId": "pl-20261211-437edb87",
                      *                 "replayedFirst": "CRC",
                      *                 "team": "billing"
                      *               }
                      *             ],
                      *             "to": "2026-12-11"
                      *           },
-                     *           "createdAt": "2026-12-11T09:25:15.278191Z",
+                     *           "createdAt": "2026-12-11T19:26:42.508167Z",
                      *           "periodEnd": "2026-12-11",
                      *           "periodStart": "2026-11-11",
                      *           "summary": {
@@ -15304,9 +15330,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -15466,9 +15492,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -15516,7 +15542,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "asOf": "2026-12-11T09:25:12Z",
+                     *       "asOf": "2026-12-11T19:26:37Z",
                      *       "clusterId": null,
                      *       "excluded": [],
                      *       "expiresAt": null,
@@ -15549,7 +15575,7 @@ export interface operations {
                      *           },
                      *           "reserved": false,
                      *           "score": 40,
-                     *           "snapshotAt": "2026-12-11T09:00:00Z"
+                     *           "snapshotAt": "2026-12-11T19:00:00Z"
                      *         }
                      *       ],
                      *       "request": {
@@ -15578,11 +15604,11 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "asOf": "2026-12-11T09:25:12Z",
+                     *       "asOf": "2026-12-11T19:26:38Z",
                      *       "clusterId": "CRC",
                      *       "excluded": [],
-                     *       "expiresAt": "2026-12-11T09:40:12.926645Z",
-                     *       "placementId": "pl-20261211-891c0d16",
+                     *       "expiresAt": "2026-12-11T19:41:38.188230Z",
+                     *       "placementId": "pl-20261211-437edb87",
                      *       "ranked": [
                      *         {
                      *           "basis": "simulated",
@@ -15611,7 +15637,7 @@ export interface operations {
                      *           },
                      *           "reserved": true,
                      *           "score": 30,
-                     *           "snapshotAt": "2026-12-11T09:00:00Z"
+                     *           "snapshotAt": "2026-12-11T19:00:00Z"
                      *         }
                      *       ],
                      *       "request": {
@@ -15700,9 +15726,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -15735,7 +15761,7 @@ export interface operations {
                      * @example {
                      *       "items": [
                      *         {
-                     *           "checkedAt": "2026-12-11T09:24:47.301647Z",
+                     *           "checkedAt": "2026-12-11T19:25:57.966491Z",
                      *           "clusterId": "CRC",
                      *           "delivery": {
                      *             "mode": "apply"
@@ -15747,11 +15773,11 @@ export interface operations {
                      *           "labels": {
                      *             "region": "us-central"
                      *           },
-                     *           "lastProbeAt": "2026-12-11T09:24:47.301647Z",
+                     *           "lastProbeAt": "2026-12-11T19:25:57.966491Z",
                      *           "secretName": "cmapi-cluster-crc",
                      *           "serverVersion": "v1.35.6-fake",
                      *           "status": "connected",
-                     *           "statusSince": "2026-12-11T09:24:47.301647Z",
+                     *           "statusSince": "2026-12-11T19:25:57.966491Z",
                      *           "tokenExpiresAt": null,
                      *           "trust": {
                      *             "downgrade": false,
@@ -15808,9 +15834,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -15844,7 +15870,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "checkedAt": "2026-12-11T09:24:48.470238Z",
+                     *       "checkedAt": "2026-12-11T19:26:02.308577Z",
                      *       "clusterId": "CRC",
                      *       "delivery": {
                      *         "mode": "apply"
@@ -15856,11 +15882,11 @@ export interface operations {
                      *       "labels": {
                      *         "region": "us-central"
                      *       },
-                     *       "lastProbeAt": "2026-12-11T09:24:48.470238Z",
+                     *       "lastProbeAt": "2026-12-11T19:26:02.308577Z",
                      *       "secretName": "cmapi-cluster-crc",
                      *       "serverVersion": "v1.35.6-fake",
                      *       "status": "connected",
-                     *       "statusSince": "2026-12-11T09:24:47.301647Z",
+                     *       "statusSince": "2026-12-11T19:25:57.966491Z",
                      *       "tokenExpiresAt": null,
                      *       "trust": {
                      *         "downgrade": false,
@@ -15941,9 +15967,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -16111,9 +16137,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -16248,9 +16274,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -16522,9 +16548,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -16586,7 +16612,7 @@ export interface operations {
                      *           "kind": "waste",
                      *           "name": "payments-dev",
                      *           "reason": "Pods request 4.00 cores of CPU and use 0.30 cores at p95 over 14 days: 8%, below dev's floor of 20%. Pods request 6.0 GiB of memory and use 1.0 GiB at p95 over 14 days: 17%, below dev's floor of 20%.",
-                     *           "recommendationId": "e8b84ee0-4265-4924-85a3-0b93fb82fed1",
+                     *           "recommendationId": "86579c03-5d66-4ced-af2f-f56233fe8e9e",
                      *           "resources": [
                      *             "cpu",
                      *             "memory"
@@ -16696,9 +16722,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -16759,7 +16785,7 @@ export interface operations {
                      *           "evidence": {
                      *             "coverage": 1,
                      *             "environment": "dev",
-                     *             "evaluatedAt": "2026-12-11T09:25:13.917402+00:00",
+                     *             "evaluatedAt": "2026-12-11T19:26:39.561400+00:00",
                      *             "figures": {
                      *               "cpu": {
                      *                 "mean": 0.3,
@@ -16806,7 +16832,7 @@ export interface operations {
                      *               "quota": 34359738368
                      *             }
                      *           },
-                     *           "id": "e8b84ee0-4265-4924-85a3-0b93fb82fed1",
+                     *           "id": "86579c03-5d66-4ced-af2f-f56233fe8e9e",
                      *           "namespace": "payments-dev",
                      *           "notifiedOn": null,
                      *           "optedIn": false,
@@ -16828,7 +16854,7 @@ export interface operations {
                      *           },
                      *           "requestId": null,
                      *           "state": "open",
-                     *           "stateAt": "2026-12-11T09:25:13.933233Z",
+                     *           "stateAt": "2026-12-11T19:26:39.604037Z",
                      *           "stateBy": null,
                      *           "workloads": null
                      *         }
@@ -16907,9 +16933,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -17031,9 +17057,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -17110,7 +17136,7 @@ export interface operations {
                      *         "detail": null,
                      *         "source": "api",
                      *         "state": "ok",
-                     *         "takenAt": "2026-12-11T09:00:00Z"
+                     *         "takenAt": "2026-12-11T19:00:00Z"
                      *       },
                      *       "staleAfterSeconds": 3600
                      *     }
@@ -17186,9 +17212,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -17233,11 +17259,11 @@ export interface operations {
                      * @example {
                      *       "clusterId": "CRC",
                      *       "env": "dev",
-                     *       "from": "2026-12-04T09:25:14.916675Z",
+                     *       "from": "2026-12-04T19:26:40.893510Z",
                      *       "intervalSeconds": 1800,
                      *       "points": [
                      *         {
-                     *           "at": "2026-12-11T09:00:00Z",
+                     *           "at": "2026-12-11T19:00:00Z",
                      *           "complete": false,
                      *           "cpu": {
                      *             "allocatable": 7800,
@@ -17279,7 +17305,7 @@ export interface operations {
                      *       ],
                      *       "resolution": "1h",
                      *       "scope": "cluster",
-                     *       "to": "2026-12-11T09:25:14.916675Z"
+                     *       "to": "2026-12-11T19:26:40.893510Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ClusterCapacityHistory"];
@@ -17353,9 +17379,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -17477,9 +17503,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -17523,8 +17549,8 @@ export interface operations {
                      *       "clusterId": "CRC",
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.088040Z",
-                     *           "cacheAgeSeconds": 0.2,
+                     *           "asOf": "2026-12-11T19:27:04.769236Z",
+                     *           "cacheAgeSeconds": 0.3,
                      *           "detail": null,
                      *           "kind": "ClusterRoleBinding",
                      *           "state": "ok"
@@ -17657,9 +17683,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -17703,8 +17729,8 @@ export interface operations {
                      *       "clusterId": "CRC",
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.087997Z",
-                     *           "cacheAgeSeconds": 0.2,
+                     *           "asOf": "2026-12-11T19:27:04.769194Z",
+                     *           "cacheAgeSeconds": 0.3,
                      *           "detail": null,
                      *           "kind": "ClusterRole",
                      *           "state": "ok"
@@ -17833,9 +17859,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -17879,8 +17905,8 @@ export interface operations {
                      *       "clusterId": "CRC",
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.088182Z",
-                     *           "cacheAgeSeconds": 0.6,
+                     *           "asOf": "2026-12-11T19:27:04.769377Z",
+                     *           "cacheAgeSeconds": 0.7,
                      *           "detail": null,
                      *           "kind": "Group",
                      *           "state": "ok"
@@ -18007,9 +18033,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -18047,8 +18073,8 @@ export interface operations {
                      * @example {
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.088182Z",
-                     *           "cacheAgeSeconds": 0.6,
+                     *           "asOf": "2026-12-11T19:27:04.769377Z",
+                     *           "cacheAgeSeconds": 0.8,
                      *           "detail": null,
                      *           "kind": "Group",
                      *           "state": "ok"
@@ -18139,13 +18165,13 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `read-unavailable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `read-unavailable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
-                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. Sent with `cluster-unreachable`, `idp-unavailable`. */
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. Sent with `cluster-unreachable`, `idp-unavailable`, `overloaded`. */
                     "Retry-After"?: number;
                     [name: string]: unknown;
                 };
@@ -18187,36 +18213,36 @@ export interface operations {
                      *       "clusterId": "CRC",
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.087869Z",
-                     *           "cacheAgeSeconds": 0.8,
+                     *           "asOf": "2026-12-11T19:27:04.769070Z",
+                     *           "cacheAgeSeconds": 1,
                      *           "detail": null,
                      *           "kind": "RoleBinding",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.088040Z",
-                     *           "cacheAgeSeconds": 0.8,
+                     *           "asOf": "2026-12-11T19:27:04.769236Z",
+                     *           "cacheAgeSeconds": 1,
                      *           "detail": null,
                      *           "kind": "ClusterRoleBinding",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.087736Z",
-                     *           "cacheAgeSeconds": 0.8,
+                     *           "asOf": "2026-12-11T19:27:04.768900Z",
+                     *           "cacheAgeSeconds": 1,
                      *           "detail": null,
                      *           "kind": "Role",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.087997Z",
-                     *           "cacheAgeSeconds": 0.8,
+                     *           "asOf": "2026-12-11T19:27:04.769194Z",
+                     *           "cacheAgeSeconds": 1,
                      *           "detail": null,
                      *           "kind": "ClusterRole",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.088101Z",
-                     *           "cacheAgeSeconds": 0.8,
+                     *           "asOf": "2026-12-11T19:27:04.769296Z",
+                     *           "cacheAgeSeconds": 1,
                      *           "detail": null,
                      *           "kind": "SecurityContextConstraints",
                      *           "state": "ok"
@@ -18391,9 +18417,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -18427,12 +18453,12 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "checkedAt": "2026-12-11T09:24:48.470238Z",
+                     *       "checkedAt": "2026-12-11T19:26:02.308577Z",
                      *       "clusterId": "CRC",
                      *       "findings": [],
                      *       "healthy": true,
                      *       "nodes": {
-                     *         "asOf": "2026-12-11T09:25:12.324589Z",
+                     *         "asOf": "2026-12-11T19:26:37.067031Z",
                      *         "cordoned": 0,
                      *         "detail": null,
                      *         "notReady": 0,
@@ -18442,25 +18468,25 @@ export interface operations {
                      *       },
                      *       "serverVersion": "v1.35.6-fake",
                      *       "status": "connected",
-                     *       "statusSince": "2026-12-11T09:24:47.301647Z",
+                     *       "statusSince": "2026-12-11T19:25:57.966491Z",
                      *       "watches": [
                      *         {
-                     *           "asOf": "2026-12-11T09:25:17.249628Z",
-                     *           "cacheAgeSeconds": 12.7,
+                     *           "asOf": "2026-12-11T19:26:44.772418Z",
+                     *           "cacheAgeSeconds": 19.8,
                      *           "detail": null,
                      *           "kind": "Namespace",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-11T09:25:13.822134Z",
-                     *           "cacheAgeSeconds": 16.1,
+                     *           "asOf": "2026-12-11T19:26:39.437591Z",
+                     *           "cacheAgeSeconds": 25.2,
                      *           "detail": null,
                      *           "kind": "ResourceQuota",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-11T09:25:00.774375Z",
-                     *           "cacheAgeSeconds": 29.2,
+                     *           "asOf": "2026-12-11T19:26:17.288405Z",
+                     *           "cacheAgeSeconds": 47.3,
                      *           "detail": null,
                      *           "kind": "LimitRange",
                      *           "state": "ok"
@@ -18539,9 +18565,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -18699,9 +18725,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -18905,11 +18931,11 @@ export interface operations {
                      *       "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:24:49.319083Z",
+                     *       "createdAt": "2026-12-11T19:26:03.426468Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:24:49.381538Z",
+                     *           "at": "2026-12-11T19:26:03.507520Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "auto:baseline-rnd-namespace",
@@ -18953,7 +18979,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-11T09:24:49.219688Z"
+                     *       "updatedAt": "2026-12-11T19:26:03.369722Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -19079,9 +19105,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -19351,9 +19377,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -19500,11 +19526,11 @@ export interface operations {
                      *       "baseSha": "5cd34037b420a55b4ace695dc8cfe0a34d7b5cf4",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:06.056137Z",
+                     *       "createdAt": "2026-12-11T19:26:25.073440Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:06.078132Z",
+                     *           "at": "2026-12-11T19:26:25.123037Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
@@ -19548,7 +19574,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "pending_approval",
-                     *       "updatedAt": "2026-12-11T09:25:05.922217Z"
+                     *       "updatedAt": "2026-12-11T19:26:24.994263Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -19687,9 +19713,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -19884,11 +19910,11 @@ export interface operations {
                      *       "baseSha": "4be6f0836627decbc0645708d2282a73fe75af6b",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:24:51.092029Z",
+                     *       "createdAt": "2026-12-11T19:26:05.756613Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:24:51.184634Z",
+                     *           "at": "2026-12-11T19:26:05.913127Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
@@ -19932,7 +19958,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "pending_approval",
-                     *       "updatedAt": "2026-12-11T09:24:51.027151Z"
+                     *       "updatedAt": "2026-12-11T19:26:05.784758Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -20084,9 +20110,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -20169,7 +20195,7 @@ export interface operations {
                      *         "evidence": {
                      *           "coverage": 1,
                      *           "environment": "dev",
-                     *           "evaluatedAt": "2026-12-11T09:25:13.917402+00:00",
+                     *           "evaluatedAt": "2026-12-11T19:26:39.561400+00:00",
                      *           "figures": {
                      *             "cpu": {
                      *               "mean": 0.3,
@@ -20216,7 +20242,7 @@ export interface operations {
                      *             "quota": 34359738368
                      *           }
                      *         },
-                     *         "id": "e8b84ee0-4265-4924-85a3-0b93fb82fed1",
+                     *         "id": "86579c03-5d66-4ced-af2f-f56233fe8e9e",
                      *         "namespace": "payments-dev",
                      *         "notifiedOn": null,
                      *         "optedIn": false,
@@ -20238,7 +20264,7 @@ export interface operations {
                      *         },
                      *         "requestId": null,
                      *         "state": "open",
-                     *         "stateAt": "2026-12-11T09:25:13.933233Z",
+                     *         "stateAt": "2026-12-11T19:26:39.604037Z",
                      *         "stateBy": null,
                      *         "workloads": null
                      *       },
@@ -20357,9 +20383,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -20402,7 +20428,7 @@ export interface operations {
                      *       "gitCommit": "6fec5b789c9eebfd3572f554d0d0efc3b861be68",
                      *       "namespace": "payments-dev",
                      *       "openRequest": null,
-                     *       "readAt": "2026-12-11T09:25:31.025658Z",
+                     *       "readAt": "2026-12-11T19:27:05.943788Z",
                      *       "state": "in-sync"
                      *     }
                      */
@@ -20503,9 +20529,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -20672,9 +20698,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -20817,11 +20843,11 @@ export interface operations {
                      *       "baseSha": "5fd78b7b270bbed52ac804dcb30c93a02e43dd78",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:03.124305Z",
+                     *       "createdAt": "2026-12-11T19:26:20.513841Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:03.215435Z",
+                     *           "at": "2026-12-11T19:26:20.656436Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "none-required",
@@ -20865,7 +20891,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-11T09:25:03.059455Z"
+                     *       "updatedAt": "2026-12-11T19:26:20.527001Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -21017,9 +21043,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -21185,11 +21211,11 @@ export interface operations {
                      *       "baseSha": "a12e28924e4043348b3804927017a4356c08d8c8",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:11.643799Z",
+                     *       "createdAt": "2026-12-11T19:26:34.185178Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:11.734715Z",
+                     *           "at": "2026-12-11T19:26:34.306255Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
@@ -21233,7 +21259,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "pending_approval",
-                     *       "updatedAt": "2026-12-11T09:25:11.578790Z"
+                     *       "updatedAt": "2026-12-11T19:26:34.178905Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -21385,9 +21411,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -21530,11 +21556,11 @@ export interface operations {
                      *       "baseSha": "e57aa47c8ec6e3eed6203a17148136614f60dd2c",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:10.361736Z",
+                     *       "createdAt": "2026-12-11T19:26:32.591359Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:10.457376Z",
+                     *           "at": "2026-12-11T19:26:32.708812Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "none-required",
@@ -21578,7 +21604,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-11T09:25:10.301725Z"
+                     *       "updatedAt": "2026-12-11T19:26:32.582136Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -21730,9 +21756,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -21942,9 +21968,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -22155,11 +22181,11 @@ export interface operations {
                      *         ]
                      *       },
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:24:58.155986Z",
+                     *       "createdAt": "2026-12-11T19:26:13.886159Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:24:58.252865Z",
+                     *           "at": "2026-12-11T19:26:14.019040Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
@@ -22203,7 +22229,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "pending_approval",
-                     *       "updatedAt": "2026-12-11T09:24:58.096015Z"
+                     *       "updatedAt": "2026-12-11T19:26:13.888951Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -22355,9 +22381,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -22560,11 +22586,11 @@ export interface operations {
                      *         ]
                      *       },
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:24:56.072083Z",
+                     *       "createdAt": "2026-12-11T19:26:12.058502Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:24:56.165707Z",
+                     *           "at": "2026-12-11T19:26:12.173162Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
@@ -22608,7 +22634,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "pending_approval",
-                     *       "updatedAt": "2026-12-11T09:24:56.006312Z"
+                     *       "updatedAt": "2026-12-11T19:26:12.041516Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -22760,9 +22786,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -22973,9 +22999,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -23133,11 +23159,11 @@ export interface operations {
                      *       "baseSha": "19d1b5f32db29aac97c630df6e4d48d091ab9ee9",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:01.217630Z",
+                     *       "createdAt": "2026-12-11T19:26:17.804327Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:01.310623Z",
+                     *           "at": "2026-12-11T19:26:17.932698Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "auto:team-metadata",
@@ -23181,7 +23207,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-11T09:25:01.155220Z"
+                     *       "updatedAt": "2026-12-11T19:26:17.805806Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -23333,9 +23359,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -23488,11 +23514,11 @@ export interface operations {
                      *       "baseSha": "f824692b40f943c7281def02852d5e4beaea7d6e",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:00.057725Z",
+                     *       "createdAt": "2026-12-11T19:26:16.363945Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:00.156850Z",
+                     *           "at": "2026-12-11T19:26:16.480069Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "auto:team-metadata",
@@ -23536,7 +23562,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-11T09:24:59.999955Z"
+                     *       "updatedAt": "2026-12-11T19:26:16.349890Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -23688,9 +23714,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -23888,9 +23914,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -24071,11 +24097,11 @@ export interface operations {
                      *       "baseSha": "814df1632b583b6b89efdc88eae483aafdfcc526",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:24:54.462996Z",
+                     *       "createdAt": "2026-12-11T19:26:10.061934Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:24:54.570889Z",
+                     *           "at": "2026-12-11T19:26:10.178631Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "none-required",
@@ -24119,7 +24145,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-11T09:24:54.413926Z"
+                     *       "updatedAt": "2026-12-11T19:26:10.050879Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -24271,9 +24297,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -24452,11 +24478,11 @@ export interface operations {
                      *       "baseSha": "bf0373e8fb695e8b29fcb10f8f6ce99045223186",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:24:53.001823Z",
+                     *       "createdAt": "2026-12-11T19:26:08.551530Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:24:53.110529Z",
+                     *           "at": "2026-12-11T19:26:08.679873Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "none-required",
@@ -24500,7 +24526,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-11T09:24:52.953838Z"
+                     *       "updatedAt": "2026-12-11T19:26:08.550645Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -24652,9 +24678,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -24778,7 +24804,7 @@ export interface operations {
                      *           "peak": 500,
                      *           "quota": 30000
                      *         },
-                     *         "evaluatedAt": "2026-12-11T09:25:14.716577+00:00",
+                     *         "evaluatedAt": "2026-12-11T19:26:40.622263+00:00",
                      *         "memory": {
                      *           "avg7d": 1073741824,
                      *           "newOverPeak": 21.33,
@@ -24826,11 +24852,11 @@ export interface operations {
                      *       "baseSha": "503cc388a5bc635e52982020b7aca1c183c3e85b",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:31.970744Z",
+                     *       "createdAt": "2026-12-11T19:27:07.119014Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:32.087506Z",
+                     *           "at": "2026-12-11T19:27:07.250266Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "none-required",
@@ -24845,7 +24871,7 @@ export interface operations {
                      *         "clusters/CRC/namespaces/payments-dev/token-issuer-rolebinding.yaml": "unchanged"
                      *       },
                      *       "instance": "nonprod",
-                     *       "justification": "Agreed with the team — Rightsizing recommendation e8b84ee0-4265-4924-85a3-0b93fb82fed1 of 2026-12-11 (14d window, coverage 1.0): cpu requests-oversized: Pods request 4.00 cores of CPU and use 0.30 cores at p95 over 14 days: 8%, below dev's floor of 20%.; memory requests-oversized: Pods request 6.0 GiB of memory and use 1.0 GiB at p95 over 14 days: 17%, below dev's floor of 20%.. Figures: cpu p95 0.3 peak 0.5, memory p95 1073741824.0 peak 1610612736.0. Headroom factor 1.1, quota buffer 1.1. Guardrails: cpu: the decrease is capped at 50% of 30 cores for this step; memory: the decrease is capped at 50% of 64 GiB for this step.",
+                     *       "justification": "Agreed with the team — Rightsizing recommendation 86579c03-5d66-4ced-af2f-f56233fe8e9e of 2026-12-11 (14d window, coverage 1.0): cpu requests-oversized: Pods request 4.00 cores of CPU and use 0.30 cores at p95 over 14 days: 8%, below dev's floor of 20%.; memory requests-oversized: Pods request 6.0 GiB of memory and use 1.0 GiB at p95 over 14 days: 17%, below dev's floor of 20%.. Figures: cpu p95 0.3 peak 0.5, memory p95 1073741824.0 peak 1610612736.0. Headroom factor 1.1, quota buffer 1.1. Guardrails: cpu: the decrease is capped at 50% of 30 cores for this step; memory: the decrease is capped at 50% of 64 GiB for this step.",
                      *       "links": {
                      *         "events": "/api/v1/requests/req-20261211-0032/events",
                      *         "self": "/api/v1/requests/req-20261211-0032"
@@ -24874,7 +24900,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-11T09:25:31.930457Z"
+                     *       "updatedAt": "2026-12-11T19:27:07.122734Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -25026,9 +25052,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -25097,7 +25123,7 @@ export interface operations {
                      *       "evidence": {
                      *         "coverage": 1,
                      *         "environment": "dev",
-                     *         "evaluatedAt": "2026-12-11T09:25:32.848582+00:00",
+                     *         "evaluatedAt": "2026-12-11T19:27:08.182387+00:00",
                      *         "figures": {
                      *           "cpu": {
                      *             "mean": 0.3,
@@ -25143,7 +25169,7 @@ export interface operations {
                      *           "quota": 8589934592
                      *         }
                      *       },
-                     *       "id": "34e7c99c-8b3b-4431-856f-a065fc9b07c8",
+                     *       "id": "839c5b77-027b-4e12-b478-5d5fbe206177",
                      *       "namespace": "audit-dev",
                      *       "notifiedOn": null,
                      *       "optedIn": false,
@@ -25165,7 +25191,7 @@ export interface operations {
                      *       },
                      *       "requestId": null,
                      *       "state": "dismissed",
-                     *       "stateAt": "2026-12-11T09:25:33.301750Z",
+                     *       "stateAt": "2026-12-11T19:27:08.730985Z",
                      *       "stateBy": "ola",
                      *       "workloads": null
                      *     }
@@ -25280,9 +25306,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -25328,8 +25354,8 @@ export interface operations {
                      *       "clusterId": "CRC",
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.087869Z",
-                     *           "cacheAgeSeconds": 0.1,
+                     *           "asOf": "2026-12-11T19:27:04.769070Z",
+                     *           "cacheAgeSeconds": 0.2,
                      *           "detail": null,
                      *           "kind": "RoleBinding",
                      *           "state": "ok"
@@ -25499,9 +25525,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -25547,7 +25573,7 @@ export interface operations {
                      *       "clusterId": "CRC",
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.087736Z",
+                     *           "asOf": "2026-12-11T19:27:04.768900Z",
                      *           "cacheAgeSeconds": 0.1,
                      *           "detail": null,
                      *           "kind": "Role",
@@ -25678,9 +25704,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -25865,9 +25891,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -26042,11 +26068,11 @@ export interface operations {
                      *       "baseSha": "7553eff8532aa12bdbed14cdd07e8d10880a6949",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:19.121055Z",
+                     *       "createdAt": "2026-12-11T19:26:47.553160Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:19.175862Z",
+                     *           "at": "2026-12-11T19:26:47.626272Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
@@ -26091,7 +26117,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "pending_approval",
-                     *       "updatedAt": "2026-12-11T09:25:19.019797Z"
+                     *       "updatedAt": "2026-12-11T19:26:47.498005Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -26217,9 +26243,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -26389,9 +26415,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -26517,11 +26543,11 @@ export interface operations {
                      *       "baseSha": "dfea456b6f94d041b2df02b7d3a333b7900ad6df",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:28.127135Z",
+                     *       "createdAt": "2026-12-11T19:27:01.139779Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:28.174064Z",
+                     *           "at": "2026-12-11T19:27:01.208791Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "none-required",
@@ -26566,7 +26592,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-11T09:25:28.019254Z"
+                     *       "updatedAt": "2026-12-11T19:27:01.082016Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -26705,9 +26731,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -26858,9 +26884,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -27017,11 +27043,11 @@ export interface operations {
                      *       "baseSha": "bc3e642d83aa8a775c405140e45bd080f34137b4",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:21.199401Z",
+                     *       "createdAt": "2026-12-11T19:26:50.699546Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:21.254498Z",
+                     *           "at": "2026-12-11T19:26:50.823503Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
@@ -27067,7 +27093,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "pending_approval",
-                     *       "updatedAt": "2026-12-11T09:25:21.099227Z"
+                     *       "updatedAt": "2026-12-11T19:26:50.696706Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -27193,9 +27219,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -27320,11 +27346,11 @@ export interface operations {
                      *       "baseSha": "216f9efebf76331aa450a694c9d95135fab827d9",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:27.166564Z",
+                     *       "createdAt": "2026-12-11T19:26:59.866201Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:27.219616Z",
+                     *           "at": "2026-12-11T19:26:59.944803Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "none-required",
@@ -27370,7 +27396,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-11T09:25:27.064633Z"
+                     *       "updatedAt": "2026-12-11T19:26:59.817251Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -27509,9 +27535,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -27682,9 +27708,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -27835,11 +27861,11 @@ export interface operations {
                      *       "baseSha": "a0fe8af45e57cc6c985f5622333189eab6682d33",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:25.131923Z",
+                     *       "createdAt": "2026-12-11T19:26:56.851365Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:25.192928Z",
+                     *           "at": "2026-12-11T19:26:56.946216Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "auto:team-metadata",
@@ -27885,7 +27911,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-11T09:25:25.037931Z"
+                     *       "updatedAt": "2026-12-11T19:26:56.819175Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -28037,9 +28063,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -28187,11 +28213,11 @@ export interface operations {
                      *       "baseSha": "f8aa01967d8fc6a2eea71f540dc4c549f9c2dd55",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:24.055924Z",
+                     *       "createdAt": "2026-12-11T19:26:55.374983Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:24.120566Z",
+                     *           "at": "2026-12-11T19:26:55.468218Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "auto:team-metadata",
@@ -28237,7 +28263,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-11T09:25:23.965397Z"
+                     *       "updatedAt": "2026-12-11T19:26:55.342105Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -28389,9 +28415,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -28541,9 +28567,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -28700,11 +28726,11 @@ export interface operations {
                      *       "baseSha": "126afa5928b6f29626e4f4ff108de93643c0efa7",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:22.589725Z",
+                     *       "createdAt": "2026-12-11T19:26:52.928436Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:22.650333Z",
+                     *           "at": "2026-12-11T19:26:53.019858Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 2)]",
@@ -28750,7 +28776,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "pending_approval",
-                     *       "updatedAt": "2026-12-11T09:25:22.494887Z"
+                     *       "updatedAt": "2026-12-11T19:26:52.891081Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -28876,9 +28902,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -29005,11 +29031,11 @@ export interface operations {
                      *       "baseSha": "56e97e4359de8f532e9d7e8ac5b5343046d03a9f",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:26.190105Z",
+                     *       "createdAt": "2026-12-11T19:26:58.523643Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:26.242945Z",
+                     *           "at": "2026-12-11T19:26:58.598835Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "none-required",
@@ -29055,7 +29081,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-11T09:25:26.088279Z"
+                     *       "updatedAt": "2026-12-11T19:26:58.472175Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -29194,9 +29220,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -29252,7 +29278,7 @@ export interface operations {
                      *         "https://vault.ephico2real.com"
                      *       ],
                      *       "clusterId": "CRC",
-                     *       "expiresAt": "2026-12-11T10:25:31Z",
+                     *       "expiresAt": "2026-12-11T20:27:06Z",
                      *       "namespace": "audit-dev",
                      *       "serviceAccount": "ci-deployer",
                      *       "token": "fake-sa-token-for-the-recorded-sample"
@@ -29381,13 +29407,13 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `token-issuer-unavailable`, `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `token-issuer-unavailable`, `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
-                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. Sent with `cluster-unreachable`, `idp-unavailable`. */
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. Sent with `cluster-unreachable`, `idp-unavailable`, `overloaded`. */
                     "Retry-After"?: number;
                     [name: string]: unknown;
                 };
@@ -29435,7 +29461,7 @@ export interface operations {
                      *         "requested": 4000
                      *       },
                      *       "environment": "dev",
-                     *       "evaluatedAt": "2026-12-11T09:25:14.103427Z",
+                     *       "evaluatedAt": "2026-12-11T19:26:39.842374Z",
                      *       "memory": {
                      *         "limits": 12884901888,
                      *         "mean": 1073741824,
@@ -29523,9 +29549,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -29946,11 +29972,11 @@ export interface operations {
                      *         ]
                      *       },
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:18.524444Z",
+                     *       "createdAt": "2026-12-11T19:26:46.654843Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:18.552944Z",
+                     *           "at": "2026-12-11T19:26:46.691711Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 3)]",
@@ -29993,7 +30019,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "pending_approval",
-                     *       "updatedAt": "2026-12-11T09:25:18.397291Z"
+                     *       "updatedAt": "2026-12-11T19:26:46.564900Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -30119,9 +30145,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -30165,8 +30191,8 @@ export interface operations {
                      *       "clusterId": "CRC",
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.088101Z",
-                     *           "cacheAgeSeconds": 0.3,
+                     *           "asOf": "2026-12-11T19:27:04.769296Z",
+                     *           "cacheAgeSeconds": 0.4,
                      *           "detail": null,
                      *           "kind": "SecurityContextConstraints",
                      *           "state": "ok"
@@ -30323,9 +30349,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -30363,7 +30389,7 @@ export interface operations {
                      *       "clusterId": "CRC",
                      *       "detail": "delivery mode apply: the worker applies CRC's folders, and no Argo CD Application does",
                      *       "mode": "apply",
-                     *       "readAt": "2026-12-11T09:25:30.909726Z",
+                     *       "readAt": "2026-12-11T19:27:05.803801Z",
                      *       "state": "not-applicable"
                      *     }
                      */
@@ -30438,9 +30464,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -30484,15 +30510,15 @@ export interface operations {
                      *       "clusterId": "CRC",
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.088143Z",
-                     *           "cacheAgeSeconds": 0.4,
+                     *           "asOf": "2026-12-11T19:27:04.769337Z",
+                     *           "cacheAgeSeconds": 0.5,
                      *           "detail": null,
                      *           "kind": "User",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.088182Z",
-                     *           "cacheAgeSeconds": 0.4,
+                     *           "asOf": "2026-12-11T19:27:04.769377Z",
+                     *           "cacheAgeSeconds": 0.5,
                      *           "detail": null,
                      *           "kind": "Group",
                      *           "state": "ok"
@@ -30623,9 +30649,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -30663,15 +30689,15 @@ export interface operations {
                      * @example {
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.088143Z",
-                     *           "cacheAgeSeconds": 0.4,
+                     *           "asOf": "2026-12-11T19:27:04.769337Z",
+                     *           "cacheAgeSeconds": 0.6,
                      *           "detail": null,
                      *           "kind": "User",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.088182Z",
-                     *           "cacheAgeSeconds": 0.4,
+                     *           "asOf": "2026-12-11T19:27:04.769377Z",
+                     *           "cacheAgeSeconds": 0.6,
                      *           "detail": null,
                      *           "kind": "Group",
                      *           "state": "ok"
@@ -30765,13 +30791,13 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `read-unavailable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `read-unavailable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
-                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. Sent with `cluster-unreachable`, `idp-unavailable`. */
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. Sent with `cluster-unreachable`, `idp-unavailable`, `overloaded`. */
                     "Retry-After"?: number;
                     [name: string]: unknown;
                 };
@@ -30813,43 +30839,43 @@ export interface operations {
                      *       "clusterId": "CRC",
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.087869Z",
-                     *           "cacheAgeSeconds": 0.5,
+                     *           "asOf": "2026-12-11T19:27:04.769070Z",
+                     *           "cacheAgeSeconds": 0.6,
                      *           "detail": null,
                      *           "kind": "RoleBinding",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.088040Z",
-                     *           "cacheAgeSeconds": 0.5,
+                     *           "asOf": "2026-12-11T19:27:04.769236Z",
+                     *           "cacheAgeSeconds": 0.6,
                      *           "detail": null,
                      *           "kind": "ClusterRoleBinding",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.087736Z",
-                     *           "cacheAgeSeconds": 0.5,
+                     *           "asOf": "2026-12-11T19:27:04.768900Z",
+                     *           "cacheAgeSeconds": 0.6,
                      *           "detail": null,
                      *           "kind": "Role",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.087997Z",
-                     *           "cacheAgeSeconds": 0.5,
+                     *           "asOf": "2026-12-11T19:27:04.769194Z",
+                     *           "cacheAgeSeconds": 0.6,
                      *           "detail": null,
                      *           "kind": "ClusterRole",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.088101Z",
-                     *           "cacheAgeSeconds": 0.5,
+                     *           "asOf": "2026-12-11T19:27:04.769296Z",
+                     *           "cacheAgeSeconds": 0.6,
                      *           "detail": null,
                      *           "kind": "SecurityContextConstraints",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-11T09:25:30.088182Z",
-                     *           "cacheAgeSeconds": 0.5,
+                     *           "asOf": "2026-12-11T19:27:04.769377Z",
+                     *           "cacheAgeSeconds": 0.6,
                      *           "detail": null,
                      *           "kind": "Group",
                      *           "state": "ok"
@@ -31048,9 +31074,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -31084,7 +31110,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "checkedAt": "2026-12-11T09:24:48.470238Z",
+                     *       "checkedAt": "2026-12-11T19:26:02.308577Z",
                      *       "clusterId": "CRC",
                      *       "delivery": {
                      *         "mode": "apply"
@@ -31096,11 +31122,11 @@ export interface operations {
                      *       "labels": {
                      *         "region": "us-central"
                      *       },
-                     *       "lastProbeAt": "2026-12-11T09:24:48.470238Z",
+                     *       "lastProbeAt": "2026-12-11T19:26:02.308577Z",
                      *       "secretName": "cmapi-cluster-crc",
                      *       "serverVersion": "v1.35.6-fake",
                      *       "status": "connected",
-                     *       "statusSince": "2026-12-11T09:24:47.301647Z",
+                     *       "statusSince": "2026-12-11T19:25:57.966491Z",
                      *       "tokenExpiresAt": null,
                      *       "trust": {
                      *         "downgrade": false,
@@ -31194,9 +31220,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -31298,9 +31324,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -31411,9 +31437,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -31626,9 +31652,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -31750,9 +31776,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -32114,9 +32140,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -32166,10 +32192,10 @@ export interface operations {
                      *           ],
                      *           "finishedAt": null,
                      *           "links": {
-                     *             "cancel": "/api/v1/operations/op-20261211-b270db42:cancel",
-                     *             "self": "/api/v1/operations/op-20261211-b270db42"
+                     *             "cancel": "/api/v1/operations/op-20261211-8107eed3:cancel",
+                     *             "self": "/api/v1/operations/op-20261211-8107eed3"
                      *           },
-                     *           "operationId": "op-20261211-b270db42",
+                     *           "operationId": "op-20261211-8107eed3",
                      *           "parameters": {
                      *             "batchSize": 20,
                      *             "environments": [
@@ -32186,8 +32212,8 @@ export interface operations {
                      *             },
                      *             "total": 1
                      *           },
-                     *           "runName": "op-20261211-b270db42",
-                     *           "startedAt": "2026-12-11T09:25:29.185037Z",
+                     *           "runName": "op-20261211-8107eed3",
+                     *           "startedAt": "2026-12-11T19:27:02.589057Z",
                      *           "startedBy": "opal",
                      *           "template": "tiers-rerender"
                      *         }
@@ -32276,9 +32302,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -32335,10 +32361,10 @@ export interface operations {
                      *       ],
                      *       "finishedAt": null,
                      *       "links": {
-                     *         "cancel": "/api/v1/operations/op-20261211-b270db42:cancel",
-                     *         "self": "/api/v1/operations/op-20261211-b270db42"
+                     *         "cancel": "/api/v1/operations/op-20261211-8107eed3:cancel",
+                     *         "self": "/api/v1/operations/op-20261211-8107eed3"
                      *       },
-                     *       "operationId": "op-20261211-b270db42",
+                     *       "operationId": "op-20261211-8107eed3",
                      *       "parameters": {
                      *         "batchSize": 20,
                      *         "environments": [
@@ -32356,8 +32382,8 @@ export interface operations {
                      *         "total": 1
                      *       },
                      *       "report": null,
-                     *       "runName": "op-20261211-b270db42",
-                     *       "startedAt": "2026-12-11T09:25:29.185037Z",
+                     *       "runName": "op-20261211-8107eed3",
+                     *       "startedAt": "2026-12-11T19:27:02.589057Z",
                      *       "startedBy": "opal",
                      *       "steps": [
                      *         {
@@ -32368,7 +32394,7 @@ export interface operations {
                      *           "lastError": null,
                      *           "outputs": null,
                      *           "phase": "Running",
-                     *           "startedAt": "2026-12-11T09:25:29.081032Z",
+                     *           "startedAt": "2026-12-11T19:27:02.575989Z",
                      *           "step": "select-outdated"
                      *         }
                      *       ],
@@ -32485,13 +32511,13 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `operations-engine-unavailable`, `idp-unavailable`.
+             *     Codes: `operations-engine-unavailable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
-                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. Sent with `idp-unavailable`. */
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. Sent with `idp-unavailable`, `overloaded`. */
                     "Retry-After"?: number;
                     [name: string]: unknown;
                 };
@@ -32521,18 +32547,18 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "cancelRequestedAt": "2026-12-11T09:25:29.250765Z",
+                     *       "cancelRequestedAt": "2026-12-11T19:27:02.830430Z",
                      *       "cancelRequestedBy": "opal",
                      *       "engine": "builtin",
                      *       "environments": [
                      *         "dev"
                      *       ],
-                     *       "finishedAt": "2026-12-11T09:25:29.370768Z",
+                     *       "finishedAt": "2026-12-11T19:27:02.975379Z",
                      *       "links": {
-                     *         "cancel": "/api/v1/operations/op-20261211-b270db42:cancel",
-                     *         "self": "/api/v1/operations/op-20261211-b270db42"
+                     *         "cancel": "/api/v1/operations/op-20261211-8107eed3:cancel",
+                     *         "self": "/api/v1/operations/op-20261211-8107eed3"
                      *       },
-                     *       "operationId": "op-20261211-b270db42",
+                     *       "operationId": "op-20261211-8107eed3",
                      *       "parameters": {
                      *         "batchSize": 20,
                      *         "environments": [
@@ -32560,21 +32586,21 @@ export interface operations {
                      *           }
                      *         ]
                      *       },
-                     *       "runName": "op-20261211-b270db42",
-                     *       "startedAt": "2026-12-11T09:25:29.185037Z",
+                     *       "runName": "op-20261211-8107eed3",
+                     *       "startedAt": "2026-12-11T19:27:02.589057Z",
                      *       "startedBy": "opal",
                      *       "steps": [
                      *         {
                      *           "attempts": 0,
                      *           "clusterId": "",
-                     *           "finishedAt": "2026-12-11T09:25:29.349565Z",
+                     *           "finishedAt": "2026-12-11T19:27:02.949446Z",
                      *           "item": "",
                      *           "lastError": null,
                      *           "outputs": {
                      *             "note": "stopped by opal"
                      *           },
                      *           "phase": "Stopped",
-                     *           "startedAt": "2026-12-11T09:25:29.081032Z",
+                     *           "startedAt": "2026-12-11T19:27:02.575989Z",
                      *           "step": "select-outdated"
                      *         }
                      *       ],
@@ -32652,9 +32678,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -32688,7 +32714,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "cancelRequestedAt": "2026-12-11T09:25:29.250765Z",
+                     *       "cancelRequestedAt": "2026-12-11T19:27:02.830430Z",
                      *       "cancelRequestedBy": "opal",
                      *       "engine": "builtin",
                      *       "environments": [
@@ -32696,10 +32722,10 @@ export interface operations {
                      *       ],
                      *       "finishedAt": null,
                      *       "links": {
-                     *         "cancel": "/api/v1/operations/op-20261211-b270db42:cancel",
-                     *         "self": "/api/v1/operations/op-20261211-b270db42"
+                     *         "cancel": "/api/v1/operations/op-20261211-8107eed3:cancel",
+                     *         "self": "/api/v1/operations/op-20261211-8107eed3"
                      *       },
-                     *       "operationId": "op-20261211-b270db42",
+                     *       "operationId": "op-20261211-8107eed3",
                      *       "parameters": {
                      *         "batchSize": 20,
                      *         "environments": [
@@ -32717,8 +32743,8 @@ export interface operations {
                      *         "total": 1
                      *       },
                      *       "report": null,
-                     *       "runName": "op-20261211-b270db42",
-                     *       "startedAt": "2026-12-11T09:25:29.185037Z",
+                     *       "runName": "op-20261211-8107eed3",
+                     *       "startedAt": "2026-12-11T19:27:02.589057Z",
                      *       "startedBy": "opal",
                      *       "steps": [
                      *         {
@@ -32729,7 +32755,7 @@ export interface operations {
                      *           "lastError": null,
                      *           "outputs": null,
                      *           "phase": "Running",
-                     *           "startedAt": "2026-12-11T09:25:29.081032Z",
+                     *           "startedAt": "2026-12-11T19:27:02.575989Z",
                      *           "step": "select-outdated"
                      *         }
                      *       ],
@@ -32833,9 +32859,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -32873,7 +32899,7 @@ export interface operations {
                      * @example {
                      *       "clusters": [
                      *         {
-                     *           "asOf": "2026-12-11T09:25:11.823020Z",
+                     *           "asOf": "2026-12-11T19:26:35.652445Z",
                      *           "bundle": {
                      *             "actionsDiffer": [],
                      *             "actionsDifferTotal": 0,
@@ -34112,9 +34138,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -34166,7 +34192,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "from": "2026-12-04T09:25:11.957044Z",
+                     *       "from": "2026-12-04T19:26:35.895609Z",
                      *       "items": [
                      *         {
                      *           "action": "create",
@@ -34185,9 +34211,9 @@ export interface operations {
                      *               "source": "cmapi"
                      *             }
                      *           ],
-                     *           "firstAt": "2026-12-11T09:25:08.447113Z",
+                     *           "firstAt": "2026-12-11T19:26:28.788941Z",
                      *           "id": "rej-2",
-                     *           "lastAt": "2026-12-11T09:25:08.447113Z",
+                     *           "lastAt": "2026-12-11T19:26:28.788941Z",
                      *           "namespace": "kube-tools",
                      *           "outcome": "refused",
                      *           "plugin": "namespaces",
@@ -34213,9 +34239,9 @@ export interface operations {
                      *               "source": "cmapi"
                      *             }
                      *           ],
-                     *           "firstAt": "2026-12-11T09:25:05.069008Z",
+                     *           "firstAt": "2026-12-11T19:26:23.577086Z",
                      *           "id": "rej-1",
-                     *           "lastAt": "2026-12-11T09:25:05.069008Z",
+                     *           "lastAt": "2026-12-11T19:26:23.577086Z",
                      *           "namespace": "search-dev",
                      *           "outcome": "refused",
                      *           "plugin": "namespaces",
@@ -34312,9 +34338,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -34364,7 +34390,7 @@ export interface operations {
                      * @example {
                      *       "clusters": [
                      *         {
-                     *           "asOf": "2026-12-11T09:25:11.823020Z",
+                     *           "asOf": "2026-12-11T19:26:35.652445Z",
                      *           "bundle": {
                      *             "actionsDiffer": [],
                      *             "actionsDifferTotal": 0,
@@ -35170,9 +35196,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -35352,9 +35378,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -35475,9 +35501,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -35578,9 +35604,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -35614,7 +35640,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "exportedAt": "2026-12-11T09:25:13.698620Z",
+                     *       "exportedAt": "2026-12-11T19:26:39.186796Z",
                      *       "from": "2026-11-01T00:00:00Z",
                      *       "items": [
                      *         {
@@ -35768,9 +35794,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -35823,31 +35849,31 @@ export interface operations {
                      *         "payments": 4
                      *       },
                      *       "createdSince": "30d",
-                     *       "from": "2026-11-11T09:25:13.331616Z",
+                     *       "from": "2026-11-11T19:26:38.793195Z",
                      *       "items": [
                      *         {
                      *           "approval": "auto:baseline-rnd-namespace",
                      *           "clusterId": "CRC",
-                     *           "createdAt": "2026-12-11T09:25:09.141190Z",
+                     *           "createdAt": "2026-12-11T19:26:31.046278Z",
                      *           "environment": "dev",
-                     *           "leadTimeSeconds": 0.331581,
+                     *           "leadTimeSeconds": 0.407776,
                      *           "namespace": "notes-dev",
                      *           "requestId": "req-20261211-0017",
                      *           "requestedBy": "ola",
-                     *           "submittedAt": "2026-12-11T09:25:08.809609Z",
+                     *           "submittedAt": "2026-12-11T19:26:30.638502Z",
                      *           "team": "payments",
                      *           "tier": "small"
                      *         },
                      *         {
                      *           "approval": "auto:baseline-rnd-namespace",
                      *           "clusterId": "CRC",
-                     *           "createdAt": "2026-12-11T09:25:05.511514Z",
+                     *           "createdAt": "2026-12-11T19:26:24.360396Z",
                      *           "environment": "dev",
-                     *           "leadTimeSeconds": 0.672667,
+                     *           "leadTimeSeconds": 1.075217,
                      *           "namespace": "search-dev",
                      *           "requestId": "req-20261211-0013",
                      *           "requestedBy": "ola",
-                     *           "submittedAt": "2026-12-11T09:25:04.838847Z",
+                     *           "submittedAt": "2026-12-11T19:26:23.285179Z",
                      *           "team": "payments",
                      *           "tier": "small"
                      *         }
@@ -35855,12 +35881,12 @@ export interface operations {
                      *       "page": {
                      *         "from": 1,
                      *         "limit": 2,
-                     *         "nextCursor": "eyJrIjpbLTE3OTY5ODExMDUuNTExNTE0LCJzZWFyY2gtZGV2IiwiQ1JDIl0sImQiOiJuZXh0IiwiaCI6IjUxOTE1MDFkM2E0ZDcyN2Yifd4q35HH-qhMOec60w",
+                     *         "nextCursor": "eyJrIjpbLTE3OTcwMTcxODQuMzYwMzk2LCJzZWFyY2gtZGV2IiwiQ1JDIl0sImQiOiJuZXh0IiwiaCI6IjUxOTE1MDFkM2E0ZDcyN2YifRvwiQ1Fe1VrUo8kSg",
                      *         "prevCursor": null,
                      *         "to": 2,
                      *         "total": 4
                      *       },
-                     *       "to": "2026-12-11T09:25:13.331616Z",
+                     *       "to": "2026-12-11T19:26:38.793195Z",
                      *       "total": 4
                      *     }
                      */
@@ -35935,9 +35961,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -36104,9 +36130,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -36238,9 +36264,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -36321,11 +36347,11 @@ export interface operations {
                      *           "baseSha": "4be6f0836627decbc0645708d2282a73fe75af6b",
                      *           "beyondTier": null,
                      *           "clusterId": "CRC",
-                     *           "createdAt": "2026-12-11T09:24:51.092029Z",
+                     *           "createdAt": "2026-12-11T19:26:05.756613Z",
                      *           "env": "dev",
                      *           "events": [
                      *             {
-                     *               "at": "2026-12-11T09:24:51.184634Z",
+                     *               "at": "2026-12-11T19:26:05.913127Z",
                      *               "by": "ola",
                      *               "event": "plan_needs_approval",
                      *               "note": "waiting for [('approver-platform', 1)]",
@@ -36369,7 +36395,7 @@ export interface operations {
                      *             "submittedByClient": null
                      *           },
                      *           "status": "pending_approval",
-                     *           "updatedAt": "2026-12-11T09:24:51.027151Z"
+                     *           "updatedAt": "2026-12-11T19:26:05.784758Z"
                      *         }
                      *       ],
                      *       "letters": {
@@ -36456,9 +36482,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -36510,67 +36536,67 @@ export interface operations {
                      *       "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:24:49.319083Z",
+                     *       "createdAt": "2026-12-11T19:26:03.426468Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:24:49.381538Z",
+                     *           "at": "2026-12-11T19:26:03.507520Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "auto:baseline-rnd-namespace",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:24:49.517893Z",
+                     *           "at": "2026-12-11T19:26:03.675495Z",
                      *           "by": "cmapi-bot",
                      *           "event": "branch_pushed",
                      *           "note": "cmapi/CRC/req-20261211-0001 at 4be6f083 on aaaaaaaa (created)",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:24:49.605351Z",
+                     *           "at": "2026-12-11T19:26:03.740973Z",
                      *           "by": "cmapi-bot",
                      *           "event": "pr_opened",
                      *           "note": "cmapi/CRC/req-20261211-0001 #1",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:24:49.676594Z",
+                     *           "at": "2026-12-11T19:26:03.790543Z",
                      *           "by": "ci",
                      *           "event": "ci",
                      *           "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:24:49.897375Z",
+                     *           "at": "2026-12-11T19:26:04.075346Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "apply_started",
                      *           "note": "applying 4be6f083 before the merge",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:24:49.945141Z",
+                     *           "at": "2026-12-11T19:26:04.156183Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "applied",
                      *           "note": "5 objects from cmapi/CRC/req-20261211-0001 at 4be6f083, before the merge, confirmed by a read: 1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
                      *           "status": "applied"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:24:49.991683Z",
+                     *           "at": "2026-12-11T19:26:04.214004Z",
                      *           "by": "worker",
                      *           "event": "merge_verified",
                      *           "note": "merged 4be6f083; the folder at it is the plan's",
                      *           "status": "applied"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:24:50.004274Z",
+                     *           "at": "2026-12-11T19:26:04.228765Z",
                      *           "by": "cmapi-bot",
                      *           "event": "merged",
                      *           "note": "merged 4be6f083",
                      *           "status": "merged"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:24:50.019292Z",
+                     *           "at": "2026-12-11T19:26:04.249126Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "synced",
                      *           "note": "applied and confirmed by a read before the merge",
@@ -36620,7 +36646,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "synced",
-                     *       "updatedAt": "2026-12-11T09:24:49.861540Z"
+                     *       "updatedAt": "2026-12-11T19:26:04.118960Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -36694,9 +36720,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -36807,9 +36833,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -36845,63 +36871,63 @@ export interface operations {
                      * @example {
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:24:49.381538Z",
+                     *           "at": "2026-12-11T19:26:03.507520Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "auto:baseline-rnd-namespace",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:24:49.517893Z",
+                     *           "at": "2026-12-11T19:26:03.675495Z",
                      *           "by": "cmapi-bot",
                      *           "event": "branch_pushed",
                      *           "note": "cmapi/CRC/req-20261211-0001 at 4be6f083 on aaaaaaaa (created)",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:24:49.605351Z",
+                     *           "at": "2026-12-11T19:26:03.740973Z",
                      *           "by": "cmapi-bot",
                      *           "event": "pr_opened",
                      *           "note": "cmapi/CRC/req-20261211-0001 #1",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:24:49.676594Z",
+                     *           "at": "2026-12-11T19:26:03.790543Z",
                      *           "by": "ci",
                      *           "event": "ci",
                      *           "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:24:49.897375Z",
+                     *           "at": "2026-12-11T19:26:04.075346Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "apply_started",
                      *           "note": "applying 4be6f083 before the merge",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:24:49.945141Z",
+                     *           "at": "2026-12-11T19:26:04.156183Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "applied",
                      *           "note": "5 objects from cmapi/CRC/req-20261211-0001 at 4be6f083, before the merge, confirmed by a read: 1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
                      *           "status": "applied"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:24:49.991683Z",
+                     *           "at": "2026-12-11T19:26:04.214004Z",
                      *           "by": "worker",
                      *           "event": "merge_verified",
                      *           "note": "merged 4be6f083; the folder at it is the plan's",
                      *           "status": "applied"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:24:50.004274Z",
+                     *           "at": "2026-12-11T19:26:04.228765Z",
                      *           "by": "cmapi-bot",
                      *           "event": "merged",
                      *           "note": "merged 4be6f083",
                      *           "status": "merged"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:24:50.019292Z",
+                     *           "at": "2026-12-11T19:26:04.249126Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "synced",
                      *           "note": "applied and confirmed by a read before the merge",
@@ -36983,9 +37009,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -37032,7 +37058,7 @@ export interface operations {
                      *       "approval": {
                      *         "approvals": [
                      *           {
-                     *             "at": "2026-12-11T09:24:51.373935Z",
+                     *             "at": "2026-12-11T19:26:06.207883Z",
                      *             "comment": "sizing reviewed",
                      *             "relayedBy": null,
                      *             "sub": "sub-amy",
@@ -37060,25 +37086,25 @@ export interface operations {
                      *       "baseSha": "4be6f0836627decbc0645708d2282a73fe75af6b",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:24:51.092029Z",
+                     *       "createdAt": "2026-12-11T19:26:05.756613Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:24:51.184634Z",
+                     *           "at": "2026-12-11T19:26:05.913127Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
                      *           "status": "pending_approval"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:24:51.405732Z",
+                     *           "at": "2026-12-11T19:26:06.242569Z",
                      *           "by": "amy",
                      *           "event": "approval",
                      *           "note": "sizing reviewed",
                      *           "status": "pending_approval"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:24:51.427386Z",
+                     *           "at": "2026-12-11T19:26:06.275336Z",
                      *           "by": "amy",
                      *           "event": "approved",
                      *           "note": "approval count met",
@@ -37122,7 +37148,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-11T09:24:51.267278Z"
+                     *       "updatedAt": "2026-12-11T19:26:06.140193Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -37235,9 +37261,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -37299,18 +37325,18 @@ export interface operations {
                      *       "baseSha": "99d62fc0d65d5b657ee34835418458c7224dac2b",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:03.956647Z",
+                     *       "createdAt": "2026-12-11T19:26:21.858978Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:03.988597Z",
+                     *           "at": "2026-12-11T19:26:21.942957Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
                      *           "status": "pending_approval"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:04.412031Z",
+                     *           "at": "2026-12-11T19:26:22.641031Z",
                      *           "by": "ola",
                      *           "event": "cancel",
                      *           "note": "",
@@ -37354,7 +37380,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "cancelled",
-                     *       "updatedAt": "2026-12-11T09:25:04.253288Z"
+                     *       "updatedAt": "2026-12-11T19:26:22.510430Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -37454,9 +37480,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -37527,18 +37553,18 @@ export interface operations {
                      *       "baseSha": "99d62fc0d65d5b657ee34835418458c7224dac2b",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:04.122044Z",
+                     *       "createdAt": "2026-12-11T19:26:22.247022Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:04.162953Z",
+                     *           "at": "2026-12-11T19:26:22.293992Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
                      *           "status": "pending_approval"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:04.302039Z",
+                     *           "at": "2026-12-11T19:26:22.501852Z",
                      *           "by": "amy",
                      *           "event": "rejected",
                      *           "note": "Use the medium tier",
@@ -37582,7 +37608,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "rejected",
-                     *       "updatedAt": "2026-12-11T09:25:04.142472Z"
+                     *       "updatedAt": "2026-12-11T19:26:22.372129Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -37695,9 +37721,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -37749,67 +37775,67 @@ export interface operations {
                      *       "baseSha": "99d62fc0d65d5b657ee34835418458c7224dac2b",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:04.838847Z",
+                     *       "createdAt": "2026-12-11T19:26:23.285179Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:04.869928Z",
+                     *           "at": "2026-12-11T19:26:23.342765Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "auto:baseline-rnd-namespace",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:04.928320Z",
+                     *           "at": "2026-12-11T19:26:23.411396Z",
                      *           "by": "cmapi-bot",
                      *           "event": "branch_pushed",
                      *           "note": "cmapi/CRC/req-20261211-0013 at 5cd34037 on 99d62fc0 (created)",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:04.971518Z",
+                     *           "at": "2026-12-11T19:26:23.455176Z",
                      *           "by": "cmapi-bot",
                      *           "event": "pr_opened",
                      *           "note": "cmapi/CRC/req-20261211-0013 #11",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:05.079415Z",
+                     *           "at": "2026-12-11T19:26:23.590036Z",
                      *           "by": "ci",
                      *           "event": "ci",
                      *           "note": "kubeconform: pass; kyverno: pass; cmapi check: fail",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:05.107137Z",
+                     *           "at": "2026-12-11T19:26:23.656344Z",
                      *           "by": "ci",
                      *           "event": "head_moved",
                      *           "note": "PR head moved from 5cd34037 to 8cf20f3a after approval",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:05.123353Z",
+                     *           "at": "2026-12-11T19:26:23.693489Z",
                      *           "by": "ci",
                      *           "event": "pr_failed",
                      *           "note": "checks failed",
                      *           "status": "failed"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:05.123414Z",
+                     *           "at": "2026-12-11T19:26:23.693538Z",
                      *           "by": "worker",
                      *           "event": "pr_closed",
                      *           "note": "#11: its checks failed; the request is failed and may be retried",
                      *           "status": "failed"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:05.166636Z",
+                     *           "at": "2026-12-11T19:26:23.750438Z",
                      *           "by": "worker",
                      *           "event": "branch_deleted",
                      *           "note": "cmapi/CRC/req-20261211-0013 at 8cf20f3a",
                      *           "status": "failed"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:05.263557Z",
+                     *           "at": "2026-12-11T19:26:23.914191Z",
                      *           "by": "opal",
                      *           "event": "retry",
                      *           "note": "retry requested",
@@ -37859,7 +37885,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-11T09:25:05.108110Z"
+                     *       "updatedAt": "2026-12-11T19:26:23.786123Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -37959,9 +37985,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -38013,67 +38039,67 @@ export interface operations {
                      *       "baseSha": "99d62fc0d65d5b657ee34835418458c7224dac2b",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-11T09:25:06.861811Z",
+                     *       "createdAt": "2026-12-11T19:26:26.119398Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-11T09:25:06.893000Z",
+                     *           "at": "2026-12-11T19:26:26.216910Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "auto:baseline-rnd-namespace",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:06.992525Z",
+                     *           "at": "2026-12-11T19:26:26.563969Z",
                      *           "by": "cmapi-bot",
                      *           "event": "branch_pushed",
                      *           "note": "cmapi/CRC/req-20261211-0015 at a1da9adc on 99d62fc0 (created)",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:07.043662Z",
+                     *           "at": "2026-12-11T19:26:26.626273Z",
                      *           "by": "cmapi-bot",
                      *           "event": "pr_opened",
                      *           "note": "cmapi/CRC/req-20261211-0015 #14",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:07.088659Z",
+                     *           "at": "2026-12-11T19:26:26.673924Z",
                      *           "by": "ci",
                      *           "event": "ci",
                      *           "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:07.138866Z",
+                     *           "at": "2026-12-11T19:26:26.750591Z",
                      *           "by": "cmapi-bot",
                      *           "event": "merge_started",
                      *           "note": "merging a1da9adc into main",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:07.147097Z",
+                     *           "at": "2026-12-11T19:26:26.761252Z",
                      *           "by": "worker",
                      *           "event": "merge_verified",
                      *           "note": "merged a1da9adc; the folder at it is the plan's",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:07.158373Z",
+                     *           "at": "2026-12-11T19:26:26.773573Z",
                      *           "by": "cmapi-bot",
                      *           "event": "merged",
                      *           "note": "merged a1da9adc",
                      *           "status": "merged"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:07.229464Z",
+                     *           "at": "2026-12-11T19:26:26.852577Z",
                      *           "by": "worker",
                      *           "event": "sync_timeout",
                      *           "note": "orders-dev exists on the cluster and cmapi does not manage it; nothing applied",
                      *           "status": "sync_failed"
                      *         },
                      *         {
-                     *           "at": "2026-12-11T09:25:07.412468Z",
+                     *           "at": "2026-12-11T19:26:27.090316Z",
                      *           "by": "opal",
                      *           "event": "revert_requested",
                      *           "note": "",
@@ -38123,7 +38149,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "sync_failed",
-                     *       "updatedAt": "2026-12-11T09:25:07.251904Z"
+                     *       "updatedAt": "2026-12-11T19:26:26.954522Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -38223,9 +38249,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -38500,9 +38526,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -38648,9 +38674,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -38821,9 +38847,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -38860,6 +38886,21 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["Version"];
+                };
+            };
+            /**
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             *
+             *     Codes: `overloaded`.
+             */
+            503: {
+                headers: {
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
         };
@@ -38990,6 +39031,21 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
+            /**
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             *
+             *     Codes: `overloaded`.
+             */
+            503: {
+                headers: {
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
         };
     };
     core_git_webhook: {
@@ -39108,6 +39164,21 @@ export interface operations {
              */
             422: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             *
+             *     Codes: `overloaded`.
+             */
+            503: {
+                headers: {
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. */
+                    "Retry-After": number;
                     [name: string]: unknown;
                 };
                 content: {

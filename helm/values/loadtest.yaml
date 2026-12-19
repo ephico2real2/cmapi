@@ -40,7 +40,13 @@ delivery:
   mode: apply
   syncTimeout: 2m
   hubDeliverer: {enabled: true, acknowledgeDirectWrites: true}
-api: {replicas: 1}
+# One API pod of prod's size (helm/values/prod.yaml, api.resources), which takes one pod's share of the design load: prod
+# runs 3, so a third of it (#1126, the owner's decision 58). The load test's read script sends that share (#1128).
+api:
+  replicas: 1
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {cpu: "2", memory: 1Gi}
 worker: {replicas: 1}
 database:
   cnpg: {verifyFull: true}

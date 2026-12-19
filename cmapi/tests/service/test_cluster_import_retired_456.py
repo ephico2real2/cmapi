@@ -9,6 +9,20 @@ from test_cluster_import_log_456 import capture_registry_logs, import_events, re
 from test_registry_survives_419 import good, html_proxy, registry, secret
 
 
+def status_samples(cluster_id):
+    return {sample.labels["status"]: sample.value for sample in CLUSTER_STATUS.collect()[0].samples
+            if sample.labels["cluster_id"] == cluster_id}
+
+
+def test_first_relist_publishes_status_for_missing_import(capture_registry_logs):
+    reg = registry({"ABSENT": good}, [])
+    with capture_registry_logs() as events:
+        reg.refresh()
+    assert status_samples("ABSENT") == {s: int(s == "not-imported") for s in STATUSES}
+    assert reg.get("ABSENT").checked_at is None
+    assert import_events(events) == []
+
+
 @pytest.mark.parametrize("status,handler,data", [
     ("connected", good, {}),
     ("unreachable", refusing, {}),
@@ -23,7 +37,7 @@ def test_secret_removal_logs_one_transition_and_reimport_logs_once(status, handl
         st = reg.clusters["TEST"]
         assert st.status == status
         checked_at = st.checked_at
-        old_metrics = {s: CLUSTER_STATUS.labels("TEST", s)._value.get() for s in STATUSES}
+        assert status_samples("TEST")[status] == 1
         reg.source.secrets = []
         with capture_registry_logs() as events:
             reg.refresh()
@@ -34,7 +48,7 @@ def test_secret_removal_logs_one_transition_and_reimport_logs_once(status, handl
         }]
         assert st.status == "not-imported" and st.findings == [NO_IMPORT_SECRET]
         assert st.checked_at == checked_at
-        assert {s: CLUSTER_STATUS.labels("TEST", s)._value.get() for s in STATUSES} == old_metrics
+        assert status_samples("TEST") == {s: int(s == "not-imported") for s in STATUSES}
         assert st.trust is st.client is st.cache is st.ledger is None
         handlers["TEST"] = good
         reg.source.secrets = [secret("TEST")]

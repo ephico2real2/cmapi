@@ -567,6 +567,28 @@ def problems(doc, only=None):
     for piece in applies:
         need("--server-side" in piece and "--field-manager=cmapi-wave1" in piece, f"an apply without --server-side --field-manager=cmapi-wave1: {piece.strip()}")
         need(not re.search(r"-R\b.*environment|environment/?\"?\s+-R", piece), f"-R on the environment: {piece.strip()}")
+    # #1044: the rollback deletes an object only by the receipt of its creation, so what a step creates is recorded: each file
+    # that an apply names goes through apply-in-order.sh --record crc, by its name or by a loop over its folder, and secrets.sh
+    # records the Secrets it creates.
+    record = 'deploy/kind-import/apply-in-order.sh --record crc "{}" cmapi-wave1 oc'
+    loops = [line for line in lines if line.strip().startswith("for f in ") and line.strip().endswith("; do " + record.format("$f") + "; done")]
+    # First means on an earlier line of the same step: an apply that comes first creates the object, and leaves nothing to record.
+    for body in steps.values():
+        step_lines = re.sub(r"\\\n\s*", " ", body).splitlines()
+        for i, line in enumerate(step_lines):
+            earlier = step_lines[:i]
+            for piece in re.split(r"&&|;", line):
+                if not re.search(r"\boc apply\b", piece) or "--dry-run=server" in piece:
+                    continue
+                for target in re.findall(r'-f "([^"]+)"', piece):
+                    if target.endswith(".yaml") or target == "$I":
+                        recorded = any(record.format(target) in e for e in earlier)
+                    else:
+                        recorded = any(e in loops and '"' + target.rstrip("/") + '/"*.yaml' in e for e in earlier)
+                    need(recorded, f"an apply of {target} whose new objects are not recorded first (#1044)")
+    # #1153: what the run created goes by its receipt, never by its name (steps 18 and 20).
+    need(not re.search(r"^\s*oc delete (keycloakrealmimport|job) ", run, re.M), "a step deletes what the run created by its name, not by its receipt (#1153)")
+    need(" --record crc" in steps.get(11, ""), "secrets.sh does not record the Secrets it creates (#1044)")
     # The owner's requirement: a stop stops every later step. Each step is `( set -euo pipefail ... ); stopped $? N`: a subshell, so a failure never closes the terminal, and the stop written down,
     # so it holds for a step pasted later. Not `( ... ) || stopped`, which turns set -e off inside. Each looks at the stop file first; import-wait is given it, since it must withdraw an import on it.
     prelude = (re.search(r"^## The run\n.*?```bash\n(.*?)```", doc, re.S | re.M) or [None, ""])[1]
@@ -625,7 +647,7 @@ def problems(doc, only=None):
     out.extend(bundle_problems(doc))
     out.extend(owner_secret_problems(doc))
     need("Sign in once as `cmapi.requester`" in doc, "the owner's LDAP sign-in")
-    need("jsonpath={.data.cmapi\\.requester}' \\| base64 -d \\| pbcopy" in doc, "the owner's password to the clipboard")
+    need("jsonpath={.data.cmapi\\.requester}' 2>/dev/null \\| base64 -d \\| pbcopy" in doc, "the owner's password to the clipboard")
     need("LDAP person" not in doc, "the owner signs in as an LDAP person, whom the realm cannot read any more")
     need("Secret `cmapi-ldap-test-users`" in doc and "--remove-test-identities" in doc, "the rollback's LDAP half")
     need("gitea" not in doc.lower(), "Gitea in the runbook")
@@ -645,8 +667,18 @@ MUTANTS = {
     "an apply not server-side": ('oc apply --server-side --field-manager=cmapi-wave1 -f "$R/environment/"', 'oc apply --field-manager=cmapi-wave1 -f "$R/environment/"'),
     "-R on the environment": ('--field-manager=cmapi-wave1 -f "$R/environment/"', '--field-manager=cmapi-wave1 -R -f "$R/environment/"'),
     "the backup without the gate": ('  $G gate "$STOP"\n  deploy/crc-backup.sh\n', "  deploy/crc-backup.sh\n"),
-    "the workloads without the gate": ('  $G gate "$STOP"\n  oc apply --server-side --field-manager=cmapi-wave1 -f "$R/components/cmapi/40-networkpolicy.yaml"', '  oc apply --server-side --field-manager=cmapi-wave1 -f "$R/components/cmapi/40-networkpolicy.yaml"'),
-    "a broad delete": ("oc delete keycloakrealmimport cmapi -n keycloak", "oc delete keycloakrealmimport --all -n keycloak"),
+    "the workloads without the gate": ('  $G gate "$STOP"\n  deploy/kind-import/apply-in-order.sh --record crc "$R/components/cmapi/40-networkpolicy.yaml"', '  deploy/kind-import/apply-in-order.sh --record crc "$R/components/cmapi/40-networkpolicy.yaml"'),
+    # #1044: what a step creates must be recorded for the rollback.
+    "the database not recorded": ('  deploy/kind-import/apply-in-order.sh --record crc "$R/components/database-cnpg/cluster.yaml" cmapi-wave1 oc\n', ""),
+    "the realm's import not recorded": ('  deploy/kind-import/apply-in-order.sh --record crc "$I" cmapi-wave1 oc\n', ""),
+    "the environment recorded for its namespaces alone": ('for f in "$R/environment/"*.yaml; do deploy/kind-import/apply-in-order.sh --record crc "$f" cmapi-wave1 oc; done', 'deploy/kind-import/apply-in-order.sh --record crc "$R/environment/00-namespaces.yaml" cmapi-wave1 oc'),
+    "the front door not recorded": (' "$R/components/portal/"*.yaml; do', '; do'),
+    "the Secrets not recorded": ('--test-users --record crc', '--test-users'),
+    "a broad delete": ("deploy/kind-import/receipts.sh delete crc KeycloakRealmImport/keycloak/cmapi", "oc delete keycloakrealmimport --all -n keycloak"),
+    # #1153: steps 18 and 20 delete only by receipt, and a record that comes after its apply records nothing.
+    "step 18's import deleted by name": ("deploy/kind-import/receipts.sh delete crc KeycloakRealmImport/keycloak/cmapi", "oc delete keycloakrealmimport cmapi -n keycloak"),
+    "step 20's Job deleted by name": ("deploy/kind-import/receipts.sh delete crc Job/cmapi/cmapi-realm-sync", "oc delete job cmapi-realm-sync -n cmapi --ignore-not-found"),
+    "the realm's import recorded after its apply": ('  deploy/kind-import/apply-in-order.sh --record crc "$I" cmapi-wave1 oc\n  oc apply --server-side --field-manager=cmapi-wave1 -f "$I"\n', '  oc apply --server-side --field-manager=cmapi-wave1 -f "$I"\n  deploy/kind-import/apply-in-order.sh --record crc "$I" cmapi-wave1 oc\n'),
     "TLS off": ('  deploy/crc-trust.sh --check\n', '  curl -k x\n  deploy/crc-trust.sh --check\n'),
     "the issuer check skipped": ("deploy/secrets.sh --issuer https://keycloak.apps-crc.testing/realms/cmapi --ca-file \"$CMAPI_CRC_CA\"", "deploy/secrets.sh --no-issuer-check"),
     "a compare dropped": ('$G compare "$RUN/s0.json" "$RUN/s3.json"', "true"),

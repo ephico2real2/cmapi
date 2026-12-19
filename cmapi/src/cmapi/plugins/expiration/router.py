@@ -88,6 +88,15 @@ def _expires(cluster_id: str, name: str, raw: str | None) -> date | None:
         return None
 
 
+def _grace_end(expires: date | None, days: int | None) -> date | None:
+    if expires is None or days is None:
+        return None
+    try:
+        return expires + timedelta(days=days)
+    except OverflowError:
+        return None
+
+
 def _notices(c: AppContext) -> dict[tuple[str, str, str], int]:
     """(cluster, namespace, date) -> the notices sent before that date (thresholds 14, 7 and 1, not grace or delete)."""
     with c.db.session() as s:
@@ -139,7 +148,7 @@ def expiration_rows(c: AppContext, who: Identity, day: date) -> tuple[list[dict[
             rows.append({"name": m["name"], "clusterId": st.cluster_id, "env": labels.get("cmapi.net/env") or env,
                          "team": c.cfg.metadata.team_of(labels), "app": labels.get("cmapi.net/app"), "created": created,
                          "expiresAt": raw, "daysLeft": (expires - day).days if expires else None, "state": state,
-                         "graceEnds": expires + timedelta(days=rules.grace_days) if expires and rules else None,
+                         "graceEnds": _grace_end(expires, rules.grace_days if rules else None),
                          "lifetimeDays": (expires - created).days if expires and created else None,
                          "noticesSent": notices.get((st.cluster_id, m["name"], raw), 0) if expires else 0,
                          "openRequest": open_map.get((st.cluster_id, m["name"])), "actions": actions_of(on, expires)})
@@ -174,10 +183,15 @@ def expirations(q: Text = "", env: Env = None, cluster_id: ClusterFilter = None,
     query = ListQuery(q=q, filters={"env": env or "", "clusterId": cluster_id or "", "team": team or ""}, sort=sort, limit=limit,
                       cursor=cursor, context={"state": state or "", "today": day.isoformat()})
     lister = Lister(c.lister.secret, SORTS)
-    page = lister.page([r for r in rows if STATES[state](r)] if state else rows, query)
-    # The counts are over the other filters, not over the chosen state: each chip keeps its number.
-    others = lister.filtered(rows, query)
-    page["facets"] = {name: sum(1 for r in others if test(r)) for name, test in STATES.items()}
+    if state:
+        page = lister.page([r for r in rows if STATES[state](r)], query)
+        # The counts are over the other filters, not over the chosen state: each chip keeps its number.
+        others = lister.filtered(rows, query)
+        page["facets"] = {name: sum(1 for r in others if test(r)) for name, test in STATES.items()}
+    else:
+        # With no state chosen the page's rows are the rows to count, so the page counts them: one filter and sort of the
+        # rows, not two (#1126).
+        page = lister.page(rows, query, facets=STATES)
     page["rules"] = {e: _rules_view(c, e) for e in sorted(envs)}
     page["today"] = day
     return page
@@ -223,7 +237,7 @@ def get_expiration(cluster_id: ClusterId, ns: NamespaceName, response: Response,
             "etag": read.etag, "enabled": on, "expiresAt": raw,
             "liveExpiresAt": (live_meta.get("annotations") or {}).get("cmapi.net/expires-at"), "created": created,
             "daysLeft": (expires - day).days if expires else None, "state": state,
-            "graceEnds": expires + timedelta(days=rules.grace_days) if expires and rules else None,
+            "graceEnds": _grace_end(expires, rules.grace_days if rules else None),
             "lifetimeDays": (expires - created).days if expires and created else None,
             "notices": _sent_notices(c, cluster_id, ns, raw) if raw else [],
             "rules": _rules_view(c, read.env) if rules and read.env else None,

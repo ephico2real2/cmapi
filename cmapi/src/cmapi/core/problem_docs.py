@@ -195,6 +195,9 @@ ACTIONS: dict[str, str] = {
     "validator-busy": "Wait for the number of seconds in `Retry-After`, then send the request again. Nothing was done: every "
                       "slot of this pod for the policy check (kubeconform and Kyverno) was taken. The platform team can raise "
                       "the slots with the pod's memory (docs/18, \"The validator's slots\").",
+    "overloaded": "Wait for the number of seconds in `Retry-After`, then send the request again. Nothing was done: this pod "
+                  "was answering as many requests as it takes at once. If it goes on, the platform team adds API pods "
+                  "(docs/18, \"The API's capacity\").",
     "docs-assets-missing": "Use the image of cmapi, which holds the bundles, or run `cmapi-tools docs-assets` once in a source checkout.",
 }
 

@@ -187,7 +187,7 @@ Each layer only calls the one below it through a published interface: clients th
 - **Attention:** facets.attention counts quota-tight, near limit (80% or more of any hard limit), open recommendation, oversized, idle and open request over the current filters; each count is a one-click filter. Severity for sorting: quota-tight or 95% used 3, 80% used 2, a recommendation, oversized or idle 1, ties by name.
 - **Export:** :export?format=csv streams every row matching the same filters in the same order, capped at 10,000 rows and written to the audit log.
 - **Scope and source:** every row, count, letter, suggestion and export covers only the environments where the caller's roles grant objects:read (requests:read for the request list); there is no team or namespace-name scope. Rows come from the watch cache joined in memory with the latest verdicts and recommendations; nothing calls Thanos and nothing queries the database per row. A cluster that cannot be reached keeps its rows, marked stale with the time of the last good read.
-- **Budgets:** a page answers in under 300 ms p95 and a suggestion in under 150 ms p95 at 5,000 namespaces per instance.
+- **Budgets:** a page answers in under 300 ms p95 and a suggestion in under 150 ms p95 at 5,000 namespaces per instance. They are proven for one API pod of the prod size with its share of the design load: 30 requests a second over prod's 3 pods is 10 a second for each, about 3.3 page reads and 6.7 suggestions (#1126, the owner's decision 58). Past its capacity a pod refuses at once with 503 `overloaded` and `Retry-After` instead of answering late (docs/18, "The API's capacity").
 
 **Adding an offering**, for example a NetworkPolicy baseline:
 
@@ -246,7 +246,7 @@ The figure is steps 8 and 9 as they are since #286. The nine steps:
    - `argocd`: as before, the read runs after Argo CD reports this folder Synced at a revision holding the merge.
    - `apply`, for a cluster with no deliverer, such as CRC: cmapi's worker applies before the merge (#286). GitHub Actions never apply: they only validate.
 
-   A delete stops in awaiting\_prune until a read finds the namespace gone: after an operator confirms the prune in Argo CD (`argocd`), after `POST /admin/prune:confirm` and the worker's delete (`apply`), or whenever the deliverer removes it (`gitops`). The design: `docs/reviews/2026-11-27-issue-751/README.md`.
+   A delete stops in awaiting\_prune until a read finds the namespace gone: after an operator confirms the prune in Argo CD (`argocd`), after `POST /admin/prune:confirm` and the worker's delete (`apply`), or whenever the deliverer removes it (`gitops`). The worker's delete removes one object only: the Namespace whose UID is on record, sent as the delete's precondition. For a delete it is the UID that the delete's plan read; for cluster-onboard's smoke delete, the UID that its own create recorded. A namespace that was deleted and made again under the same name since is not that object: it is left, the request is sync\_failed and its note says what a person does (#1051, `docs/reviews/2026-12-17-issue-1051/README.md`). The design: `docs/reviews/2026-11-27-issue-751/README.md`.
 
 | State | Entered when | Moves to | Lock | Reservation |
 | --- | --- | --- | --- | --- |
@@ -395,7 +395,7 @@ cmapi never logs in to a cluster. The cluster-baseline process creates the cmapi
 
 **Six checks before a cluster is read.**
 
-1. Discover: watch cmapi-imports plus a 5-minute relist. A failed list keeps the previous set.
+1. Discover: list cmapi-imports at start and every 300 seconds by default (no watch is built). A failed list keeps the previous set.
 2. Parse the Secret. Refused for a missing field, a duplicate cluster ID, insecure with caData, invalid caData, or userinfo in apiUrl.
 3. Choose the TLS mode: caData, trusted bundle, or insecure where the environment allows it (rnd only by default).
 4. Connect with GET /version. Fails as unreachable or cert-verify-failed, naming the trust store and the fix.
@@ -665,7 +665,7 @@ Keycloak's own metrics reach the same Prometheus through a ServiceMonitor in cma
 | cmapi\_process\_memory\_bytes, cmapi\_process\_memory\_limit\_bytes | component | cgroup memory.current, memory.max; limit absent when unlimited |
 | cmapi\_process\_cpu\_usage\_seconds\_total, cmapi\_process\_cpu\_limit\_cores | component | cgroup cpu.stat usage\_usec, cpu.max; rate(usage) / limit is utilisation |
 | cmapi\_process\_cpu\_periods\_total, cmapi\_process\_cpu\_throttled\_periods\_total, cmapi\_process\_cpu\_throttled\_seconds\_total | component | cgroup cpu.stat; the saturation signal |
-| cmapi\_event\_loop\_lag\_seconds (histogram) | component | an asyncio probe every second; a blocked loop delays every request on that pod |
+| cmapi\_event\_loop\_lag\_seconds (histogram) | component | not built (#1061); the loop's heartbeat is read by `/livez` and exported as no metric. A blocked loop delays every request on that pod |
 | cmapi\_component\_replicas | component, state (desired, ready) | the Deployments in the cmapi namespace, through a Role with get, list, watch on deployments |
 | cmapi\_db\_pool\_connections, cmapi\_db\_pool\_size | component, state (in\_use, idle, overflow, waiting) | SQLAlchemy pool events |
 | cmapi\_db\_size\_bytes | schema (cmapi, capacity) | pg\_total\_relation\_size summed per schema |

@@ -3,7 +3,8 @@
 way kubectl behaves: a named get of an absent object is rc 1; --ignore-not-found makes that rc 0 with empty output.
 STUB_DIR holds state.json and argv.log. STUB_FAIL is a comma list of 'verb:kind:name' (use * as a wildcard); a match prints
 a Forbidden-style error and exits 1, standing for an API error that is not NotFound. STUB_NO_CRD=true: no KeycloakRealmImport
-type on this server unless a CRD was applied."""
+type on this server unless a CRD was applied. With -v=9 among the arguments it logs on stderr the body it sends or gets for a
+Secret, as client-go does at -v=8 and above (rest/request.go, logBody). A Secret it creates gets the uid uid-<namespace>-<name>."""
 import base64, json, os, sys, fnmatch
 
 try:
@@ -38,11 +39,16 @@ for rule in filter(None, os.environ.get("STUB_FAIL", "").split(",")):
     v, k, nm = rule.split(":")
     if fnmatch.fnmatch(verb, v) and fnmatch.fnmatch(kind, k) and fnmatch.fnmatch(name, nm):
         die(f'Error from server (Forbidden): {kind} "{name}" is forbidden')
+verbose = "-v=9" in argv
+def log_body(prefix, body):
+    if verbose: print(f'I1217 request.go] "{prefix}" body={body}', file=sys.stderr)
 ignore = "--ignore-not-found" in argv or "--ignore-not-found=true" in argv
 def sk(n, nm): return f"{n}/{nm}"
 def emit_secret(s):
     o = opt("-o")
+    log_body("Response Body", json.dumps(s))
     if o == "json": print(json.dumps(s))
+    elif o == "jsonpath={.metadata.uid}": print(s["metadata"].get("uid", ""), end="")
     elif o and o.startswith("jsonpath="):
         key = o.split(".data.")[1].rstrip("}")
         print(s.get("data", {}).get(key, ""), end="")
@@ -68,12 +74,16 @@ if verb == "get" and kind == "keycloakrealmimport":
     if ignore: sys.exit(0)
     die("NotFound")
 if verb == "create" and not kind:
-    for doc in yaml.safe_load_all(sys.stdin.read()):
+    sent = sys.stdin.read()
+    log_body("Request Body", json.dumps(sent))
+    for doc in yaml.safe_load_all(sent):
         if not doc: continue
         assert doc["kind"] == "Secret"
         k = sk(doc["metadata"]["namespace"], doc["metadata"]["name"])
         if k in state["secret"]: die(f'Error from server (AlreadyExists): secrets "{doc["metadata"]["name"]}" already exists')
+        doc["metadata"]["uid"] = "uid-" + k.replace("/", "-")
         state["secret"][k] = {"metadata": doc["metadata"], "data": dict(doc.get("data") or {})}
+        if opt("-o") == "jsonpath={.metadata.uid}": print(doc["metadata"]["uid"], end="")
     save(); sys.exit(0)
 if verb == "get" and kind == "secret" and not name:
     print(json.dumps({"items": [v for k, v in state["secret"].items() if k.startswith(ns + "/")]})); sys.exit(0)

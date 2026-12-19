@@ -8,12 +8,14 @@ from __future__ import annotations
 import uuid
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
+from unittest.mock import MagicMock, Mock
 
 import pytest
+from fastapi import Response
 
 import cmapi.plugins.expiration.router as expiration_mod
 from cmapi.core.db.models import ExpirationNoticeRow
-from cmapi.plugins.expiration.rules import utc_today
+from cmapi.plugins.expiration.rules import ExpirationRules, utc_today
 from test_flow import AMY, NS, OLA, auth, run_jobs
 
 TODAY = date(2026, 11, 16)
@@ -317,3 +319,57 @@ def test_a_date_kept_where_expiration_is_now_off_is_made_permanent_from_the_list
     assert "cmapi.net/expires-at" not in planned.json()["files"]["clusters/CRC/namespaces/payments-dev/namespace.yaml"]
     extended = write(client, keys, "extend", {"days": 5}, etag, dry=True)
     assert extended.status_code == 422 and extended.json()["code"] == "expiration-not-allowed"
+
+
+@pytest.mark.parametrize("expiry,grace_days,expected", [
+    ("9999-12-31", 7, None),
+    ("0001-01-01", 0, date.min),
+    ("0001-01-01", -1, None),
+    ("0001-01-02", -1, date.min),
+])
+def test_grace_at_date_boundaries_in_list(expiry, grace_days, expected):
+    ctx = MagicMock()
+    cluster = Mock(cluster_id="CRC")
+    cluster.policy.environment = "dev"
+    cluster.cache.all.return_value = [{
+        "metadata": {
+            "name": "demo",
+            "labels": {"cmapi.net/managed": "true"},
+            "annotations": {"cmapi.net/expires-at": expiry},
+        }
+    }]
+    ctx.registry.connected.return_value = [cluster]
+    rules = ExpirationRules({"environments": {"dev": {"graceDays": max(0, grace_days)}}})
+    if grace_days < 0:
+        # expiration.yaml refuses a negative grace (#1144); the list still answers for one, past either end of the calendar.
+        rules.envs["dev"] = replace(rules.rules("dev"), grace_days=grace_days)
+    ctx.cfg.expiration = rules
+
+    rows, _ = expiration_mod.expiration_rows(ctx, Mock(), TODAY)
+
+    assert rows[0]["expiresAt"] == expiry
+    assert rows[0]["daysLeft"] == (date.fromisoformat(expiry) - TODAY).days
+    assert rows[0]["graceEnds"] == expected
+
+
+@pytest.mark.parametrize("expiry,days,expected", [
+    (date(9999, 12, 31), 7, None),
+    (date(1, 1, 1), -1, None),
+    (date(1, 1, 2), -1, date.min),
+])
+def test_grace_end_stays_inside_the_date_range(expiry, days, expected):
+    """expiration.yaml refuses a negative graceDays (#1144); the helper still answers None, not a 500, past either end."""
+    assert expiration_mod._grace_end(expiry, days) == expected
+
+
+def test_long_expiry_does_not_break_detail(monkeypatch):
+    ctx = MagicMock()
+    ctx.cfg.expiration.rules.return_value.grace_days = 7
+    read = Mock(env="dev", live=None, etag="sha",
+                git={"metadata": {"annotations": {"cmapi.net/expires-at": "9999-12-31"}}})
+    monkeypatch.setattr(expiration_mod, "read_namespace", lambda *args: read)
+
+    detail = expiration_mod.get_expiration("CRC", "demo", Response(), Mock(), ctx)
+
+    assert detail["expiresAt"] == "9999-12-31"
+    assert detail["graceEnds"] is None

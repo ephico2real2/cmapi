@@ -14,17 +14,25 @@ cleanup() { for i in $("$C" ps -a -q --filter "label=$LABEL"); do "$C" rm -f "$i
 trap cleanup EXIT
 
 mkdir -p "$W/bin" "$W/secrets/cmapi"; export LT_C=$C LT_NAME=$NAME LT_ARGV=$W/argv.log LT_SECRETS=$W/secrets LT_DELETES=$W/deletes
+# The script records the uid of the Secret it creates (deploy/kind-import/receipts.sh), in this test's folder, never the Mac's.
+export CMAPI_RECEIPTS=$W/receipts
 # Every call's arguments are logged, so a password on one can be found, and every name given to ldapdelete, so a broad delete can. exec reaches the container; a Secret is a directory of files.
 cat >"$W/bin/oc" <<'OC'
 #!/usr/bin/env bash
 printf 'oc %s\n' "$*" >>"$LT_ARGV"
-# For crc-rollback.sh: what it would delete on the cluster is logged and not made. The LDAP script's own Secret goes the usual way, below.
-# It talks to CRC unless LT_SERVER names another server, and none of the objects it recorded creating (kind-import/receipts.sh) is there.
+# For crc-rollback.sh: what it would delete on the cluster is logged and not made. It talks to CRC unless LT_SERVER names another
+# server, and none of the objects it recorded creating (kind-import/receipts.sh) is there but the LDAP script's own Secret, which the
+# rollback deletes at its path with the uid of its create as the precondition: that delete is made, and logged.
 if [ -n "${LT_CLUSTER:-}" ]; then case "$*" in
   "whoami --show-server") echo "${LT_SERVER:-https://api.crc.testing:6443}"; exit 0;;
+  "get secret cmapi-ldap-test-users -n cmapi --ignore-not-found -o jsonpath={.metadata.uid}|{.metadata.resourceVersion}")
+    [ ! -d "$LT_SECRETS/cmapi/cmapi-ldap-test-users" ] || printf 'uid-ldap-test-users|1'; exit 0;;
   "get "*' --ignore-not-found -o jsonpath={.metadata.uid}|{.metadata.resourceVersion}') exit 0;;
-  "delete secret cmapi-ldap-test-users "*) ;;
+  "delete --raw /api/v1/namespaces/cmapi/secrets/cmapi-ldap-test-users -f -")
+    grep -qF '"preconditions":{"uid":"uid-ldap-test-users","resourceVersion":"1"}' || exit 1
+    printf '%s\n' "$*" >>"$LT_CLUSTER"; rm -rf "${LT_SECRETS:?}/cmapi/cmapi-ldap-test-users"; exit 0;;
   "delete "*) printf '%s\n' "$*" >>"$LT_CLUSTER"; exit 0;;
+  "wait --for=delete secret/cmapi-ldap-test-users -n cmapi "*) exit 0;;
   "get pvc "*|"label namespace "*) exit 0;;
   "get namespaces -l cmapi.net/managed=true -o name") exit 0;;   # no namespace a request delivered (#267)
 esac; fi
@@ -41,7 +49,8 @@ case "$*" in
   "get cm ldap-acls -n ldap-testing -o json") printf '{"metadata":{"name":"ldap-acls"},"data":{"configure-acls.ldif":""}}\n'; exit 0;;
   "replace -f -") cat >/dev/null; exit 0;;
   "create secret generic "*)
-    d=$LT_SECRETS/$6/$4; [ ! -e "$d" ] || { echo "already exists" >&2; exit 1; }; mkdir -p "$d"; cp "${7#--from-file=}"/* "$d/"; exit 0;;
+    d=$LT_SECRETS/$6/$4; [ ! -e "$d" ] || { echo "already exists" >&2; exit 1; }; mkdir -p "$d"; cp "${7#--from-file=}"/* "$d/"
+    case "$*" in *" -o jsonpath={.metadata.uid}") printf 'uid-ldap-test-users';; esac; exit 0;;
   "delete secret "*) rm -rf "${LT_SECRETS:?}/$5/$3"; exit 0;;
 esac
 echo "stub oc: unhandled $*" >&2; exit 3
@@ -218,7 +227,9 @@ the_run() { # the_run <overlay>
   new_dns | deleted_exactly && ok "ldapdelete was given exactly the ten groups and 13 users, by full name" || bad "ldapdelete was given: $(cat "$LT_DELETES")"
   [ "$(count "$BASE" "(|(uid=cmapi.*)(cn=app-cmapi-rbac-*))")" = 0 ] && ok "no test user and no new group left" || bad "something of ours is left"
   [ "$(tree)" = "$t2" ] && ok "nothing else moved, and the old groups were not restored" || bad "another entry moved on removal"
-  [ ! -d "$W/secrets/cmapi/cmapi-ldap-test-users" ] && ok "Secret cmapi-ldap-test-users is gone" || bad "the Secret is still there"
+  [ -d "$W/secrets/cmapi/cmapi-ldap-test-users" ] && ok "Secret cmapi-ldap-test-users stays: the rollback deletes it, by its receipt (#1153)" || bad "the removal deleted the Secret"
+  grep -q '^oc delete ' "$LT_ARGV" && bad "the removal deleted something on the cluster: $(grep '^oc delete ' "$LT_ARGV" | head -1)" || ok "and it deletes nothing on the cluster"
+  [ "$(cat "$CMAPI_RECEIPTS/crc/Secret.cmapi.cmapi-ldap-test-users" 2>/dev/null)" = uid-ldap-test-users ] && ok "the first form recorded the uid of the Secret it created" || bad "no receipt of the Secret"
   [ -d "$W/secrets/cmapi/cmapi-ldap-bind" ] && ok "Secret cmapi-ldap-bind stays" || bad "the bind Secret was deleted"
   rc=$(run --remove-test-identities); [ "$rc" = 0 ] && ok "and a second time: rc 0" || bad "--remove-test-identities a second time: rc $rc"
   no_leak "--remove-test-identities"
@@ -413,7 +424,7 @@ description: set by directory policy
 LDIF
   # The entries are as written, so only the server can stop this one: the rollback deletes cmapi's names on CRC alone.
   rc=$(export LT_SERVER=https://api.other.example:6443; rollback); [ "$rc" != 0 ] && [ ! -s "$W/cluster" ] && [ ! -s "$LT_DELETES" ] && grep -q 'not CRC' "$W/out" && ok "refused: the rollback on a server that is not CRC, before any delete on the cluster or in LDAP" || bad "the rollback on a server that is not CRC: rc $rc, $(wc -l <"$W/cluster" | tr -d ' ') deletes on the cluster, $(wc -l <"$LT_DELETES" | tr -d ' ') in LDAP: $(tail -2 "$W/out")"
-  rc=$(rollback); [ "$rc" = 0 ] && [ -s "$W/cluster" ] && new_dns | deleted_exactly && ok "the rollback goes through on entries that are as written: the control, $(wc -l <"$W/cluster" | tr -d ' ') deletes on the cluster and the 23 in LDAP" || bad "the rollback, the control: rc $rc: $(tail -3 "$W/out")"
+  rc=$(rollback); [ "$rc" = 0 ] && grep -qxF 'delete --raw /api/v1/namespaces/cmapi/secrets/cmapi-ldap-test-users -f -' "$W/cluster" && [ ! -d "$W/secrets/cmapi/cmapi-ldap-test-users" ] && new_dns | deleted_exactly && ok "the rollback goes through on entries that are as written: the control, $(wc -l <"$W/cluster" | tr -d ' ') deletes on the cluster and the 23 in LDAP" || bad "the rollback, the control: rc $rc: $(tail -3 "$W/out")"
   remove_ours
   # openssl on the machine running the script.
   mkdir -p "$W/no-openssl"; printf '#!/bin/sh\nexit 1\n' >"$W/no-openssl/openssl"; chmod +x "$W/no-openssl/openssl"
@@ -432,16 +443,18 @@ LDIF
 # Mutants of the script, each on a fresh directory state. A mutant that passes is a promise above that means nothing.
 mutant() { # mutant <label> <python: s = s.replace(...)> <what proves it, a shell test run after, with $rc set>
   local label=$1 edit=$2 proof=$3 rc
-  mkdir -p "$W/m"; cp "$SRC/test-identities.tsv" "$SRC/cmapi-groups.ldif" "$W/m/"
-  python3 - "$S" "$W/m/apply-test-identities.sh" "$edit" <<'PY' || { bad "mutant $label: not applied"; return; }
+  # The repository's layout, so the mutant finds deploy/kind-import/receipts.sh where the script does.
+  local m=$W/m/examples/cmapi-sso/ldap
+  mkdir -p "$m" "$W/m/deploy/kind-import"; cp "$SRC/test-identities.tsv" "$SRC/cmapi-groups.ldif" "$m/"; cp "$ROOT/deploy/kind-import/receipts.sh" "$W/m/deploy/kind-import/"
+  python3 - "$S" "$m/apply-test-identities.sh" "$edit" <<'PY' || { bad "mutant $label: not applied"; return; }
 import sys
 s = orig = open(sys.argv[1]).read()
 scope = {"s": s}; exec(sys.argv[3], scope); s = scope["s"]
 assert s != orig, "the edit changed nothing"
 open(sys.argv[2], "w").write(s)
 PY
-  chmod +x "$W/m/apply-test-identities.sh"
-  export SCRIPT=$W/m/apply-test-identities.sh
+  chmod +x "$m/apply-test-identities.sh"
+  export SCRIPT=$m/apply-test-identities.sh
   # shellcheck disable=SC2034  # read by the proof
   if eval "$proof"; then echo "  killed   $label"; else echo "  SURVIVED $label"; survived=$((survived+1)); fi
   unset SCRIPT

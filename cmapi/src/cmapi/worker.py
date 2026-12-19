@@ -125,7 +125,8 @@ class Worker:
         with self.ctx.db.session() as s:
             jobs = JobRepo(s)
             for kind, every in RECURRING.items():
-                if jobs.pending(kind) is None:
+                pending = jobs.pending(kind)
+                if pending is None or "every" not in (pending.payload or {}):
                     jobs.enqueue(kind, delay=0, payload={"every": every})
 
     def gauges(self) -> None:
@@ -250,11 +251,12 @@ class Worker:
             if request_id and kind in REQUEST_FIRST:
                 repo.get_for_update(request_id)                      # the request, then the job: as the handler locks them
             JobRepo(s).assert_lease(job_id, self.worker_id, generation)
-            if attempts >= MAX_ATTEMPTS or kind in RECURRING:
+            recurring = kind in RECURRING and "every" in (job.payload or {})
+            if attempts >= MAX_ATTEMPTS or recurring:
                 jobs.done(job)
                 if kind == STEP_JOB:
                     job_gave_up(self.ctx, s, job.payload or {}, err)    # the step's row ends Error, and its run with it (#26)
-                if request_id and kind not in RECURRING:
+                if request_id and not recurring:
                     row = repo.get_for_update(request_id)
                     repo.event(row, "error", "worker", err[:300])
                     why = f"{kind} failed after {attempts} attempts: {err[:120]}"
@@ -285,7 +287,7 @@ class Worker:
                         repo.event(row, "merge_retries_spent", "worker", f"{why}; waiting for :retry")
                     elif row.status in (S.MERGED.value, S.AWAITING_PRUNE.value):
                         repo.move(row, E.SYNC_TIMEOUT, "worker", why)
-                if kind in RECURRING:
+                if recurring:
                     jobs.enqueue(kind, delay=RECURRING[kind], payload={"every": RECURRING[kind]})
             else:
                 jobs.retry(job, err, BACKOFF[min(attempts, len(BACKOFF)) - 1])
