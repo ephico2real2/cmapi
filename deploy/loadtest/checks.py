@@ -18,6 +18,7 @@ UNAVAILABLE = {k for k, how in HOW.items() if how == "not built"} | METRIC.keys(
 DATABASE = {k for k, how in HOW.items() if how == "plan"} - {"managed-coverage"}
 PROBES = {"/livez": (9090, 5), "/readyz": (8080, 3)}
 ROUTES = ("quotas", "requests", "expirations", "namespaces", "suggest")
+RAMP_SHARES = (0.25, 0.5, 1, 2, 4)  # the steps of reads.js's ramp, in shares of one API pod
 MUTANTS = {"M1": "lead-time-auto-p90", "M2": "managed-coverage", "M3": "cpu-saturation"}
 
 
@@ -100,8 +101,9 @@ def measured_route(tags):
 
 
 def check_probes(report, path, first, last, pods):
-    stats_by_pod = {pod: {p: dict(samples=0, maxSeconds=None, atOrOver=0, timeouts=0, non200=0, errors=0) for p in PROBES}
-                    for pod in pods}
+    stats_by_pod = {pod: {p: dict(samples=0, p95Seconds=None, maxSeconds=None, atOrOver=0, timeouts=0, non200=0, errors=0)
+                          for p in PROBES} for pod in pods}
+    latencies = defaultdict(list)
     failures = []
     with path.open() as source:
         for line in source:
@@ -118,12 +120,14 @@ def check_probes(report, path, first, last, pods):
                     failures.append(row)
                 continue
             late = seconds >= PROBES[route][1]
-            stats["maxSeconds"] = max(stats["maxSeconds"] or 0, seconds)
+            latencies[row["pod"], route].append(seconds)
             stats["atOrOver"] += late
             stats["timeouts"] += row["curl_rc"] == 28
             stats["non200"] += row["http_code"] != 200
             if route == "/livez" and (late or row["curl_rc"] or row["http_code"] != 200 or row["size_download"] != 0):
                 failures.append(row)
+    for (pod, route), seconds in latencies.items():
+        stats_by_pod[pod][route].update(p95Seconds=p95(seconds), maxSeconds=max(seconds))
     probes = report.setdefault("probes", {})
     probes.update(pods=stats_by_pod, livezFailures=failures)
     probes.pop("reason", None)
@@ -139,9 +143,14 @@ def check_probes(report, path, first, last, pods):
         probes["reason"] = f"No /livez samples in the measured k6 window: {absent}"
 
 
+def budget_ms(route):
+    return 150 if route == "suggest" else 300
+
+
 def raw_budget(lines, generator, node):
     times = defaultdict(list)
     failed = Counter()
+    overloaded = Counter()
     drops = Counter()
     for line in lines:
         point = json.loads(line)
@@ -158,10 +167,13 @@ def raw_budget(lines, generator, node):
             failed[route] += tags.get("status") != "200"
         elif point["metric"] == "invalid_body":
             failed[route] += value
+        elif point["metric"] == "overloaded":
+            overloaded[route] += value
         elif point["metric"] == "dropped_iterations":
             drops[route] += value
     times["pages"] = [v for route in ROUTES[:-1] for v in times[route]]
     failed["pages"] = sum(failed[r] for r in ROUTES[:-1])
+    overloaded["pages"] = sum(overloaded[r] for r in ROUTES[:-1])
     reasons = []
     dropped = sum(drops.values())
     drops["pages"] = sum(drops[r] for r in ROUTES[:-1])
@@ -172,20 +184,70 @@ def raw_budget(lines, generator, node):
     rows = {}
     for route in (*ROUTES, "pages"):
         values = times[route]
-        limit = 150 if route == "suggest" else 300
-        count = {"suggest": 12000, "pages": 6000}.get(route, 1500)
+        limit = budget_ms(route)
+        count = {"suggest": 4000, "pages": 2000}.get(route, 500)
+        # k6 sends a scenario's first arrival at second 0 and can send one more at the moment the window ends: at 1500
+        # expected, the raw files of kpi4 and of #1146's run hold 1501 for a route. Accept that one arrival a scenario.
+        extra = len(values) - count
+        complete = 0 <= extra <= (4 if route == "pages" else 1)
         latency = p95(values)
-        ok = len(values) == count and not drops[route] and not failed[route] and latency is not None and latency < limit
+        ok = complete and not drops[route] and not failed[route] and latency < limit
         rows[route] = dict(
             samples=len(values),
             expected=count,
             errors=failed[route],
+            overloaded=overloaded[route],
             dropped=drops[route],
             p95_ms=latency,
             limit_ms=limit,
             verdict="inconclusive" if reasons else "pass" if ok else "fail",
         )
     return dict(routes=rows, dropped=dropped, generatorThrottle=generator, nodeCpu=node, reasons=reasons)
+
+
+def ramp_summary(lines):
+    """One row per step of the ramp, and one pod's measured capacity (#1126): the first step whose p95 passes a budget
+    and the first step with a 503 overloaded. Both are in shares of one pod, None when no step reaches it."""
+    latencies = defaultdict(list)
+    statuses = defaultdict(Counter)
+    overloaded = Counter()
+    dropped = Counter()
+    for line in lines:
+        point = json.loads(line)
+        if point["type"] != "Point":
+            continue
+        tags = point["data"]["tags"]
+        route, _, step = tags.get("scenario", "").rpartition("_step")
+        if route not in ROUTES:
+            continue
+        value = point["data"]["value"]
+        if point["metric"] == "http_req_duration":
+            statuses[int(step)][tags["status"]] += 1
+            # A 503 is refused at once. Its short time would hide how long the answered requests took.
+            if tags["status"] != "503":
+                latencies[int(step), route].append(value)
+        elif point["metric"] == "overloaded":
+            overloaded[int(step)] += value
+        elif point["metric"] == "dropped_iterations":
+            dropped[int(step)] += value
+    steps = []
+    for number, share in enumerate(RAMP_SHARES):
+        times = {route: latencies[number, route] for route in ROUTES}
+        times["pages"] = [v for route in ROUTES[:-1] for v in times[route]]
+        latency = {route: p95(values) for route, values in times.items()}
+        steps.append(dict(
+            share=share,
+            statuses=dict(statuses[number]),
+            overloaded=overloaded[number],
+            dropped=dropped[number],
+            p95_ms=latency,
+            overBudget=[route for route, ms in latency.items() if ms is not None and ms >= budget_ms(route)],
+        ))
+    return dict(
+        steps=steps,
+        firstShareOverBudget=next((s["share"] for s in steps if s["overBudget"]), None),
+        firstShareOverloaded=next((s["share"] for s in steps if s["overloaded"]), None),
+    )
 
 
 def timeline_ok(states, paused=False):
@@ -255,15 +317,31 @@ def write_report(directory, report):
         )
     for alert, events in saved["alerts"].items():
         lines.append("\n" + alert + " · " + " → ".join(e["state"] + " " + e["at"] for e in events))
-    for k, v in saved.get("budget", {}).get("routes", {}).items():
-        lines.append(f"\n{k} · {v['samples']} samples · p95 {v['p95_ms']} ms · {v['verdict']}")
+    if "budget" in saved:
+        budget = saved["budget"]
+        lines += ["", "| Budget | Samples | Expected | Errors | 503 overloaded | Dropped | p95 ms | Limit ms | Verdict |",
+                  "|---|---:|---:|---:|---:|---:|---:|---:|---|"]
+        for k, v in budget["routes"].items():
+            lines.append(f"| {k} | {v['samples']} | {v['expected']} | {v['errors']} | {v['overloaded']} | {v['dropped']} | "
+                         f"{v['p95_ms']} | {v['limit_ms']} | {v['verdict']} |")
+        lines += ["", "Share of CFS periods throttled in the measured window (None: not measured): "
+                      f"API {budget['apiThrottle']}, k6 {budget['generatorThrottle']}. Node CPU {budget['nodeCpu']}."]
+    if "ramp" in saved:
+        ramp = saved["ramp"]
+        lines += ["", "| Ramp, shares of one pod | Statuses | 503 overloaded | Dropped | p95 ms | Over budget |",
+                  "|---:|---|---:|---:|---|---|"]
+        for s in ramp["steps"]:
+            lines.append(f"| {s['share']} | {s['statuses']} | {s['overloaded']} | {s['dropped']} | {s['p95_ms']} | "
+                         f"{', '.join(s['overBudget']) or '—'} |")
+        lines += ["", f"p95 first passes a budget at {ramp['firstShareOverBudget']} shares; the first 503 overloaded is at "
+                      f"{ramp['firstShareOverloaded']} shares (None: at no step)."]
     if "probes" in saved:
         probes = saved["probes"]
-        lines += ["", "| Pod | Probe | Samples | Max seconds | At or over timeout | Curl timeouts | Non-200 | Errors |",
-                  "|---|---|---:|---:|---:|---:|---:|---:|"]
+        lines += ["", "| Pod | Probe | Samples | p95 seconds | Max seconds | At or over timeout | Curl timeouts | Non-200 | Errors |",
+                  "|---|---|---:|---:|---:|---:|---:|---:|---:|"]
         for pod, paths in probes.get("pods", {}).items():
             for route, r in paths.items():
-                lines.append(f"| {pod} | {route} | {r['samples']} | {r['maxSeconds']} | {r['atOrOver']} | "
+                lines.append(f"| {pod} | {route} | {r['samples']} | {r['p95Seconds']} | {r['maxSeconds']} | {r['atOrOver']} | "
                              f"{r['timeouts']} | {r['non200']} | {r.get('errors', 0)} |")
         if "reason" in probes:
             lines += ["", probes["reason"]]

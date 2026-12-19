@@ -28,6 +28,7 @@ from checks import (
     movement,
     new_report,
     outage_ok,
+    ramp_summary,
     raw_budget,
     timeline_ok,
     utc,
@@ -164,7 +165,8 @@ def budget(client, report, output, api_pods):
                 f"On kind-cmapi-load (4 CPUs, 8192 MiB), {report['build']}, {route} returned "
                 f"{row['samples']} of {row['expected']} samples, {row['errors']} errors, "
                 f"{row['dropped']} dropped iterations and p95 {row['p95_ms']} ms. "
-                f"Budget < {row['limit_ms']} ms at 10 pages/s plus 20 suggests/s. "
+                f"Budget < {row['limit_ms']} ms at one API pod's share of the design load: "
+                f"3.3 pages/s plus 6.7 suggests/s on 1 pod with 2 CPUs. "
                 f"Reproduce with up.sh then run.py --profile {report['profile']}. See {output.name}."
             )
     if report["profile"] != "budget":
@@ -441,22 +443,8 @@ def checked_thresholds(report):
 def ramp(client, directory, report):
     path = directory / "ramp.json.gz"
     load("reads.js", path, "ramp")
-    from collections import defaultdict
-    from checks import p95
-
-    steps = defaultdict(list)
-    dropped = Counter()
     with gzip.open(path, "rt") as source:
-        for line in source:
-            p = json.loads(line)
-            if p["type"] == "Point":
-                d = p["data"]
-                key = d["tags"].get("scenario")
-                if p["metric"] == "http_req_duration":
-                    steps[key].append(d["value"])
-                elif p["metric"] == "dropped_iterations":
-                    dropped[key] += d["value"]
-    report["ramp"] = {s: dict(p95_ms=p95(v), samples=len(v), dropped=dropped[s]) for s, v in steps.items()}
+        report["ramp"] = ramp_summary(source)
 
 
 def check_run(report):
@@ -545,6 +533,7 @@ def execute(args, directory, state, report, stack):
         kind=command("kind", "version"),
         nodeImage=command("podman", "inspect", "--format", "{{.ImageName}}", "cmapi-load-control-plane"),
         designLoad={"pagesPerSecond": 10, "suggestionsPerSecond": 20},
+        sentLoad={"shareOfDesignLoad": "1/3", "pageStartsMs": [0, 300, 600, 900]},  # decisions 58 and 59
     )
     check_machine(report["machine"])
     seed_spec = json.loads(cm("get", "job/load-seed", "-o", "json"))["spec"]["template"]["spec"]

@@ -15,6 +15,7 @@ from checks import (
     DATABASE,
     HOW,
     MUTANTS,
+    RAMP_SHARES,
     UNAVAILABLE,
     inventory,
     killed,
@@ -22,6 +23,7 @@ from checks import (
     new_report,
     p95,
     pair,
+    ramp_summary,
     raw_budget,
     timeline_ok,
     unavailable,
@@ -131,9 +133,9 @@ def point(route, value, metric="http_req_duration", phase="measure"):
 
 
 def test_budget_raw_strict_and_saturation():
-    lines = [point("suggest", 149)] * 12000
+    lines = [point("suggest", 149)] * 4000
     for route in ("requests", "namespaces", "quotas", "expirations"):
-        lines += [point(route, 299)] * 1500
+        lines += [point(route, 299)] * 500
     lines.append(point("quotas", 10000, phase="warmup"))
     dropped = {
         "type": "Point",
@@ -143,7 +145,7 @@ def test_budget_raw_strict_and_saturation():
     lines.append(json.dumps(dropped))
     assert all(r["verdict"] == "pass" for r in raw_budget(lines, 0, 0.5)["routes"].values())
     assert raw_budget(lines[1:], 0, 0.5)["routes"]["suggest"]["verdict"] == "fail"
-    assert raw_budget([point("suggest", 150)] * 12000, 0, 0.5)["routes"]["suggest"]["verdict"] == "fail"
+    assert raw_budget([point("suggest", 150)] * 4000, 0, 0.5)["routes"]["suggest"]["verdict"] == "fail"
     dropped["data"]["tags"]["scenario"] = "quotas_measure"
     for g, n, extras in [
         (0.011, 0.3, []),
@@ -160,6 +162,61 @@ def test_budget_raw_strict_and_saturation():
     refused["data"]["tags"]["status"] = "429"
     row = raw_budget([json.dumps(refused), *lines[1:]], 0, None)["routes"]["suggest"]
     assert row["errors"] == 1 and row["verdict"] == "fail"
+
+
+def test_budget_accepts_the_one_arrival_k6_sends_as_the_window_ends():
+    lines = [point("suggest", 100)] * 4001
+    for route in ("requests", "namespaces", "quotas", "expirations"):
+        lines += [point(route, 200)] * 501
+    rows = raw_budget(lines, 0, 0.5)["routes"]
+    assert rows["pages"]["samples"] == 2004
+    assert {r["verdict"] for r in rows.values()} == {"pass"}
+    # One sample more is a second run in the same file, not k6's last arrival.
+    rows = raw_budget([*lines, point("quotas", 200)], 0, 0.5)["routes"]
+    assert rows["quotas"]["verdict"] == rows["pages"]["verdict"] == "fail"
+
+
+def ramp_point(step, route, value, metric="http_req_duration", status="200"):
+    tags = {"scenario": f"{route}_step{step}", "status": status}
+    return json.dumps(dict(type="Point", metric=metric, data=dict(value=value, tags=tags)))
+
+
+def test_ramp_finds_the_first_step_over_budget_and_the_first_overloaded():
+    lines = [json.dumps({"type": "Metric", "metric": "overloaded"}),
+             json.dumps(dict(type="Point", metric="vus", data=dict(value=1, tags={})))]
+    for step in range(5):
+        lines += [ramp_point(step, "quotas", 299), ramp_point(step, "suggest", 149)]
+        lines.append(ramp_point(step, "quotas", 0, "overloaded"))
+    # Step 3: a suggestion at its limit. Step 4: refusals in 5 ms beside a slow answer, a timeout and a dropped arrival.
+    lines.append(ramp_point(3, "suggest", 150))
+    lines += [ramp_point(4, "quotas", 5, status="503")] * 40 + [ramp_point(4, "quotas", 1, "overloaded")] * 40
+    lines += [ramp_point(4, "quotas", 900), ramp_point(4, "suggest", 10000, status="0")]
+    lines.append(ramp_point(4, "suggest", 1, "dropped_iterations"))
+    ramp = ramp_summary(lines)
+    assert [s["share"] for s in ramp["steps"]] == [0.25, 0.5, 1, 2, 4]
+    assert ramp["firstShareOverBudget"] == 2 and ramp["firstShareOverloaded"] == 4
+    assert ramp["steps"][2]["overBudget"] == [] and ramp["steps"][3]["overBudget"] == ["suggest"]
+    last = ramp["steps"][4]
+    assert last["statuses"] == {"200": 3, "503": 40, "0": 1} and (last["overloaded"], last["dropped"]) == (40, 1)
+    # The 5 ms refusals are not answers: they must not lower the p95 of the step.
+    assert last["p95_ms"]["quotas"] == last["p95_ms"]["pages"] == 900 and last["p95_ms"]["requests"] is None
+    assert last["overBudget"] == ["quotas", "suggest", "pages"]
+    calm = ramp_summary(lines[:17])
+    assert calm["firstShareOverBudget"] is None and calm["firstShareOverloaded"] is None
+
+
+def test_report_shows_what_proves_one_pods_share(tmp_path):
+    report = new_report("budget", None)
+    refused = json.loads(point("quotas", 5))
+    refused["data"]["tags"]["status"] = "503"
+    report["budget"] = raw_budget([json.dumps(refused), point("quotas", 1, "overloaded")], 0.002, 0.4)
+    report["budget"]["apiThrottle"] = 0.031
+    report["ramp"] = ramp_summary([ramp_point(4, "suggest", 1, "overloaded"), ramp_point(3, "suggest", 151)])
+    write_report(tmp_path, report)
+    md = (tmp_path / "report.md").read_text()
+    assert "| quotas | 1 | 500 | 1 | 1 | 0 | 5 | 300 | fail |" in md
+    assert "throttled in the measured window (None: not measured): API 0.031, k6 0.002. Node CPU 0.4." in md
+    assert "p95 first passes a budget at 2 shares; the first 503 overloaded is at 4 shares" in md
 
 
 @pytest.mark.parametrize("error,finding", [
@@ -200,14 +257,36 @@ def test_k6_failure_before_cleanup(monkeypatch, tmp_path, error, finding):
         pool.submit(cluster.load, "reads.js", tmp_path / "reads.json.gz").result()
 
 
-@pytest.mark.parametrize("script,duration", [("reads.js", "2m"), ("reads.js", "ramp"), ("burst.js", "38m")])
-def test_scenarios_have_five_seconds_of_vus(script, duration):
+def scenarios(script, duration):
     # Evaluate the real scenario declarations with only the k6 imports stubbed.
     source = (HERE / script).read_text()
     code = "\n".join(line for line in source.splitlines() if not line.startswith("import ")).replace("export ", "")
     result = subprocess.check_output(["node", "-e", "const Counter = class {}, open = () => 'token';"
         + f"const __ENV = {{DURATION: '{duration}'}};" + code + "\nconsole.log(JSON.stringify(options.scenarios))"])
-    for scenario in json.loads(result).values():
+    return json.loads(result)
+
+
+def test_one_pods_share_with_spaced_page_starts():
+    declared = scenarios("reads.js", "2m")
+    for phase, begin, duration in [("warmup", 0, "2m"), ("measure", 120_000, "10m")]:
+        for route, offset in [("quotas", 0), ("requests", 300), ("expirations", 600), ("namespaces", 900), ("suggest", 0)]:
+            s = declared[f"{route}_{phase}"]
+            assert (s["startTime"], s["duration"]) == (f"{begin + offset}ms", duration)
+            assert (s["rate"], s["timeUnit"]) == (40 if route == "suggest" else 5, "6s")
+
+
+def test_ramp_steps_are_the_shares_the_report_names():
+    declared = scenarios("reads.js", "ramp")
+    assert len(declared) == 5 * len(RAMP_SHARES)
+    for step, share in enumerate(RAMP_SHARES):
+        for route, per_second in [("quotas", 5 / 6), ("suggest", 40 / 6)]:
+            s = declared[f"{route}_step{step}"]
+            assert s["startRate"] / int(s["timeUnit"][:-1]) == pytest.approx(share * per_second)
+
+
+@pytest.mark.parametrize("script,duration", [("reads.js", "2m"), ("reads.js", "ramp"), ("burst.js", "38m")])
+def test_scenarios_have_five_seconds_of_vus(script, duration):
+    for scenario in scenarios(script, duration).values():
         rate = scenario.get("rate", scenario.get("startRate")) / int(scenario["timeUnit"][:-1])
         assert scenario["maxVUs"] == math.ceil(rate * 5)
         assert scenario["preAllocatedVUs"] <= scenario["maxVUs"]
@@ -232,15 +311,16 @@ const http = {get(url, params) {
 for (const [name, scenario] of Object.entries(options.scenarios)) {
     if (!name.endsWith('_measure')) continue;
     const hz = scenario.rate / parseInt(scenario.timeUnit);
-    for (let n = 0; n < hz * 60; n++) {
-        exec.scenario = {name, iterationInTest: n, time: n / hz};
+    const start = parseInt(scenario.startTime) / 1000;
+    for (let n = 0; n < Math.round(hz * 60); n++) {
+        exec.scenario = {name, iterationInTest: n, time: start + n / hz};
         read();
     }
 }
 console.log(JSON.stringify(calls));
 """
     calls = json.loads(subprocess.check_output(["node", "-e", harness + code + schedule]))
-    assert len(calls) == 1800 and len({row[2] for row in calls}) == 20
+    assert len(calls) == 600 and len({row[2] for row in calls}) == 20
     limiter = RateLimiter(clock=lambda: timestamp)
     for timestamp, path, caller, timeout in sorted(calls):
         assert timeout == "10s"
@@ -525,9 +605,10 @@ def test_probe_window(tmp_path, status, rc, seconds, verdict):
     check_probes(report, path, 10, 12, ["api-a"])
     assert report["criteria"]["/livez"] == verdict
     probes = report["probes"]
-    assert probes["pods"]["api-a"]["/livez"] == dict(samples=1, maxSeconds=seconds, atOrOver=int(seconds >= 5),
+    assert probes["pods"]["api-a"]["/livez"] == dict(samples=1, p95Seconds=seconds, maxSeconds=seconds, atOrOver=int(seconds >= 5),
                                              timeouts=int(rc == 28), non200=int(status != 200), errors=0)
-    assert probes["pods"]["api-a"]["/readyz"] == dict(samples=2, maxSeconds=3, atOrOver=1, timeouts=0, non200=1, errors=0)
+    assert probes["pods"]["api-a"]["/readyz"] == dict(samples=2, p95Seconds=3, maxSeconds=3, atOrOver=1,
+                                                              timeouts=0, non200=1, errors=0)
     assert probes["livezFailures"] == ([live] if verdict == "fail" else [])
     write_report(tmp_path, report)
     md = (tmp_path / "report.md").read_text()

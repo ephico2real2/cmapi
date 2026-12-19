@@ -1,34 +1,40 @@
-// Four independent page routes share 10 arrivals/second. Each sees 1500 measured calls.
+// One API pod's share of the design load (#1126, decision 58): a third of it, since prod runs 3 pods.
+// Four page routes share 3.33 arrivals/second and each sees 500 measured calls; suggestions are 6.67/second, 4000 calls.
 import http from 'k6/http';
 import exec from 'k6/execution';
 import { Counter } from 'k6/metrics';
 
 const tokens = Array.from({length: 20}, (_, i) => open('/users/viewer-' + i).trim());
 const invalid = new Counter('invalid_body');
+const overloaded = new Counter('overloaded');
 const base = 'http://cmapi-portal.cmapi.svc:8080/api/v1';
 const routes = ['quotas', 'requests', 'expirations', 'namespaces', 'suggest'];
 const scenarios = {};
 const vuSeconds = 5;
+// The page routes start 300 ms apart, so that one pod does not get all four at the same instant (#1126, decision 59).
+const offsetMs = {quotas: 0, requests: 300, expirations: 600, namespaces: 900, suggest: 0};
 for (const route of routes) {
     const rate = route === 'suggest' ? 40 : 5;
-    for (const [phase, startTime, duration] of [['warmup', '0s', '2m'], ['measure', '2m', '10m']]) {
+    for (const [phase, startMs, duration] of [['warmup', 0, '2m'], ['measure', 120000, '10m']]) {
         scenarios[route + '_' + phase] = {
-            executor: 'constant-arrival-rate', startTime, duration, rate,
-            timeUnit: '2s', preAllocatedVUs: route === 'suggest' ? 12 : 3, maxVUs: Math.ceil(rate / 2 * vuSeconds),
+            executor: 'constant-arrival-rate', startTime: (startMs + offsetMs[route]) + 'ms', duration, rate,
+            timeUnit: '6s', preAllocatedVUs: route === 'suggest' ? 12 : 3, maxVUs: Math.ceil(rate / 6 * vuSeconds),
             exec: 'read', tags: {phase, route},
         };
     }
 }
 if (__ENV.DURATION === 'ramp') {
     for (const key of Object.keys(scenarios)) delete scenarios[key];
+    // Multiples of one pod's share. checks.py reports them under the same numbers (RAMP_SHARES).
     for (const [step, multiple] of [0.25, 0.5, 1, 2, 4].entries()) {
         for (const route of routes) {
             const rate = (route === 'suggest' ? 160 : 20) * multiple;
+            const maxVUs = Math.ceil(rate / 24 * vuSeconds);
             scenarios[route + '_step' + step] = {
-                executor: 'ramping-arrival-rate', startTime: (3 * step) + 'm', timeUnit: '8s',
+                executor: 'ramping-arrival-rate', startTime: (3 * step) + 'm', timeUnit: '24s',
                 startRate: rate,
                 stages: [{duration: '3m', target: rate}],
-                preAllocatedVUs: 4, maxVUs: Math.ceil(rate / 8 * vuSeconds), exec: 'read', tags: {route, phase: 'ramp'},
+                preAllocatedVUs: Math.min(4, maxVUs), maxVUs, exec: 'read', tags: {route, phase: 'ramp'},
             };
         }
     }
@@ -70,4 +76,5 @@ export function read() {
         }
     }
     invalid.add(res.status === 200 && !valid ? 1 : 0);
+    overloaded.add(res.status === 503 && res.body.includes('overloaded') ? 1 : 0);
 }
