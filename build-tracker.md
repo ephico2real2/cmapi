@@ -23,6 +23,12 @@ Mac, **CRC** is OpenShift Local. "None" means it has not run anywhere. A kind pa
 
 The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR and issue comments, the owner's decisions file, `workbench/cmapi/notes-1173-kind/` and `workbench/cmapi/argocd-install-crc-20261219.log`; the coordinator checks it. Times are UTC. It adds to the section below, which is history. "Proof" says where a result came from: CI is GitHub Actions, kind is a throwaway cluster on the Mac, CRC is OpenShift Local.
 
+**Late addition by the coordinator, about 08:00Z on 2026-12-19 (it wins over the rest of this section).**
+- **Argo CD applies Git to CRC: shown with a smoke test.** A throwaway branch of the public `cmapi` repository, with its own AppProject and Application, delivered one namespace and one quota (`workbench/cmapi/notes-argocd-smoke/`). Run 2 had 0 failures: the first sync took 6 s, a new commit arrived after a requested refresh, a change by hand was put back, and deleting the Application removed the namespace. Run 1 had one failure: the first sync stayed `Unknown` because the controller timed out reading the API server's OpenAPI schema; it synced after a refresh. Whether it recovers alone was not seen. Everything the test made was deleted. This does not replace #64's proof, which goes through cmapi's approval and the private configuration repository and still needs the deploy key and the two answers.
+- **#1173: run4 finished with 0 failures over the 10 steps** (`notes-1173-kind/run4.log`, real Helm v4.3.1 on kind). **Codex's review of `9f37d724` requests changes** (`workbench/cmapi/review-1173b/codex-review.md`): two High findings (client error text can show a Secret's value; the handover can touch an object that replaced ours), six Medium and two Low. No one has ruled on them yet. Next: a second reviewer who wrote neither checks them and looks for the plainest fix. The PR stays a draft.
+- **#1156 and #1183 are written, not pushed:** branch `fix/1156-local-delete-by-uid`, `ab937ada` and `fadcd282`, in `workbench/cmapi/wt-1156`; the PR text is `notes-1156/PR.md`. Both reviews are still to do. Found there: #1185 (Medium, the local worker applies over a namespace cmapi does not manage) and #1186 (Low, Backlog).
+- **#1180 and #1183 now have the In-Progress tag.** #1180's work is in `wt-1180`, #1128's in `wt-92-pr3`; neither had reported when this was written.
+
 `main` is `2b0b32a4` (PR #1172, merged 2026-12-19T05:06:20Z). The last four push runs on main are `success` (`gh run list --branch main`, newest 50446953028). Each PR below had 17 checks `SUCCESS` and 1 skipped (`images`) on its head.
 
 **Merged since `c2d8bb98`** (`gh pr view`; every merge commit is an ancestor of origin/main):
@@ -102,7 +108,7 @@ The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on
 
 **Next, in order (the coordinator's plan; not an owner decision).**
 1. Land #1177. Apply decisions 58 and 59 to #1128, run the kind load run at one pod's share, then the full profile, mutants M1 to M3 and the reviews; land #1128 (closes #1129, #1130, #1146, #1147) and close #1126 when the run passes.
-2. #1173: finish run4, the Codex review, then reviewer 2; land it (closes #1153).
+2. #1173: a second reviewer rules on Codex's ten findings; fix; run the kind harness again; land it (closes #1153).
 3. #1180, #1156 and #1183 (Medium): PRs, reviews, merge. Tag #1180 and #1183.
 4. #1148 (Medium), then #1174 (Medium), then the Low batches.
 5. CRC: the owner's deploy key and two answers, then `--environment crc` and the Argo CD walk (#28); #16's alert and picture; the v1 freeze and the final walk.
