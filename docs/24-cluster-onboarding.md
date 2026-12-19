@@ -16,13 +16,13 @@ The table shows the ClusterRole verbs in the deployed files and the verbs each c
 
 | API group and resources | Deployed verbs | Calls and effect if absent |
 |---|---|---|
-| Core namespaces, resourcequotas, limitranges | get, list, watch | Import requires list on namespaces. The cache lists and watches all three kinds. Delivery verification gets each planned object by name. Without these reads the import, live state or verification fails. `core/registry.py:764-773`, `core/clients/kube.py:606`, `core/clients/kube.py:643-649`, `core/clients/kube.py:734`, `jobs/watch_sync.py:122-139` |
+| Core namespaces, resourcequotas, limitranges | get, list, watch | Import requires list on namespaces. The cache lists and watches all three kinds. Delivery verification gets each planned object by name. Without these reads the import, live state or verification fails. `core/registry.py:764-773`, `core/clients/kube.py:618`, `core/clients/kube.py:655-661`, `core/clients/kube.py:746`, `jobs/watch_sync.py:122-139` |
 | Core nodes | get, list, watch | NodeCache needs list and watch for current allocatable capacity and readiness. Capacity snapshots list nodes. Neither needs named get. `core/clients/nodes.py:114`, `capacity/snapshots.py:132` |
 | Core pods, persistentvolumeclaims | list | The delete plan lists Pods and PVCs in the namespace to count them. If a Git folder contains a Pod or PVC, drift and rebuild verification can also get that object by name. Both shipped readers grant only list, so that check can report the object as unreadable. cmapi’s renderer does not require a broader grant. `core/pipeline.py:337-344`, `ops/__init__.py:204-209`, `core/plan_read.py:278-290`, `jobs/watch_sync.py:133-139`, `core/clients/kube.py:461-464` |
-| Core serviceaccounts | list | Adoption cannot count accounts. Account views and delivery checks cannot find the account in its namespace. `core/pipeline.py:885-895`, `plugins/serviceaccounts/router.py:82-88`, `jobs/watch_sync.py:122-139` |
-| rbac.authorization.k8s.io rolebindings | list | Adoption and delivery need the namespace list. The access-cache rule below also grants list. Either rule supplies it. `core/pipeline.py:885-895`, `jobs/watch_sync.py:122-139` |
+| Core serviceaccounts | list | Adoption cannot count accounts. Account views and delivery checks cannot find the account in its namespace. `core/pipeline.py:912-922`, `plugins/serviceaccounts/router.py:82-88`, `jobs/watch_sync.py:122-139` |
+| rbac.authorization.k8s.io rolebindings | list | Adoption and delivery need the namespace list. The access-cache rule below also grants list. Either rule supplies it. `core/pipeline.py:912-922`, `jobs/watch_sync.py:122-139` |
 | rbac.authorization.k8s.io roles, clusterroles | get | Grant planning cannot read the referenced role by name. `core/access_plan.py:239` |
-| rbac.authorization.k8s.io roles, rolebindings, clusterroles, clusterrolebindings | list, watch | The access cache needs an initial list and a watch for current grants. `core/clients/access.py:36-42`, `core/clients/access.py:207-209`, `core/clients/kube.py:643-649`, `core/clients/kube.py:734` |
+| rbac.authorization.k8s.io roles, rolebindings, clusterroles, clusterrolebindings | list, watch | The access cache needs an initial list and a watch for current grants. `core/clients/access.py:36-42`, `core/clients/access.py:207-209`, `core/clients/kube.py:655-661`, `core/clients/kube.py:746` |
 | security.openshift.io securitycontextconstraints (OpenShift only) | list, watch | SCC and access views lose current SCC data. `core/clients/access.py:36-42`, `core/clients/access.py:207-209` |
 | user.openshift.io users, groups (OpenShift only) | list, watch | Identity and access views lose current Users and Groups. Import gets users/~ as the authenticated caller. On plain Kubernetes it creates a SelfSubjectReview. Both identity checks use platform permissions. `core/clients/access.py:36-42`, `core/clients/access.py:207-209`, `core/clients/kube.py:374-384` |
 | wgpolicyk8s.io policyreports, clusterpolicyreports | get, list, watch | The Policies cache needs list and watch for live reports. It does not issue named gets. `core/clients/policyreports.py:37-38`, `core/clients/policyreports.py:189-201` |
@@ -43,12 +43,12 @@ The table shows the ClusterRole verbs in the deployed files and the verbs each c
 
 ### Grants to leave out
 
-The example reader grants cluster-wide access beyond these calls. Leave out its extra rules when you prepare the target baseline. See `examples/baseline/cmapi-reader-rbac.yaml:24-60`.
+The example baseline, `examples/baseline/cmapi-reader-rbac.yaml`, grants the same ClusterRole rules as both deployed readers (#1140). A test holds them equal (`cmapi/tests/core/test_reader_example_1140.py`). See `examples/baseline/cmapi-reader-rbac.yaml:20-62`. Do not add these grants, which no current code uses:
 
-- “No current reader” of config.openshift.io oauths, user.openshift.io identities or quota.openshift.io clusterresourcequotas.
-- “No current reader” of redhatcop.redhat.io groupsyncs, namespaceconfigs or groupconfigs.
-- “No current reader” of kyverno.io clusterpolicies or policies, or of policies.kyverno.io mutatingpolicies, generatingpolicies, deletingpolicies or imagevalidatingpolicies.
-- The code needs no cluster-wide Application grant, watch on ServiceAccounts, or general named get on ServiceAccounts, RoleBindings, ClusterRoleBindings, SCCs, Users or Groups. The OpenShift self-read of users/~ needs no general User grant.
+- config.openshift.io oauths, user.openshift.io identities or quota.openshift.io clusterresourcequotas.
+- redhatcop.redhat.io groupsyncs, namespaceconfigs or groupconfigs.
+- kyverno.io clusterpolicies or policies. Do not add policies.kyverno.io mutatingpolicies, generatingpolicies, deletingpolicies or imagevalidatingpolicies either.
+- A cluster-wide Application grant, watch on ServiceAccounts, or a general named get on ServiceAccounts, RoleBindings, ClusterRoleBindings, SCCs, Users or Groups. The Argo CD grant is the namespaced Role above. The OpenShift self-read of users/~ needs no general User grant.
 
 ## 3. Prepare both ends
 
@@ -158,7 +158,7 @@ Edit the existing `clusters` value inside `data["clusters.yaml"]` and preserve i
 | simulatedCapacity | Optional positive cpu and memory quantities. Supplies the size for the capacity check. |
 | metadata | Empty or omitted. Non-empty metadata is unbuilt and stops startup. |
 
-Field validation and defaults: `core/registry.py:221-304`, `core/registry.py:339-423`, `docs/18-configuration.md:1124-1138`.
+Field validation and defaults: `core/registry.py:221-304`, `core/registry.py:339-423`, `docs/18-configuration.md:1175-1189`.
 
 ### Set up delivery
 
@@ -221,7 +221,7 @@ Expect **connected** and no findings for a fully configured OpenShift import. Ch
 cmapi_cluster_status{cluster_id="OCP_EXAMPLE",status="connected"}
 ```
 
-CmapiClusterUnreachable fires after ten minutes unreachable. CmapiClusterTokenExpiring fires at 10% or less of the issued lifetime remaining. Check cmapi_cluster_token_expiry_seconds, cmapi_cluster_token_lifetime_seconds and cmapi_cluster_token_renewals_total by outcome. See `deploy/helm/cmapi/templates/monitoring.yaml:106-112`, `deploy/helm/cmapi/templates/monitoring.yaml:124-128` and `core/observability.py:93`.
+CmapiClusterUnreachable fires after ten minutes unreachable. CmapiClusterTokenExpiring fires at 10% or less of the issued lifetime remaining. Check cmapi_cluster_token_expiry_seconds, cmapi_cluster_token_lifetime_seconds and cmapi_cluster_token_renewals_total by outcome. See `deploy/helm/cmapi/templates/monitoring.yaml:106-112`, `deploy/helm/cmapi/templates/monitoring.yaml:124-128` and `core/observability.py:96`.
 
 ## 5. Token lifetime and renewal
 
@@ -252,6 +252,6 @@ Messages and fixes: `core/registry.py:81-88`, `core/registry.py:154-185`, `core/
 
 ## 7. What still requires a manual change
 
-“Today step 3 is manual.” The cluster-onboard operation can wait for import and run preflight. It cannot open the clusters.yaml PR. For Thanos, preflight checks platform Prometheus retention (at least 15 days, or unlimited). For an applicable root Application, it checks Synced. A registered cluster skips propose-registry and wait-request. The optional smoke test runs in apply mode. Custom Git paths, per-cluster notify and non-empty metadata are also unbuilt. See `docs/02-technical-design-v2.md:847`, `cmapi/src/cmapi/ops/templates/cluster-onboard.yaml:1-8` and `core/registry.py:281-303`.
+“Today step 3 is manual.” The cluster-onboard operation can wait for import and run preflight. It cannot open the clusters.yaml PR. For Thanos, preflight checks platform Prometheus retention (at least 15 days, or unlimited). For an applicable root Application, it checks Synced. A registered cluster skips propose-registry and wait-request. The optional smoke test runs in apply mode. Custom Git paths, per-cluster notify and non-empty metadata are also unbuilt. See `docs/02-technical-design-v2.md:848`, `cmapi/src/cmapi/ops/templates/cluster-onboard.yaml:1-8` and `core/registry.py:281-303`.
 
 External references already checked by the project: [Kubernetes RBAC, binding restrictions, read 2026-12-02](reviews/2026-12-02-deliverer/README.md#the-sources-read-2026-12-02), [Kubernetes TokenRequest, read 2026-11-20](20-cluster-token-renewal.md#sources-read-on-2026-11-20), and [OpenShift monitoring Role and Querier proxy, read 2026-11-26](21-usage-from-thanos.md#sources-read-on-2026-11-26).

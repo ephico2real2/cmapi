@@ -323,6 +323,7 @@ def test_a_date_kept_where_expiration_is_now_off_is_made_permanent_from_the_list
 
 @pytest.mark.parametrize("expiry,grace_days,expected", [
     ("9999-12-31", 7, None),
+    ("0001-01-01", 0, date.min),
     ("0001-01-01", -1, None),
     ("0001-01-02", -1, date.min),
 ])
@@ -338,13 +339,27 @@ def test_grace_at_date_boundaries_in_list(expiry, grace_days, expected):
         }
     }]
     ctx.registry.connected.return_value = [cluster]
-    ctx.cfg.expiration = ExpirationRules({"environments": {"dev": {"graceDays": grace_days}}})
+    rules = ExpirationRules({"environments": {"dev": {"graceDays": max(0, grace_days)}}})
+    if grace_days < 0:
+        # expiration.yaml refuses a negative grace (#1144); the list still answers for one, past either end of the calendar.
+        rules.envs["dev"] = replace(rules.rules("dev"), grace_days=grace_days)
+    ctx.cfg.expiration = rules
 
     rows, _ = expiration_mod.expiration_rows(ctx, Mock(), TODAY)
 
     assert rows[0]["expiresAt"] == expiry
     assert rows[0]["daysLeft"] == (date.fromisoformat(expiry) - TODAY).days
     assert rows[0]["graceEnds"] == expected
+
+
+@pytest.mark.parametrize("expiry,days,expected", [
+    (date(9999, 12, 31), 7, None),
+    (date(1, 1, 1), -1, None),
+    (date(1, 1, 2), -1, date.min),
+])
+def test_grace_end_stays_inside_the_date_range(expiry, days, expected):
+    """expiration.yaml refuses a negative graceDays (#1144); the helper still answers None, not a 500, past either end."""
+    assert expiration_mod._grace_end(expiry, days) == expected
 
 
 def test_long_expiry_does_not_break_detail(monkeypatch):

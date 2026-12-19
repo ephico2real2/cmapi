@@ -183,10 +183,15 @@ def expirations(q: Text = "", env: Env = None, cluster_id: ClusterFilter = None,
     query = ListQuery(q=q, filters={"env": env or "", "clusterId": cluster_id or "", "team": team or ""}, sort=sort, limit=limit,
                       cursor=cursor, context={"state": state or "", "today": day.isoformat()})
     lister = Lister(c.lister.secret, SORTS)
-    page = lister.page([r for r in rows if STATES[state](r)] if state else rows, query)
-    # The counts are over the other filters, not over the chosen state: each chip keeps its number.
-    others = lister.filtered(rows, query)
-    page["facets"] = {name: sum(1 for r in others if test(r)) for name, test in STATES.items()}
+    if state:
+        page = lister.page([r for r in rows if STATES[state](r)], query)
+        # The counts are over the other filters, not over the chosen state: each chip keeps its number.
+        others = lister.filtered(rows, query)
+        page["facets"] = {name: sum(1 for r in others if test(r)) for name, test in STATES.items()}
+    else:
+        # With no state chosen the page's rows are the rows to count, so the page counts them: one filter and sort of the
+        # rows, not two (#1126).
+        page = lister.page(rows, query, facets=STATES)
     page["rules"] = {e: _rules_view(c, e) for e in sorted(envs)}
     page["today"] = day
     return page

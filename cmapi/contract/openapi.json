@@ -21141,6 +21141,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -21148,7 +21158,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -21368,6 +21378,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -21375,7 +21395,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -21595,6 +21615,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -21602,7 +21632,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -21766,6 +21796,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -21773,7 +21813,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -21938,6 +21978,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -21945,7 +21995,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -22511,6 +22561,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -22518,7 +22578,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -22808,6 +22868,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -22815,7 +22885,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -23218,6 +23288,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -23225,7 +23305,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -23458,6 +23538,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -23465,7 +23555,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -23942,6 +24032,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -23949,7 +24049,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -24274,6 +24374,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -24281,7 +24391,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -24676,6 +24786,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -24683,7 +24803,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -24923,6 +25043,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -24930,7 +25060,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -25197,6 +25327,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -25204,7 +25344,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -25585,6 +25725,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -25592,7 +25742,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -25759,6 +25909,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -25766,7 +25926,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -25987,6 +26147,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -25994,7 +26164,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -26279,6 +26449,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -26286,7 +26466,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -26538,6 +26718,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -26545,7 +26735,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -26999,6 +27189,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -27006,7 +27206,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -27401,6 +27601,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -27408,7 +27618,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -27733,6 +27943,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -27740,7 +27960,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -27969,6 +28189,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -27976,7 +28206,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -28219,6 +28449,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -28226,7 +28466,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -28551,6 +28791,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -28558,7 +28808,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -28787,6 +29037,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -28794,7 +29054,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -29143,6 +29403,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -29150,7 +29420,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -29495,6 +29765,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -29502,7 +29782,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -29845,6 +30125,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -29852,7 +30142,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -30113,6 +30403,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "read-unavailable": {
                     "value": {
                       "code": "read-unavailable",
@@ -30130,10 +30430,10 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `read-unavailable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `read-unavailable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
-                "description": "The seconds to wait before the next call: the same number as `retryAfter`. Sent with `cluster-unreachable`, `idp-unavailable`.",
+                "description": "The seconds to wait before the next call: the same number as `retryAfter`. Sent with `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
                 "required": false,
                 "schema": {
                   "minimum": 1,
@@ -30563,6 +30863,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -30570,7 +30880,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -30806,6 +31116,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -30813,7 +31133,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -31146,6 +31466,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -31153,7 +31483,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -31944,6 +32274,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -31970,7 +32310,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -32616,6 +32956,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -32623,7 +32973,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -33051,6 +33401,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -33058,7 +33418,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -33872,6 +34232,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -33898,7 +34268,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -34292,6 +34662,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -34299,7 +34679,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -34604,6 +34984,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -34611,7 +35001,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -34938,6 +35328,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -34945,7 +35345,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -35647,6 +36047,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -35673,7 +36083,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -36380,6 +36790,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -36406,7 +36826,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -37108,6 +37528,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -37134,7 +37564,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -37504,6 +37934,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -37511,7 +37951,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -38275,6 +38715,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -38301,7 +38751,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -39073,6 +39523,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -39099,7 +39559,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -39470,6 +39930,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -39477,7 +39947,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -40191,6 +40661,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -40217,7 +40697,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -40936,6 +41416,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -40962,7 +41452,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -41320,6 +41810,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -41327,7 +41827,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -42067,6 +42567,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -42093,7 +42603,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -42835,6 +43345,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -42861,7 +43381,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -43615,6 +44135,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -43641,7 +44171,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -44045,6 +44575,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -44052,7 +44592,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -44452,6 +44992,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -44459,7 +45009,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -44819,6 +45369,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -44826,7 +45386,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -45172,6 +45732,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -45179,7 +45749,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -45867,6 +46437,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -45893,7 +46473,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -46529,6 +47109,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -46555,7 +47145,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -46905,6 +47495,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -46912,7 +47512,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -47236,6 +47836,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -47243,7 +47853,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -47916,6 +48526,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -47942,7 +48562,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -48590,6 +49210,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -48616,7 +49246,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -48969,6 +49599,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -48976,7 +49616,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -49677,6 +50317,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -49703,7 +50353,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -50407,6 +51057,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -50433,7 +51093,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -50756,6 +51416,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -50763,7 +51433,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -51429,6 +52099,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -51455,7 +52135,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -52105,6 +52785,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -52131,7 +52821,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -52587,6 +53277,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "token-issuer-unavailable": {
                     "value": {
                       "code": "token-issuer-unavailable",
@@ -52602,10 +53302,10 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `token-issuer-unavailable`, `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `token-issuer-unavailable`, `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
-                "description": "The seconds to wait before the next call: the same number as `retryAfter`. Sent with `cluster-unreachable`, `idp-unavailable`.",
+                "description": "The seconds to wait before the next call: the same number as `retryAfter`. Sent with `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
                 "required": false,
                 "schema": {
                   "minimum": 1,
@@ -52870,6 +53570,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -52877,7 +53587,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -53791,6 +54501,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "validator-busy": {
                     "value": {
                       "code": "validator-busy",
@@ -53817,7 +54537,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -54190,6 +54910,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -54197,7 +54927,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -54419,6 +55149,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -54426,7 +55166,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -54780,6 +55520,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -54787,7 +55537,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -55058,6 +55808,16 @@
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
                   },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  },
                   "read-unavailable": {
                     "value": {
                       "code": "read-unavailable",
@@ -55075,10 +55835,10 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `read-unavailable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `read-unavailable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
-                "description": "The seconds to wait before the next call: the same number as `retryAfter`. Sent with `cluster-unreachable`, `idp-unavailable`.",
+                "description": "The seconds to wait before the next call: the same number as `retryAfter`. Sent with `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
                 "required": false,
                 "schema": {
                   "minimum": 1,
@@ -55539,6 +56299,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -55546,7 +56316,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -55788,6 +56558,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -55795,7 +56575,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -55980,6 +56760,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -55987,7 +56777,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -56188,6 +56978,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -56195,7 +56995,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -56638,6 +57438,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -56645,7 +57455,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -56820,6 +57630,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -56827,7 +57647,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -57287,6 +58107,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -57294,7 +58124,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -57619,6 +58449,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -57626,7 +58466,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -58019,6 +58859,16 @@
                       "title": "operations engine unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/operations-engine-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -58026,10 +58876,10 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `operations-engine-unavailable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `operations-engine-unavailable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
-                "description": "The seconds to wait before the next call: the same number as `retryAfter`. Sent with `idp-unavailable`.",
+                "description": "The seconds to wait before the next call: the same number as `retryAfter`. Sent with `idp-unavailable`, `overloaded`.",
                 "required": false,
                 "schema": {
                   "minimum": 1,
@@ -58290,6 +59140,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -58297,7 +59157,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -58592,6 +59452,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -58599,7 +59469,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -59984,6 +60854,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -59991,7 +60871,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -60448,6 +61328,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -60455,7 +61345,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -61532,6 +62422,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -61539,7 +62439,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -62006,6 +62906,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -62013,7 +62923,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -62351,6 +63261,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -62358,7 +63278,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -62543,6 +63463,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -62550,7 +63480,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -62835,6 +63765,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -62842,7 +63782,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -63167,6 +64107,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -63174,7 +64124,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -63501,6 +64451,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -63508,7 +64468,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -63737,6 +64697,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -63744,7 +64714,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -64206,6 +65176,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -64213,7 +65193,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -64548,6 +65528,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -64555,7 +65545,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -64765,6 +65755,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -64772,7 +65772,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -65045,6 +66045,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -65052,7 +66062,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -65483,6 +66493,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -65490,7 +66510,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -65823,6 +66843,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -65830,7 +66860,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -66234,6 +67264,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -66241,7 +67281,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -66637,6 +67677,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -66644,7 +67694,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -67031,6 +68081,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -67038,7 +68098,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -67413,6 +68473,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -67420,7 +68490,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -67685,6 +68755,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -67692,7 +68772,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -68092,6 +69172,16 @@
                       "title": "idp unavailable",
                       "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
                     }
+                  },
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
                   }
                 },
                 "schema": {
@@ -68099,7 +69189,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -68153,6 +69243,38 @@
               }
             },
             "description": "The version, the commit and the component of the running build."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `overloaded`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "Get the running build's version and commit",
@@ -68338,6 +69460,38 @@
               }
             },
             "description": "Too many calls by this caller in the bucket that `x-cmapi-rate-limit` names, or too many new requests for the team. Wait for the seconds in `Retry-After`, which `retryAfter` repeats. Nothing was done.\n\nCodes: `rate-limited`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `overloaded`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -68596,6 +69750,38 @@
               }
             },
             "description": "The request breaks a rule. `code` says which; a policy refusal lists each item in `errors`.\n\nCodes: `validation-failed`."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "overloaded": {
+                    "value": {
+                      "code": "overloaded",
+                      "detail": "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After.",
+                      "retryAfter": 1,
+                      "status": 503,
+                      "title": "overloaded",
+                      "type": "https://cmapi.ephico2real.com/problems/overloaded"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `overloaded`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "Receive a delivery of the Git host's webhook",
