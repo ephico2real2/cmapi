@@ -25,7 +25,8 @@ import cmapi.main as main_mod
 import cmapi.plugins.namespaces.router as namespaces
 import cmapi.plugins.quotas as quotas
 from cmapi.core.listquery import Lister
-from cmapi.core.loadshed import DETAIL, RETRY_AFTER_SECONDS, LoadSheddingMiddleware, overloaded
+from cmapi.core.loadshed import LoadSheddingMiddleware
+from cmapi.core.overload import DETAIL, RETRY_AFTER_SECONDS, overloaded
 from cmapi.settings import GC_YOUNG_THRESHOLD_DEFAULT, MAX_CONCURRENT_REQUESTS_DEFAULT, Settings
 from conftest import build_world
 from test_flow import OLA, auth
@@ -350,3 +351,101 @@ def test_the_api_process_sets_the_collectors_first_threshold_and_keeps_the_other
     finally:
         gc.set_threshold(*before)
         main_mod.settings.cache_clear()
+
+
+# ---- review of PR #1158 (reviewer 1's F2 to F5, checked on PostgreSQL by reviewer 2)
+
+@pytest.mark.parametrize("body", [b'{"unfinished1158":"' + b"x" * 256 * 1024,          # JSON that does not parse
+                                  b'{"x":"\xff' + b"x" * 256 * 1024 + b'"}'],          # bytes that are not UTF-8
+                         ids=["json-invalid", "not-utf8"])
+def test_a_finished_malformed_body_is_freed_at_once_not_at_the_next_collection(world, body):
+    """FastAPI raises the refusal of a body that cannot be read from a frame that holds it (routing.py, `validation_error`
+    and `http_error`), so the exception, its traceback and the body form a cycle that only the collector frees. With the
+    first threshold at 100,000, 800 such 1 MB requests with no token held 1.5 GB (review record, F2). The handlers break the
+    cycle, so nothing of a finished request is left for the collector. Driven as ASGI, so no test client keeps an answer."""
+    from fastapi.exceptions import RequestValidationError
+    from starlette.exceptions import HTTPException
+
+    app = world[0].app
+    statuses: list[int] = []
+
+    async def receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            statuses.append(message["status"])
+
+    async def eight():
+        for _ in range(8):
+            await app({"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "scheme": "http", "method": "POST",
+                       "path": NAMESPACES, "query_string": b"", "headers": [(b"content-type", b"application/json"),
+                                                                            (b"content-length", str(len(body)).encode())]},
+                      receive, send)
+
+    def refusals():
+        return sum(1 for o in gc.get_objects() if isinstance(o, (RequestValidationError, HTTPException)))
+
+    before = gc.get_threshold()
+    gc.collect()
+    left = refusals()
+    try:
+        gc.disable()                        # no collection may free them: only the handlers' own release counts
+        asyncio.run(eight())
+        assert statuses == [422] * 8
+        assert refusals() == left, "a finished request's refusal is still alive"
+    finally:
+        gc.enable()
+        gc.set_threshold(*before)
+        gc.collect()
+
+
+@pytest.mark.parametrize("value", ["100001", "2147483648"])
+def test_a_collector_threshold_past_the_measured_one_is_refused_at_the_settings(monkeypatch, value):
+    """2147483648 passed the settings and then stopped the start in gc.set_threshold (OverflowError: a C int). Past 100,000
+    nothing was measured."""
+    monkeypatch.setenv("CMAPI_GC_YOUNG_THRESHOLD", value)
+    with pytest.raises(ValidationError) as refused:
+        Settings(_env_file=None)
+    assert [e["loc"] for e in refused.value.errors()] == [("gc_young_threshold",)]
+
+
+@pytest.mark.parametrize("text", ["pay", "zz", "p", ""])
+def test_a_suggestion_refuses_a_tier_the_catalog_no_longer_has_as_the_quota_list_does(world, text):
+    """Before #1126 a suggestion built the quota rows, which resolve each namespace's tier: one namespace with a tier that
+    tiers.yaml no longer has made it 422 tier-unknown, as it makes the quota list. The record names only the database and a
+    quantity as answers that change, so this one stays."""
+    client, ctx, _, kube, _, keys = world
+    seed(kube, "pay-api", "billing")
+    seed(kube, "other", "retail")
+    kube.objects["Namespace", "", "other"]["metadata"]["labels"]["cmapi.net/tier"] = "retired"
+    ctx.registry.cache("CRC")._list("Namespace")
+    ctx.registry.cache("CRC")._list("ResourceQuota")
+    headers = auth(keys, "ola", **OLA)
+    listed = client.get(QUOTAS, headers=headers)
+    assert listed.status_code == 422 and listed.json()["errors"][0]["code"] == "tier-unknown"
+    suggested = client.get(SUGGEST, params={"q": text}, headers=headers)
+    assert suggested.status_code == 422 and suggested.json() == listed.json()
+
+
+def test_every_api_operation_documents_the_overloaded_refusal(world):
+    """docs/01, "One format for every operation" (S7): every status an operation can return. Every request under /api/ can
+    be refused 503 overloaded, before its token is read, as every operation with a body can be refused 413."""
+    from cmapi.core.errors import type_base
+    client, ctx, *_ = world
+    expected = overloaded().body(type_base(ctx.cfg.raw_instance["instance"]))
+    checked = []
+    for path, methods in client.app.openapi()["paths"].items():
+        for method, op in methods.items():
+            if path.startswith("/api/") and isinstance(op, dict) and "operationId" in op:
+                checked.append((method, path))
+                response = op["responses"].get("503")
+                assert response and "`overloaded`" in response["description"], (method, path)
+                assert response["content"]["application/problem+json"]["examples"]["overloaded"] == {"value": expected}
+                assert "Retry-After" in response["headers"], (method, path)
+    assert ("get", "/api/v1/version") in checked and ("post", "/api/v1/webhooks/git") in checked
+
+
+def test_the_defaults_are_the_measured_numbers():
+    """The test above compares the fields with the constants that set them, so a changed constant passed it."""
+    assert (MAX_CONCURRENT_REQUESTS_DEFAULT, GC_YOUNG_THRESHOLD_DEFAULT) == (20, 100_000)

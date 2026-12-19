@@ -120,9 +120,10 @@ class Settings(BaseSettings):
                                          "(paths under /api/) that this process answers at once; the next is refused at "
                                          "once with 503 overloaded and Retry-After. 0 turns the limit off. At most 40, "
                                          "AnyIO's worker threads, which run the handlers")
-    gc_young_threshold: int = Field(default=GC_YOUNG_THRESHOLD_DEFAULT, ge=700, description="threshold0 of Python's garbage "
-                                    "collector in the API process (gc.set_threshold): the new objects it lets build up "
-                                    "before it looks for cycles. 700 is Python's own default")
+    gc_young_threshold: int = Field(default=GC_YOUNG_THRESHOLD_DEFAULT, ge=700, le=100_000, description="threshold0 of "
+                                    "Python's garbage collector in the API process (gc.set_threshold): the new objects it "
+                                    "lets build up before it looks for cycles. 700, Python's own default, to 100,000, the "
+                                    "measured one; past it nothing was measured, and past 2**31 - 1 the process cannot start")
 
     @property
     def metadata_keys_path(self) -> Path:

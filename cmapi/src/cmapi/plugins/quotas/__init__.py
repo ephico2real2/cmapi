@@ -74,19 +74,25 @@ def readable_caches(c: AppContext, who: Identity) -> Iterator[tuple[ClusterState
         yield st, env, cache
 
 
-def suggest_rows(c: AppContext, who: Identity) -> Iterator[dict[str, Any]]:
+def suggest_rows(c: AppContext, who: Identity) -> list[dict[str, Any]]:
     """What a suggestion is matched on and shows (core/listquery.py, match_rank and Lister.suggest): the name, cluster, team
     and app of each managed namespace that quota_rows lists.
 
-    One row at a time, and nothing from the database or the quotas (#1126). A suggestion is asked for on each keystroke:
-    two in three calls of the design load. Building the whole quota list for it, with its three database reads, was most
-    of the route's CPU at 5,000 namespaces."""
-    for st, _, cache in readable_caches(c, who):
+    Nothing from the database or the quotas (#1126). A suggestion is asked for on each keystroke: two in three calls of the
+    design load. Building the whole quota list for it, with its three database reads, was most of the route's CPU at 5,000
+    namespaces. A tier that tiers.yaml no longer has is refused here as quota_rows refuses it (TierError, 422), whatever the
+    text, so a suggestion answers as it did before."""
+    rows = []
+    for st, env, cache in readable_caches(c, who):
         for ns in cache.all("Namespace"):
             labels = ns["metadata"].get("labels") or {}
-            if labels.get("cmapi.net/managed") == "true":
-                yield {"name": ns["metadata"]["name"], "clusterId": st.cluster_id, "team": c.cfg.metadata.team_of(labels),
-                       "app": labels.get("cmapi.net/app")}
+            if labels.get("cmapi.net/managed") != "true":
+                continue
+            if labels.get("cmapi.net/tier"):
+                c.cfg.tiers.resolve(env, labels["cmapi.net/tier"])
+            rows.append({"name": ns["metadata"]["name"], "clusterId": st.cluster_id, "team": c.cfg.metadata.team_of(labels),
+                         "app": labels.get("cmapi.net/app")})
+    return rows
 
 
 def quota_rows(c: AppContext, who: Identity) -> list[dict[str, Any]]:

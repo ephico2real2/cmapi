@@ -31,7 +31,7 @@ from cmapi import __version__
 from cmapi.core.errors import BASE, Problem
 from cmapi.core.etag import STALE_READ
 from cmapi.core.http_settings import DEFAULT_MAX_REQUEST_BODY_BYTES, too_large
-from cmapi.core.loadshed import RETRY_AFTER_SECONDS, overloaded
+from cmapi.core.overload import RETRY_AFTER_SECONDS, overloaded
 from cmapi.core.models import ProblemDetail
 from cmapi.core.ratelimit import rate_class
 
@@ -178,7 +178,8 @@ PROBLEM_STATUS_TEXT: dict[int, str] = {
          "team. Wait for the seconds in `Retry-After`, which `retryAfter` repeats. Nothing was done.",
     500: "The service failed.",
     502: "The Git host failed.",
-    503: "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.",
+    503: "This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try "
+         "again later; `retryAfter`, when present, says when.",
 }
 
 # The success answer of a write that opens a request (status 202), unless the route says otherwise.
@@ -257,7 +258,7 @@ PROBLEM_EXTRAS: dict[str, dict[str, Any]] = {
     "validator-unavailable": {"retryAfter": 60},
     "validator-busy": {"retryAfter": 15},     # CMAPI_VALIDATOR_WAIT_SECONDS, here its default (core/validate, #708)
     "rate-limited": {"retryAfter": 2},
-    "overloaded": {"retryAfter": RETRY_AFTER_SECONDS},      # core/loadshed.py, #1126
+    "overloaded": {"retryAfter": RETRY_AFTER_SECONDS},      # core/overload.py, #1126
     "no-placement": {"excluded": [{"clusterId": "CRC", "reason": "no-cpu-headroom",
                                    "detail": "needs 16 cores, 8 cores left after committed quota and active reservations"}]},
     "folder-holds-submodule": {"paths": ["clusters/CRC/namespaces/payments-dev/vendor"]},
@@ -717,6 +718,7 @@ def build_openapi(app: FastAPI, plugins: dict[str, DocumentedRouter], base_url: 
     _document_body_limit_problem(spec)
     _document_token_problems(spec)
     _document_rate_limit_problem(spec)
+    _document_overload_problem(spec)
     _document_retry_after(spec)
     _document_if_match_required(spec)
     # Before the curl samples, which send the recorded body of each write (#349).
@@ -1090,6 +1092,15 @@ def _document_rate_limit_problem(spec: dict[str, Any]) -> None:
             if isinstance(op, dict) and op.get("security"):
                 add_problem(op, "rate-limited")
                 op["x-cmapi-rate-limit"] = rate_class(method, path)
+
+
+def _document_overload_problem(spec: dict[str, Any]) -> None:
+    """Each operation under /api/ can answer 503 overloaded (core/loadshed.py, #1126): the limit counts every request under
+    /api/ and refuses before the token is read, so an operation with no token, such as GET /api/v1/version, can get it too."""
+    for path, ops in spec["paths"].items():
+        for op in ops.values():
+            if path.startswith("/api/") and isinstance(op, dict) and "operationId" in op:
+                add_problem(op, "overloaded")
 
 
 # The problem codes that carry retryAfter, which main.py's problem_response sends as Retry-After too (#689).

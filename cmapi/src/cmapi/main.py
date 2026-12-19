@@ -8,6 +8,7 @@ import html
 import json
 import os
 import threading
+import traceback
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Mapping
@@ -268,6 +269,17 @@ def openapi_document(cfg: InstanceConfig, cluster_environments: Mapping[str, str
     return api_app(cfg, cfg.raw_instance["instance"]["auth"]["issuer"], cluster_environments=cluster_environments)[0].openapi()
 
 
+def release_frames(exc: BaseException) -> None:
+    """Free now what a refusal of FastAPI keeps of its request: the request's body and its decoded document.
+
+    FastAPI raises a body's refusal from a frame that holds it (FastAPI 0.162.2 routing.py:476-499, `validation_error` and
+    `http_error`), so the exception, its traceback and that frame's body form a cycle, which only the garbage collector
+    frees. With its first threshold at CMAPI_GC_YOUNG_THRESHOLD (#1126) that is hundreds of requests later: 800 requests of
+    1 MB that JSON could not read, with no token, held 1.5 GB (docs/reviews/2026-12-18-issue-1126, review F2). Clearing the
+    finished frames of the traceback breaks the cycle; the frame still running is left as it is (traceback.clear_frames)."""
+    traceback.clear_frames(exc.__traceback__)
+
+
 def create_app(s: Settings | None = None, ctx: AppContext | None = None) -> FastAPI:
     s = s or settings()
     configure_logging(s.log_level)
@@ -352,6 +364,7 @@ def create_app(s: Settings | None = None, ctx: AppContext | None = None) -> Fast
                        for place, message in places]
             if len(errors) >= MAX_VALIDATION_ERRORS:
                 break
+        release_frames(exc)
         return problem_response(validation_failed(errors[:MAX_VALIDATION_ERRORS]))
 
     @app.exception_handler(413)
@@ -426,6 +439,7 @@ def create_app(s: Settings | None = None, ctx: AppContext | None = None) -> Fast
             if isinstance(cause, ClientDisconnect):
                 raise cause
             if isinstance(cause, (ValueError, RecursionError)):
+                release_frames(exc)
                 return problem_response(validation_failed([{"field": "body", "message": "the body cannot be read as JSON",
                                                             "code": "json_invalid"}]))
             if cause is None:

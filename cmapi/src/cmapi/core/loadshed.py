@@ -14,7 +14,8 @@ Why here and not uvicorn's `limit_concurrency` (uvicorn 0.32.1, read 2026-12-17)
   self.limit_concurrency` (protocols/http/httptools_impl.py:265-267, h11_impl.py:221-223), so idle keep-alive connections
   use the limit up;
 - it refuses every path, the kubelet's /readyz too, which would take an overloaded pod out of its Service.
-This middleware counts requests under /api/ only, and answers with the API's own problem type and its headers.
+This middleware counts requests under /api/ only, and answers with the API's own problem type and its headers. The problem
+itself is in core/overload.py, which the API document loads without this module's metric (#693).
 """
 from __future__ import annotations
 
@@ -25,16 +26,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from cmapi.core.errors import Problem
 from cmapi.core.observability import OVERLOADED
-
-# Retry-After is delay-seconds, a whole number (RFC 9110, section 10.2.3), so 1 is the shortest wait it can name. It is
-# enough: the slowest list took under 0.1 s of CPU at 5,000 namespaces, so a full pod is past its backlog within a second.
-RETRY_AFTER_SECONDS = 1
-# No count and no limit of the pod in the text (RFC 9457, section 5, as validator-busy).
-DETAIL = "The service is answering as many requests as it takes at once. Try again after the delay in Retry-After."
-
-
-def overloaded() -> Problem:
-    return Problem(503, "overloaded", DETAIL, extra={"retryAfter": RETRY_AFTER_SECONDS})
+from cmapi.core.overload import overloaded
 
 
 class LoadSheddingMiddleware:

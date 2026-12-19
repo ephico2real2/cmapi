@@ -332,7 +332,7 @@ the design load: 30 requests a second over prod's 3 pods is 10 a second for each
 | Variable | Default | Meaning |
 |---|---|---|
 | `CMAPI_MAX_CONCURRENT_REQUESTS` | `20` | Requests under `/api/` that the process answers at once. The next is refused at once. 0 to 40; 0 is no limit |
-| `CMAPI_GC_YOUNG_THRESHOLD` | `100000` | The first threshold of Python's garbage collector in the API process. At least 700, Python's default |
+| `CMAPI_GC_YOUNG_THRESHOLD` | `100000` | The first threshold of Python's garbage collector in the API process. 700, Python's default, to 100,000, the measured value |
 
 - **The answer over the limit** is 503 `overloaded` with `Retry-After: 1` and `retryAfter` 1 (RFC 9110, section 15.6.4: 503 is
   for "a temporary overload", and "The server MAY send a Retry-After header field"; section 10.2.3: delay-seconds is a whole
@@ -361,7 +361,11 @@ the design load: 30 requests a second over prod's 3 pods is 10 a second for each
   watch cache, 0.13 s each time. At one pod's share of the load it ran for 31 s of a 90 s run. At 100,000, three times what
   one request holds, a request frees its own rows: the collector ran 0 to 2 times in each 90 s run, 0.04 to 0.08 s each. It
   still collects real cycles. The Python reference, `gc.set_threshold` (3.12, fetched 2026-12-18): "When the number of
-  allocations minus the number of deallocations exceeds *threshold0*, collection starts."
+  allocations minus the number of deallocations exceeds *threshold0*, collection starts." So a cycle that holds much memory
+  and few objects waits long for it: FastAPI's refusal of a body that JSON cannot read is such a cycle with the body in it,
+  and 800 of them of 1 MB, sent with no token, held 1.5 GB before a collection, past prod's 1Gi. The API frees them when it
+  answers (`release_frames` in `cmapi/src/cmapi/main.py`; review of #1158, F2). Past 100,000 nothing was measured, so the
+  settings refuse it.
 - **What an operator sees.** `cmapi_overloaded_total` counts each refusal. The access log line `http` has it with status 503
   and the route `unmatched` (it is refused before routing), and `cmapi_http_requests_total{route="unmatched",status="503"}`
   counts it too. Refusals at a normal load say the instance needs more API pods.

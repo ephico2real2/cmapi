@@ -12891,9 +12891,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -13023,9 +13023,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -13155,9 +13155,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -13252,9 +13252,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -13358,9 +13358,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -13865,9 +13865,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -14096,9 +14096,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -14394,9 +14394,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -14538,9 +14538,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -14832,9 +14832,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -14991,9 +14991,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -15163,9 +15163,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -15304,9 +15304,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -15466,9 +15466,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -15700,9 +15700,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -15808,9 +15808,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -15941,9 +15941,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -16111,9 +16111,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -16248,9 +16248,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -16522,9 +16522,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -16696,9 +16696,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -16907,9 +16907,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -17031,9 +17031,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -17186,9 +17186,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -17353,9 +17353,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -17477,9 +17477,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -17657,9 +17657,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -17833,9 +17833,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -18007,9 +18007,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -18139,13 +18139,13 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `read-unavailable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `read-unavailable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
-                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. Sent with `cluster-unreachable`, `idp-unavailable`. */
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. Sent with `cluster-unreachable`, `idp-unavailable`, `overloaded`. */
                     "Retry-After"?: number;
                     [name: string]: unknown;
                 };
@@ -18391,9 +18391,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -18539,9 +18539,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -18699,9 +18699,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -19079,9 +19079,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -19351,9 +19351,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -19687,9 +19687,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -20084,9 +20084,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -20357,9 +20357,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -20503,9 +20503,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -20672,9 +20672,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -21017,9 +21017,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -21385,9 +21385,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -21730,9 +21730,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -21942,9 +21942,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -22355,9 +22355,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -22760,9 +22760,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -22973,9 +22973,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -23333,9 +23333,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -23688,9 +23688,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -23888,9 +23888,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -24271,9 +24271,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -24652,9 +24652,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -25026,9 +25026,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -25280,9 +25280,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -25499,9 +25499,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -25678,9 +25678,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -25865,9 +25865,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -26217,9 +26217,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -26389,9 +26389,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -26705,9 +26705,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -26858,9 +26858,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -27193,9 +27193,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -27509,9 +27509,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -27682,9 +27682,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -28037,9 +28037,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -28389,9 +28389,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -28541,9 +28541,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -28876,9 +28876,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -29194,9 +29194,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -29381,13 +29381,13 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `token-issuer-unavailable`, `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `token-issuer-unavailable`, `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
-                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. Sent with `cluster-unreachable`, `idp-unavailable`. */
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. Sent with `cluster-unreachable`, `idp-unavailable`, `overloaded`. */
                     "Retry-After"?: number;
                     [name: string]: unknown;
                 };
@@ -29523,9 +29523,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -30119,9 +30119,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `validator-unavailable`, `validator-busy`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -30323,9 +30323,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -30438,9 +30438,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -30623,9 +30623,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -30765,13 +30765,13 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `read-unavailable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `read-unavailable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
-                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. Sent with `cluster-unreachable`, `idp-unavailable`. */
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. Sent with `cluster-unreachable`, `idp-unavailable`, `overloaded`. */
                     "Retry-After"?: number;
                     [name: string]: unknown;
                 };
@@ -31048,9 +31048,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -31194,9 +31194,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -31298,9 +31298,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -31411,9 +31411,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -31626,9 +31626,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -31750,9 +31750,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -32114,9 +32114,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -32276,9 +32276,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -32485,13 +32485,13 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `operations-engine-unavailable`, `idp-unavailable`.
+             *     Codes: `operations-engine-unavailable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
-                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. Sent with `idp-unavailable`. */
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. Sent with `idp-unavailable`, `overloaded`. */
                     "Retry-After"?: number;
                     [name: string]: unknown;
                 };
@@ -32652,9 +32652,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -32833,9 +32833,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -34112,9 +34112,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -34312,9 +34312,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -35170,9 +35170,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -35352,9 +35352,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -35475,9 +35475,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -35578,9 +35578,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -35768,9 +35768,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -35935,9 +35935,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -36104,9 +36104,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -36238,9 +36238,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -36456,9 +36456,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -36694,9 +36694,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -36807,9 +36807,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -36983,9 +36983,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -37235,9 +37235,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -37454,9 +37454,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -37695,9 +37695,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -37959,9 +37959,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -38223,9 +38223,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -38500,9 +38500,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -38648,9 +38648,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -38821,9 +38821,9 @@ export interface operations {
                 };
             };
             /**
-             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`, `overloaded`.
              */
             503: {
                 headers: {
@@ -38860,6 +38860,21 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["Version"];
+                };
+            };
+            /**
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             *
+             *     Codes: `overloaded`.
+             */
+            503: {
+                headers: {
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
         };
@@ -38990,6 +39005,21 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
+            /**
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             *
+             *     Codes: `overloaded`.
+             */
+            503: {
+                headers: {
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
         };
     };
     core_git_webhook: {
@@ -39108,6 +39138,21 @@ export interface operations {
              */
             422: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description This pod is answering as many requests as it takes, or a service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             *
+             *     Codes: `overloaded`.
+             */
+            503: {
+                headers: {
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. */
+                    "Retry-After": number;
                     [name: string]: unknown;
                 };
                 content: {
