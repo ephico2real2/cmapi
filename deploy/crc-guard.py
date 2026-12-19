@@ -363,7 +363,9 @@ def withdraw(reason: str) -> None:
     KeycloakRealmImportJobDependentResource.java:59), so they go with it, and a pod that has not started never will."""
     print(f"{now()} withdrawing KeycloakRealmImport {OURS}: {reason}", flush=True)
     receipts = os.path.join(os.path.dirname(__file__), "kind-import", "receipts.sh")
-    subprocess.run([receipts, "delete", "crc", f"KeycloakRealmImport/{NS}/{OURS}"], check=True)
+    # receipts.sh waits up to 300 s for the delete; it prints what it refused and the command for a person.
+    if subprocess.run([receipts, "delete", "crc", f"KeycloakRealmImport/{NS}/{OURS}"], timeout=360).returncode:
+        raise Stop(f"KeycloakRealmImport {OURS} was not withdrawn: no matching receipt, or it changed. Check it as printed above")
     left = oc("get", "job", OURS, "-n", NS, "--ignore-not-found", "-o", "name").strip()
     print(f"{now()} withdrawn; Job left: {left or 'none'}; realm cmapi is {issuer_state()}", flush=True)
 

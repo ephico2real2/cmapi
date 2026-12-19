@@ -62,10 +62,6 @@ RECORDED=(
   RoleBinding/cmapi-system/cmapi-reader-renew Role/cmapi-system/cmapi-reader-renew ServiceAccount/cmapi-system/cmapi-reader
   ClusterRoleBinding//cmapi-reader ClusterRole//cmapi-reader
 )
-# The chart can generate the bot Secret. In docs/13 the owner creates it by hand.
-if [ -f "$(receipt crc Secret cmapi cmapi-git-bot)" ]; then
-  RECORDED+=(Secret/cmapi/cmapi-git-bot)
-fi
 # The test users' passwords (apply-test-identities.sh recorded it): deleted by receipt after the users themselves, below.
 LDAP_SECRET=Secret/cmapi/cmapi-ldap-test-users
 # With --delete-realm, the realm's copy of its client secrets too (deploy/secrets.sh --record crc wrote it).
@@ -81,6 +77,13 @@ OWNERS_OWN=("secret cmapi-git" "secret cmapi-git-bot" "secret cmapi-git-bot-ssh"
 server=$(oc_ whoami --show-server) || { echo "ERROR: oc is not logged in" >&2; exit 1; }
 [ "$server" = https://api.crc.testing:6443 ] || { echo "ERROR: oc talks to $server, not CRC (https://api.crc.testing:6443): nothing deleted" >&2; exit 1; }
 
+# The chart can generate the bot Secret (deploy/release-chart.py records it); in docs/13 the owner creates it by hand. Receipts are
+# never removed, so a receipt that names another uid is of a chart-made Secret already gone: the one there now is the owner's, which
+# stays and is listed below, and must not stop the rollback.
+if [ -f "$(receipt crc Secret cmapi cmapi-git-bot)" ] && recorded_version crc Secret cmapi cmapi-git-bot >/dev/null 2>&1; then
+  RECORDED+=(Secret/cmapi/cmapi-git-bot)
+  CHECKED+=(Secret/cmapi/cmapi-git-bot)
+fi
 # A namespace a request delivered (#157) is a team's, with its workloads: the rollback deletes no namespace it cannot name, so each
 # goes first through a cmapi delete request (docs/13, Rollback). A read with a selector, never a delete with one.
 managed=$(oc_ get namespaces -l cmapi.net/managed=true -o name)

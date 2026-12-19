@@ -22,8 +22,16 @@ def run(*args, body=None):
     result = subprocess.run(args, input=json.dumps(body) if body else None, capture_output=True, text=True)
     if result.returncode:
         obj = " " + "/".join(target(body)) if body else ""
-        sys.exit(f"ERROR: {args[0]} {args[1]}{obj} failed (exit {result.returncode}). Client output withheld to protect Secrets.")
+        # Helm's ownership refusal names only the object and the label or annotation it lacks, and is the usual cause on CRC.
+        why = "".join(f"\n  {line}" for line in result.stderr.splitlines() if "cannot be imported into the current release" in line)
+        sys.exit(f"ERROR: {args[0]} {args[1]}{obj} failed (exit {result.returncode}). Other client output withheld to protect Secrets.{why}")
     return result.stdout
+
+
+def receipt(*args):
+    # receipts.sh has already said what it refused and the command for a person; stop without a traceback.
+    if subprocess.run([receipts, *args]).returncode:
+        sys.exit(f"ERROR: receipts.sh {' '.join(args)} failed. Nothing after it was run.")
 
 
 def previous_release():
@@ -60,7 +68,7 @@ def create(doc):
     uid = run("oc", "create", "-f", "-", "-o", "jsonpath={.metadata.uid}", body=doc).strip()
     if not re.fullmatch("[a-zA-Z0-9-]+", uid):
         sys.exit(f"ERROR: missing or invalid uid from create of {'/'.join(target(doc))}")
-    subprocess.run([receipts, "record", "crc", *target(doc), uid], check=True)
+    receipt("record", "crc", *target(doc), uid)
 
 
 previous = previous_release()
@@ -106,8 +114,7 @@ run("helm", *action, *chart, "--no-hooks")
 # before-hook-creation and hook-succeeded deletes have no UID preconditions.
 for job in sorted(jobs, key=lambda j: int(j["metadata"]["annotations"].get("helm.sh/hook-weight", 0))):
     kind, ns, name = target(job)
-    delete = [receipts, "delete", "crc", f"{kind}/{ns}/{name}"]
-    subprocess.run(delete, check=True)
+    receipt("delete", "crc", f"{kind}/{ns}/{name}")
     create(job)
     run("oc", "wait", "--for=condition=complete", f"job/{name}", "-n", ns, "--timeout=10m")
-    subprocess.run(delete, check=True)
+    receipt("delete", "crc", f"{kind}/{ns}/{name}")

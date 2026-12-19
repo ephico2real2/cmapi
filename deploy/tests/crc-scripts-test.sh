@@ -1071,10 +1071,19 @@ echo "helm $*" >>"$ARGV_LOG"
 echo "$SECRETVAL" >&2  # the diagnostic of a verbose client
 case "$1" in
   status)
-    if [ "${STUB_SCENARIO:-}" = prune ]; then
-      echo '{"info":{"status":"deployed"},"manifest":"kind: Service\nmetadata: {namespace: cmapi, name: foreign}"}'
-    else echo "Error: release: not found" >&2; exit 1; fi;;
+    # The objects of the template below, without its hook: the same set, or that set less the bot Secret.
+    same='kind: Namespace\nmetadata: {name: cmapi-imports}\n---\nkind: Secret\nmetadata: {name: cmapi-keys, namespace: cmapi}\n---\nkind: RoleBinding\nmetadata: {name: cmapi-imports-reader, namespace: cmapi-imports}\n---\nkind: Role\nmetadata: {name: cmapi-imports-reader, namespace: cmapi-imports}\n---\nkind: Deployment\nmetadata: {name: cmapi-api, namespace: cmapi}'
+    case "${STUB_SCENARIO:-}" in
+      prune) echo '{"info":{"status":"deployed"},"manifest":"kind: Service\nmetadata: {namespace: cmapi, name: foreign}"}';;
+      upgrade-added) echo "{\"info\":{\"status\":\"deployed\"},\"manifest\":\"$same\"}";;
+      upgrade-same) echo "{\"info\":{\"status\":\"deployed\"},\"manifest\":\"$same\\n---\\nkind: Secret\\nmetadata: {name: cmapi-git-bot, namespace: cmapi}\"}";;
+      *) echo "Error: release: not found" >&2; exit 1;;
+    esac;;
   template)
+    if [ "${STUB_SCENARIO:-}" = owned-elsewhere ]; then
+      echo 'Error: Unable to continue with install: Namespace "cmapi-imports" in namespace "" exists and cannot be imported into the current release: invalid ownership metadata' >&2
+      exit 1
+    fi
     cat <<EOF
 kind: Namespace
 metadata: {name: cmapi-imports}
@@ -1106,6 +1115,11 @@ H
 chmod +x "$W/bin/helm" "$W/bin/podman"
 seed_receipts
 release() { rm -f "$ARGV_LOG.job"; STUB_RELEASE=1 STUB_VERBOSE=1 run "$D/release-crc.sh" "$@"; }
+# release-chart.py needs PyYAML: a python3 without it stops the release before its first write.
+mkdir -p "$W/nosite"; printf '#!/bin/sh\nexec %s -S "$@"\n' "$(command -v python3)" >"$W/nosite/python3"; chmod +x "$W/nosite/python3"
+rc=$(PATH="$W/nosite:$PATH" release)
+[ "$rc" != 0 ] && ! grep -qE '^(oc create|podman push|helm )' "$ARGV_LOG" && grep -q PyYAML "$W/out" \
+  && ok "release without PyYAML stops before a write" || bad "release without PyYAML went on: rc $rc"
 want "release creates the missing objects" 0 "$(release)"
 no_secret "$W/out" "release including the login and chart Secret"
 for obj in Namespace//cmapi ImageStream/cmapi/cmapi ImageStream/cmapi/cmapi-portal Namespace//cmapi-imports Secret/cmapi/cmapi-keys Job/cmapi/cmapi-realm-sync; do
@@ -1127,6 +1141,10 @@ want "rollback with only release receipts" 0 "$(STUB_CHART=1 STUB_ABSENT="$absen
 for obj in secret/cmapi-keys secret/cmapi-git-bot role/cmapi-imports-reader rolebinding/cmapi-imports-reader imagestream/cmapi imagestream/cmapi-portal; do
   grep -qxF "oc-deleted $obj" "$ARGV_LOG" && ok "rollback deleted $obj by its release receipt" || bad "rollback missed $obj from the release"
 done
+# Receipts are never removed: a chart-made bot Secret that is gone, then the owner's own of that name. The rollback leaves the
+# owner's and goes on; it must not stop on the old receipt.
+want "rollback with an old bot Secret receipt and the owner's Secret" 0 "$(STUB_CHART=1 STUB_RESTORED=secret/cmapi-git-bot STUB_ABSENT="$absent job/cmapi-git-bootstrap role/cmapi-imports-renewer rolebinding/cmapi-imports-renewer" STUB_NO_PVC=1 run "$D/crc-rollback.sh" --yes)"
+! grep -qxF "oc-deleted secret/cmapi-git-bot" "$ARGV_LOG" && ok "the owner's bot Secret stays" || bad "rollback deleted the owner's bot Secret"
 for scenario in conflict denied empty-uid foreign-job prune; do
   seed_receipts
   rc=$(STUB_SCENARIO=$scenario release --deploy-only)
@@ -1134,6 +1152,24 @@ for scenario in conflict denied empty-uid foreign-job prune; do
     && ok "release stops without a delete on $scenario" || bad "release did not stop safely on $scenario"
   if [ "$scenario" != foreign-job ] && [ -e "$CMAPI_RECEIPTS/crc/Secret.cmapi.cmapi-keys" ]; then bad "$scenario left a Secret receipt"; fi
   if [ "$scenario" = prune ] && grep -q '^helm upgrade ' "$ARGV_LOG"; then bad "Helm was allowed to prune"; fi
+  ! grep -q Traceback "$W/out" && ok "release $scenario stops with a message, not a traceback" || bad "release $scenario ended in a traceback"
+  no_secret "$W/out" "release $scenario"
+done
+# Helm refuses an object it does not own; the release says which one, and nothing else of Helm's output.
+seed_receipts
+rc=$(STUB_SCENARIO=owned-elsewhere release --deploy-only)
+[ "$rc" != 0 ] && grep -q 'Namespace "cmapi-imports" in namespace "" exists and cannot be imported' "$W/out" \
+  && ok "release names the object Helm will not adopt" || bad "release hid why Helm refused: $(tail -1 "$W/out")"
+no_secret "$W/out" "release owned-elsewhere"
+# Helm's rollback deletes by name what the failed upgrade added (pkg/action/rollback.go, Update from the failed release to the last
+# good one): --atomic only for the same set of objects, and only when asked.
+for case in "upgrade-same true --atomic" "upgrade-added true" "upgrade-same false"; do
+  read -r scenario atomic flag <<<"$case"
+  seed_receipts
+  want "release on $scenario with RELEASE_ATOMIC=$atomic" 0 "$(RELEASE_ATOMIC=$atomic STUB_SCENARIO=$scenario release --deploy-only)"
+  line=$(grep '^helm upgrade ' "$ARGV_LOG")
+  if [ -n "$flag" ]; then [[ $line == *" --atomic"* ]] && ok "$scenario upgrades with --atomic" || bad "$scenario upgraded without --atomic"
+  else [ -n "$line" ] && [[ $line != *"--atomic"* ]] && ok "$scenario upgrades without --atomic" || bad "$scenario: no upgrade, or --atomic"; fi
   no_secret "$W/out" "release $scenario"
 done
 

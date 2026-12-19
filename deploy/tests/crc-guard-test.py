@@ -313,7 +313,8 @@ def cases(guard):
         if label == "stale": open(receipt, "w").write("older-uid\n")
         rc, d = waits(started, [], stop_set=True)
         yield f"{label} receipt leaves the import with a manual command", (rc == 1 and not d and not waits.gone and not waits.withdrawn
-              and "oc delete keycloakrealmimport.k8s.keycloak.org cmapi -n keycloak" in waits.error)
+              and "oc delete keycloakrealmimport.k8s.keycloak.org cmapi -n keycloak" in waits.error
+              and "STOP: KeycloakRealmImport cmapi was not withdrawn" in waits.error)
     open(receipt, "w").write("our-uid\n")
     rc, d = waits(started, [], stop_set=True, replaced=True)
     yield "a replacement during withdrawal survives a conflict", rc == 1 and d == only_ours and not waits.gone and not waits.withdrawn
@@ -375,7 +376,8 @@ MUTANTS = {
     "the watch never reports": ("if down and waited >= REPORT_AFTER_SECONDS and not reported:", "if False:"),
     "the watch does not stop the run": ("open(stop_file, \"a\").close()", "pass"),
     "a pending import is left to fire": ("if not started and time.monotonic() - t0 > SCHEDULE_DEADLINE:", "if False:"),
-    "withdrawal deletes by name": ('subprocess.run([receipts, "delete", "crc", f"KeycloakRealmImport/{NS}/{OURS}"], check=True)', 'oc("delete", "keycloakrealmimport", OURS, "-n", NS)'),
+    "withdrawal deletes by name": ('if subprocess.run([receipts, "delete", "crc", f"KeycloakRealmImport/{NS}/{OURS}"], timeout=360).returncode:', 'if oc("delete", "keycloakrealmimport", OURS, "-n", NS) and False:'),
+    "a refused withdrawal says nothing": ('raise Stop(f"KeycloakRealmImport {OURS} was not withdrawn', 'return None  # ('),
     "a running import is killed": ('print(f"{now()} the import has run {int(RUN_DEADLINE)} s without finishing. It is not interrupted; report to the owner", flush=True)', 'withdraw("too long")'),
     "verification off": ("    return c\n", "    c.check_hostname = False; c.verify_mode = ssl.CERT_NONE\n    return c\n"),
 }

@@ -34,7 +34,7 @@ The realm reads LDAP through the read-only `cmapi-ldap-bind`, and only the test 
 
 | What | How to check, read-only |
 |---|---|
-| `oc`, `podman` (kind's provider; nothing is built on the Mac, #545), `kind`, `python3`, `curl`, `openssl`, `git` on the Mac | `command -v oc podman kind python3 curl openssl git` |
+| `oc`, `podman` (kind's provider; nothing is built on the Mac, #545), `kind`, `python3` with PyYAML for `deploy/release-crc.sh`, `curl`, `openssl`, `git` on the Mac | `command -v oc podman kind python3 curl openssl git && python3 -c 'import yaml'` |
 | `oc` logged in as kubeadmin on CRC. If the session has expired, `oc login -u kubeadmin https://api.crc.testing:6443` and type the password at the prompt, never with `-p` | `oc whoami --show-server; oc config current-context` |
 | A clean checkout of the merged commit | `git status --porcelain` prints nothing |
 | No kind cluster, and none during the run | `KIND_EXPERIMENTAL_PROVIDER=podman kind get clusters` |
@@ -726,7 +726,7 @@ It first checks LDAP ownership and measurements without writing or deleting anyt
 | Image streams `cmapi` and `cmapi-portal` | `deploy/crc-image.sh` (step 5), which creates the stream itself when it is not there |
 | The proof's namespace `cmapi-np-probe` and its control pod `cmapi-np-target` | `deploy/crc-proof.sh` (step 23), whose own cleanup deletes them by the same receipts, and only those this run created: it never deletes a namespace of that name that someone else made, nor another run's |
 
-**The separate Helm path.** `deploy/release-crc.sh` records the namespace and image streams it creates. It renders the chart with server lookup, creates and records missing objects before Helm updates them, and runs the two hook Jobs itself so both cleanup steps use receipts. A chart-generated `cmapi-git-bot` has a receipt and goes on rollback. The owner's Secret below stays.
+**The separate Helm path.** `deploy/release-crc.sh` records the namespace and image streams it creates. It renders the chart with server lookup, creates and records missing objects before Helm updates them, and runs the two hook Jobs itself so both cleanup steps use receipts. Those Jobs run after Helm has finished, so a Job that fails does not roll the release back as `--atomic` did before #1153: the script stops, the new revision stays, the failed Job stays for inspection, and the next run deletes it by its receipt. A chart-generated `cmapi-git-bot` has a receipt and goes on rollback. The owner's Secret below stays.
 
 The script stops if an upgrade would remove objects by name. Check the listed objects before changing the release. Only upgrades with the same set of objects use automatic Helm rollback. After a failed install or an upgrade that added objects, check `helm status cmapi -n cmapi` and use the receipt checks above for cleanup. Helm's own release history stays.
 

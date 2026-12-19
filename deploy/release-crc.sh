@@ -17,6 +17,8 @@ cd "$(dirname "$0")/.."
 oc_() { oc "$@"; }
 # shellcheck source=SCRIPTDIR/kind-import/receipts.sh
 source deploy/kind-import/receipts.sh
+# deploy/release-chart.py reads the chart's YAML with PyYAML. Stop before the first write when python3 has none.
+python3 -c 'import yaml' 2>/dev/null || { echo "ERROR: python3 has no PyYAML (python3 -m pip install pyyaml): nothing done" >&2; exit 1; }
 
 REGISTRY="${REGISTRY:-default-route-openshift-image-registry.apps-crc.testing}"
 INTERNAL_REGISTRY="${INTERNAL_REGISTRY:-image-registry.openshift-image-registry.svc:5000}"
