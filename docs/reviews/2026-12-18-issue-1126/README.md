@@ -75,7 +75,7 @@ p50 76 ms, p95 214 ms. At one pod's share of the load the collector ran for 31 s
 | The collector's first threshold is 100,000 in the API process | `main.py`, `run`; `CMAPI_GC_YOUNG_THRESHOLD` | `test_the_api_process_sets_the_collectors_first_threshold_and_keeps_the_other_two` |
 | Load shedding: 503 `overloaded`, `Retry-After: 1`, past 20 requests under `/api/` at once | `core/loadshed.py`; `CMAPI_MAX_CONCURRENT_REQUESTS` | `test_past_the_limit_the_next_request_is_503_overloaded_with_retry_after_and_under_it_a_normal_answer`, `test_a_request_that_fails_gives_its_place_back`, `test_a_limit_of_zero_refuses_nothing_and_only_api_paths_count` |
 
-No cache was added. Each test was seen to fail with its change taken out (10 mutants, all caught).
+No cache was added. 10 mutants, each taking one change out, were all caught, by 8 distinct tests. The comparison tests (a suggestion and the namespace lookup against what the old code answered) pass on the old code too, as a comparison does: the tests that count SQL statements, quota rows and views are the ones that catch a change taken out (review of PR #1158, reviewer 1, F6).
 
 **The answers are the same.** 18 URLs (the five routes, three sorts, filters, a state, four cursors) answered byte for byte
 the same on the base and on this change, on the same rows: the SHA-256 of each body matched.
@@ -129,6 +129,52 @@ sends them; "spaced" has one page read every 0.3 s.
 - **`CMAPI_GC_YOUNG_THRESHOLD=100000`.** The most one request held was a quota page's 30,148 new objects; 100,000 is three
   times that. `gc.freeze()` and `gc.disable()` were not taken: the first is for a process that forks, the second would keep
   real cycles for ever.
+
+## Review of PR #1158
+
+Reviewer 1 was Codex gpt-6.3-astra (seven findings, run on SQLite stand-ins). Reviewer 2 was Opus 5.5 (Claude Code), which
+checked each finding with a test on PostgreSQL 16 and the suite's app, and wrote the fixes. One model family per reviewer.
+
+| Finding | Ruling | Proof |
+|---|---|---|
+| F1 core/docs.py imported structlog through core/loadshed.py | Fixed: the problem is in `core/overload.py` | `tests/core/test_config_import_693.py`: 1 failed, 8 passed on the head; 9 passed after |
+| F2 a refused body stays alive until a collection | Fixed: `release_frames` in `main.py`; the threshold stays | below |
+| F3 `CMAPI_GC_YOUNG_THRESHOLD=2147483648` passed the settings and stopped the start | Fixed: at most 100,000 | `test_a_collector_threshold_past_the_measured_one_is_refused_at_the_settings` |
+| F4 a suggestion answered 200 where it answered 422 tier-unknown | Fixed: each tier is resolved once a call | `test_a_suggestion_refuses_a_tier_the_catalog_no_longer_has_as_the_quota_list_does` (4 texts) |
+| F5 no operation declared 503 `overloaded` | Fixed: every operation under `/api/` declares it (docs/01, S7) | `test_every_api_operation_documents_the_overloaded_refusal` |
+| F6 the tests' claim and a defaults check that could not fail | The claim above corrected; the defaults asserted as numbers | `test_the_defaults_are_the_measured_numbers` |
+| F7 the lookup passed its view as a callback | `_namespace_page` takes the holders and builds the view itself | The 9 comparison cases of the lookup |
+
+**F2, measured.** FastAPI raises its refusal of a body from a frame that holds the refusal (`fastapi/routing.py:476-499`,
+`validation_error` and `http_error`), so the refusal, its traceback and the request body form a cycle that only the collector
+frees. The collector counts objects, not bytes: a 1 MB refusal adds about 140 to its count (2,789 after 20), so at 100,000
+it collects after about 720 of them. 800
+requests of 1,000,000 bytes, sent one after another with no token to `POST /api/v1/clusters/CRC/namespaces`, each answered
+422, through the app as ASGI (`notes-1158-r2/measure_f2.py`), traced by tracemalloc:
+
+| Threshold, code | Body | Peak held (tracemalloc) | Peak RSS of the process | Collections during the 800 |
+|---|---|---|---|---|
+| 700, the head | JSON that does not parse | 42.5 MB | 0.29 GB | 123 |
+| 100,000, the head | JSON that does not parse | 1,482 MB | 1.54 GB | 1 |
+| 100,000, the head | bytes that are not UTF-8 | 1,614 MB | 1.95 GB | 1 |
+| 100,000, fixed | JSON that does not parse | 2.2 MB | 0.18 GB | 0 |
+| 100,000, fixed | bytes that are not UTF-8 | 3.2 MB | 0.18 GB | 0 |
+
+So at the head a caller with no token, sending one request after another, took the process past prod's 1Gi limit before a
+collection, in this measurement with no other traffic.
+Valid JSON of the wrong shape is checked after the token and answered 401 here, and held nothing. With the fix nothing of
+a finished refusal is left for the collector, at either threshold.
+
+**Single caller after the review** (the bench of "How it was measured", first threshold 100,000, ms, two runs each):
+
+| Route | p50 head | p95 head | CPU head | p50 fixed | p95 fixed | CPU fixed |
+|---|---|---|---|---|---|---|
+| quotas | 67.7, 70.5 | 76.0, 77.5 | 63.1, 64.6 | 70.3, 72.1 | 78.9, 86.4 | 65.3, 67.3 |
+| suggest | 15.1, 15.7 | 19.4, 21.2 | 16.0, 16.7 | 18.0, 17.4 | 23.6, 22.2 | 19.2, 18.3 |
+| namespaces | 34.5, 34.2 | 39.9, 37.4 | 30.0, 29.6 | 34.8, 34.9 | 38.3, 38.6 | 29.4, 29.8 |
+| expirations | 72.3, 70.7 | 104.0, 81.0 | 65.6, 62.6 | 72.2, 81.4 | 79.0, 93.6 | 62.8, 71.0 |
+
+A suggestion costs about 2.5 ms more of CPU, for the tier check of F4; the 18 answers are byte for byte the same.
 
 ## Not done, and not tested
 

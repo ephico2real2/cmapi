@@ -158,7 +158,7 @@ Edit the existing `clusters` value inside `data["clusters.yaml"]` and preserve i
 | simulatedCapacity | Optional positive cpu and memory quantities. Supplies the size for the capacity check. |
 | metadata | Empty or omitted. Non-empty metadata is unbuilt and stops startup. |
 
-Field validation and defaults: `core/registry.py:221-304`, `core/registry.py:339-423`, `docs/18-configuration.md:1171-1185`.
+Field validation and defaults: `core/registry.py:221-304`, `core/registry.py:339-423`, `docs/18-configuration.md:1175-1189`.
 
 ### Set up delivery
 

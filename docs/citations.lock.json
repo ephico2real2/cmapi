@@ -417,14 +417,14 @@
   "                       timeout_hours=d[\"timeoutHours\"], reasons=tuple(d[\"reasons\"]), auto=d.get(\"auto\"),",
   "                       auto_fallback=d.get(\"autoFallback\"), group_path=d.get(\"groupPath\", LEGACY_GROUP_PATH))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|413-414": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|414-415": [
   "            if permission:",
   "                desc += f\"\\n\\n**Requires** `{permission}`.\""
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|419-419": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|420-420": [
   "            x: dict[str, Any] = {\"x-cmapi-permission\": permission, \"x-cmapi-plugin\": self.plugin,"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|442-445": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|443-446": [
   "            # A GET answers HEAD on its own route (#605), declared here where the route is made. Since FastAPI 0.137.0 each",
   "            # app that includes this router serves this route object, so HEAD added per app reached the other apps of the",
   "            # process (main.py, _serve_head_with_get; #654 review).",
@@ -663,31 +663,31 @@
   "        # part of the public contract, so they stay in the row and out of the response.",
   "        \"approval\": approval_view(req, ledger), \"requester\": public_record(row.requester),"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|229-230": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|230-231": [
   "    app.include_router(health.router)",
   "    app.include_router(health.version_router)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|234-238": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|235-239": [
   "    authed_routers = (me.router, requests.router, operations.router, admin.router, *cfg.plugins.routers())",
   "    # Each route that takes a token takes one from its caller's bucket, after the sign-in (routers/__init__.py, rate_limit;",
   "    # #689). The routes with no token (the version, health, the problem pages, the docs) have no caller to count.",
   "    for r in authed_routers:",
   "        app.include_router(r, dependencies=[Depends(authed), Depends(limited)])"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|293-294": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|305-306": [
   "            with api_metrics(s.metrics_port, ctx.cfg.name, s.component):",
   "                yield"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|337-339": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|349-351": [
   "    @app.exception_handler(Problem)",
   "    async def problem_handler(_: Request, exc: Problem) -> Response:",
   "        return problem_response(exc, dict(unauthenticated_headers(exc)))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|439-440": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|453-454": [
   "    if docs_enabled:",
   "        _add_docs(app, ctx, docs_cfg, authed, problem_response)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|473-487": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|487-501": [
   "def _add_problem_pages(app: FastAPI, ctx: AppContext, problem_base: str) -> None:",
   "    \"\"\"/problems and /problems/{code}: what the `type` of a problem resolves to (RFC 9457, section 4; #182).",
   "",
@@ -704,10 +704,10 @@
   "            raise Problem(404, \"object-not-found\", \"No such problem type. /problems lists each one\")",
   "        return HTMLResponse(problem_html(code, problem_base, ctx.cfg.name))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|499-499": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|513-513": [
   "    guard = [] if docs_cfg.get(\"public\", True) else [Depends(authed), Depends(rate_limit(authed))]"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|553-555": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|567-569": [
   "    @app.get(\"/docs/oauth2-redirect\", include_in_schema=False)",
   "    def docs_redirect() -> Response:",
   "        return get_swagger_ui_oauth2_redirect_html()"
@@ -744,7 +744,7 @@
  "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|223-223": [
   "    require_read(c, who, cluster_id)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|264-264": [
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|263-263": [
   "    require_read(c, who, cluster_id)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/plugins/quotas/__init__.py|68-69": [
@@ -1096,7 +1096,7 @@
  "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/identity/claims.py|99-99": [
   "            groups=frozenset(claims.get(\"groups\", [])),"
  ],
- "docs/15-keycloak-integration.md|cmapi/src/cmapi/main.py|227-228": [
+ "docs/15-keycloak-integration.md|cmapi/src/cmapi/main.py|228-229": [
   "                  swagger_ui_init_oauth={\"clientId\": \"cmapi-docs\", \"usePkceWithAuthorizationCodeGrant\": True,",
   "                                         \"scopes\": \"openid\"})"
  ],
@@ -4323,7 +4323,7 @@
   "2. `helm upgrade --install` of chart 3.10.0 (Kyverno v1.20.0, the CLI pin) with `deploy/kyverno/kind-values.yaml`, `--wait --timeout 8m`. A failed install stops it before any policy.",
   "3. A server dry run of the three files, with field manager `cmapi-policies`. The apply runs only when the dry run exits 0, and a refused dry run stops the script (`|| die`: in a script under `set -e`, a bare `&&` list that fails does not stop it)."
  ],
- "docs/24-cluster-onboarding.md|docs/18-configuration.md|1171-1185": [
+ "docs/24-cluster-onboarding.md|docs/18-configuration.md|1175-1189": [
   "| Key | Type | Default | Meaning |",
   "|---|---|---|---|",
   "| `clusterId` | text | None | The ID, in the list form |",
