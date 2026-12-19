@@ -2001,6 +2001,16 @@
   "                self._check_import(st, items)",
   "            return st.view()"
  ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/sync.py|477-480": [
+  "def application_name(template: str, cluster_id: str, namespace: str) -> str:",
+  "    \"\"\"The Application to read. Kubernetes refuses an upper-case object name (measured on 1.35.6) and a cluster id is",
+  "    upper-case (CRC), so {clusterId} takes the spelling deploy/baseline-crc.sh gives the cluster's import Secret.\"\"\"",
+  "    return template.format(clusterId=cluster_id.lower().replace(\"_\", \"-\"), namespace=namespace)"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/jobs/watch_sync.py|311-312": [
+  "            app = ArgoCdSignal(reader, ctx.delivery.argocd_namespace,",
+  "                               application_name(ctx.delivery.argocd_root_application, row.cluster_id, row.namespace)).status(row.cluster_id)"
+ ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|349-375": [
   "def _retention(ctx: Any, cid: str, st: Any) -> Checked:",
   "    \"\"\"The Thanos Route answers and the platform Prometheus keeps at least MIN_RETENTION_DAYS (capacity/retention.py), read",
@@ -2029,6 +2039,14 @@
   "        return (\"finding\", f\"platform Prometheus keeps {kept}, less than {MIN_RETENTION_DAYS} days: set prometheusK8s.retention \"",
   "                f\"to {MIN_RETENTION_DAYS}d or more in openshift-monitoring/cluster-monitoring-config\", facts)",
   "    return \"check\", f\"Thanos answers; platform Prometheus keeps {kept}\", facts"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/plugins/sync/__init__.py|101-106": [
+  "    \"\"\"The Application of each managed namespace, from one paged list of the Argo CD namespace (a get for each would be one",
+  "    call per namespace).\"\"\"",
+  "    names = set(wanted)",
+  "    found: dict[str, dict[str, Any]] = {}",
+  "    try:",
+  "        for app in client.pages(\"Application\", namespace):"
  ],
  "docs/21-usage-from-thanos.md|cmapi/tests/service/test_reader_thanos_grants_724.py|134-142": [
   "def test_crc_and_the_design_grant_what_the_baseline_grants():",
@@ -2224,8 +2242,8 @@
   "# ClusterRole permissions; docs/24-cluster-onboarding.md, section 2, names the code that calls each rule.",
   "# Argo CD Applications are not here. Before upgrading an Argo CD site, install the reader Role and RoleBinding in the",
   "# configured Argo CD namespace, as docs/24 section 2 (\"Grants for enabled features\") describes; the shipped one is",
-  "# deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml. The reader gets the root Application by name. The",
-  "# per-namespace sync view lists Applications in that namespace.",
+  "# deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml. The reader gets the configured Application by name",
+  "# (the root one, or each namespace's under a per-namespace template); the per-namespace sync view also lists them.",
   "rules:",
   "  - apiGroups: [\"\"]",
   "    resources: [namespaces, resourcequotas, limitranges]",
@@ -4506,8 +4524,8 @@
   "# ClusterRole permissions; docs/24-cluster-onboarding.md, section 2, names the code that calls each rule.",
   "# Argo CD Applications are not here. Before upgrading an Argo CD site, install the reader Role and RoleBinding in the",
   "# configured Argo CD namespace, as docs/24 section 2 (\"Grants for enabled features\") describes; the shipped one is",
-  "# deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml. The reader gets the root Application by name. The",
-  "# per-namespace sync view lists Applications in that namespace.",
+  "# deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml. The reader gets the configured Application by name",
+  "# (the root one, or each namespace's under a per-namespace template); the per-namespace sync view also lists them.",
   "rules:",
   "  - apiGroups: [\"\"]",
   "    resources: [namespaces, resourcequotas, limitranges]",

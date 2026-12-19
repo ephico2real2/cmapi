@@ -129,8 +129,10 @@ four `policies.kyverno.io` kinds and the `kyverno.io` kinds.
 
 **Argo CD Applications are not in this file.** Before upgrading an Argo CD site, install the reader Role and RoleBinding in
 the configured Argo CD namespace, as `docs/24-cluster-onboarding.md`, section 2, "Grants for enabled features", describes (the
-shipped one is `deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml`). The reader gets the root Application
-by name. The per-namespace sync view lists Applications in that namespace. Without it, the preflight and `GET .../sync` say
+shipped one is `deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml`). The reader gets the configured
+Application by name: the root one, or each namespace's under a per-namespace template (`cmapi/src/cmapi/core/sync.py:477-480`,
+`cmapi/src/cmapi/jobs/watch_sync.py:311-312`). The per-namespace sync view also lists Applications in that namespace
+(`cmapi/src/cmapi/plugins/sync/__init__.py:101-106`). Without it, the preflight and `GET .../sync` say
 to check that Role and RoleBinding; applying this file again cannot fix it.
 
 **Reserved and renewal.** Not a read of the cluster's state:

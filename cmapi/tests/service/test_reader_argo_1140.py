@@ -1,6 +1,9 @@
 """#1140, review B2: the reader's Argo CD grant is a Role in the Argo CD namespace
 (deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml), not the cluster baseline, so a refusal names that
-Role and its RoleBinding: applying the baseline again cannot fix it."""
+Role and its RoleBinding: applying the baseline again cannot fix it.
+
+A service test, though it needs no database: it imports core/clients/kube.py, which imports structlog, and the core tests
+also run in CI's reference-code job, whose examples/local/requirements.txt has no structlog (test_config_import_693)."""
 from unittest.mock import Mock
 
 from cmapi.core.clients.kube import KubeError

@@ -25,8 +25,8 @@ metadata: {name: cmapi-reader}
 # ClusterRole permissions; docs/24-cluster-onboarding.md, section 2, names the code that calls each rule.
 # Argo CD Applications are not here. Before upgrading an Argo CD site, install the reader Role and RoleBinding in the
 # configured Argo CD namespace, as docs/24 section 2 ("Grants for enabled features") describes; the shipped one is
-# deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml. The reader gets the root Application by name. The
-# per-namespace sync view lists Applications in that namespace.
+# deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml. The reader gets the configured Application by name
+# (the root one, or each namespace's under a per-namespace template); the per-namespace sync view also lists them.
 rules:
   - apiGroups: [""]
     resources: [namespaces, resourcequotas, limitranges]
