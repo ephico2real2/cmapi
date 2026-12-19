@@ -18,13 +18,10 @@ lower() { tr '[:upper:]' '[:lower:]' <<<"$1"; }
 # receipt <scope> <kind> <namespace or empty> <name>: the receipt's file.
 receipt() { printf '%s/%s/%s.%s.%s' "$RECEIPTS" "$1" "$2" "${3:--}" "$4"; }
 
-# known_scope <scope>: one of the scopes above, or kind-cmapi-load (deploy/loadtest/up.sh, #92). A scope is a folder under
-# $RECEIPTS, so any other value, "../x" say, is refused.
+# known_scope <scope>: a plain name (crc, kind-cmapi-test, kind-cmapi-load, a test's own). A scope is a folder under $RECEIPTS,
+# so a value with a slash or a dot, "../x" say, is refused.
 known_scope() {
-  case "$1" in
-    crc|kind-cmapi-test|kind-cmapi-load) ;;
-    *) echo "ERROR: the receipt scope is crc, kind-cmapi-test or kind-cmapi-load, not '$1'" >&2; return 1;;
-  esac
+  [[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "ERROR: the receipt scope is a plain name of a-z, 0-9 and -, not '$1'" >&2; return 1; }
 }
 
 # record_created <scope> <kind> <namespace or empty> <name> <uid>: called with the uid of a create's answer.

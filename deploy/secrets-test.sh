@@ -231,7 +231,7 @@ for pair in sect1/cmapi-keys sect1/cmapi-keycloak sect2/cmapi-realm-secrets; do
 done
 r=$(CMAPI_RECEIPTS="$W/receipts2" run --record crc); expect "15b --record, nothing created" 0 "$r"
 [ ! -e "$W/receipts2" ] || { echo "  FAIL 15b: a Secret that was there got a receipt"; fails=$((fails+1)); }
-r=$(CMAPI_RECEIPTS="$W/receipts3" run --record ../escape); expect "15c --record of a scope that is not crc or kind-cmapi-test stops" 2 "$r"
+r=$(CMAPI_RECEIPTS="$W/receipts3" run --record ../escape); expect "15c --record of a scope that is not a plain name stops" 2 "$r"
 [ ! -e "$W/escape" ] && [ ! -e "$W/receipts3" ] || { echo "  FAIL 15c: a receipt was written outside the receipts folder"; fails=$((fails+1)); }
 k delete secret cmapi-keycloak cmapi-keys -n sect1 >/dev/null 2>&1; k delete secret cmapi-realm-secrets -n sect2 >/dev/null 2>&1
 # Nothing secret may have reached the output of any case: every value the cases generated, encoded and decoded, against
