@@ -33,6 +33,7 @@ client=("$@")
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=SCRIPTDIR/receipts.sh
 source "$here/receipts.sh"
+[ -z "$scope" ] || known_scope "$scope" || exit 2
 document=
 applied=0
 

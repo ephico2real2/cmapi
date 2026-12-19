@@ -48,15 +48,17 @@ MUTANTS = {
     "K (control) the key file mode is not checked": [('case "$mode" in *[1-7][0-7]|*[0-7][1-7]) echo "ERROR: $KEY is mode $mode; make it 0600" >&2; exit 2;; esac', ":")],
     "L (control) the import guard is gone": [(IMPORT_GUARD, "    if false; then")],
     "M a failed read counts as absent again (the original get)": [(
-        'get() { kc get secret "$2" -n "$1" --ignore-not-found -o json; }', 'get() { kc get secret "$2" -n "$1" -o json 2>/dev/null || true; }')],
+        'get() { kc get secret "$2" -n "$1" --ignore-not-found -o json 2>/dev/null || { echo "ERROR: cannot read Secret $1/$2 ($WITHHELD)" >&2; return 1; }; }',
+        'get() { kc get secret "$2" -n "$1" -o json 2>/dev/null || true; }')],
     "N a failed import read counts as no import again": [(
-        '    echo "ERROR: cannot tell whether KeycloakRealmImport cmapi exists in $REALM_NS: $out" >&2; exit 1', "    return 1")],
+        '  [ "$rc" -eq 0 ] || { echo "ERROR: cannot tell whether KeycloakRealmImport cmapi exists in $REALM_NS: $last" >&2; exit 1; }',
+        '  [ "$rc" -eq 0 ] || return 1')],
     "O a partial cmapi-keys is kept silently again": [(
         '    keys_of "$keys_existing" | grep -qx "$k" || { echo "ERROR: Secret $NS/cmapi-keys exists but lacks $k; it is never replaced automatically: fix or delete it by hand" >&2; exit 1; }',
         "    :")],
     "P an existing Secret with no data counts as absent again": [('if not oe and not te: print("generate")', 'if not o and not t: print("generate")')],
     "Q apply again instead of create: a stale read can overwrite": [(
-        'kc create -f - >/dev/null; echo "wrote Secret $1/$2"; }', 'kc apply --server-side --field-manager=cmapi-secrets -f - >/dev/null; echo "wrote Secret $1/$2"; }')],
+        "kc create -f - -o 'jsonpath={.metadata.uid}' 2>/dev/null) ||", "kc apply --server-side --field-manager=cmapi-secrets -f - -o 'jsonpath={.metadata.uid}' 2>/dev/null) ||")],
     "R a Secret written before the check of an existing cmapi-keys": [(KEYS_CHECK, KEYS_CHECK + EARLY_WRITE)],
     "S a Secret written before the cmapi-ldap-bind check": [(LDAP_CHECK, EARLY_WRITE + LDAP_CHECK)],
     "T a Secret written before the check of an existing app Secret": [(APP_CHECK, APP_CHECK.replace("then\n", "then\n" + EARLY_WRITE))],
@@ -76,6 +78,10 @@ MUTANTS = {
     "AG a webhook Secret without its key is kept silently (#783)": [(
         '  keys_of "$hook_existing" | grep -qx secret || { echo "ERROR: Secret $NS/cmapi-git-webhook exists but lacks secret; it is never replaced automatically: fix or delete it by hand" >&2; exit 1; }',
         "  :")],
+    "AH a Secret's read shows the client's stderr again (#1044)": [(
+        '--ignore-not-found -o json 2>/dev/null || { echo "ERROR: cannot read Secret', '--ignore-not-found -o json || { echo "ERROR: cannot read Secret')],
+    "AI a Secret's create shows the client's stderr again (#1145)": [(
+        "kc create -f - -o 'jsonpath={.metadata.uid}' 2>/dev/null) ||", "kc create -f - -o 'jsonpath={.metadata.uid}') ||")],
     "V the app Secret read after the writes again": [
         ('gh_existing=$(get "$NS" cmapi-github-app)\n', "gh_existing=\n"),
         ("# The GitHub App credential: validated", 'gh_existing=$(get "$NS" cmapi-github-app)\n# The GitHub App credential: validated')],
@@ -88,6 +94,9 @@ def one(item):
     try:
         for f in ("secrets.sh", "secrets-test.sh"):
             shutil.copy(os.path.join(SRC, f), t)
+        # --record's cases (15) need the receipts helper beside the script, as in the repository.
+        os.mkdir(os.path.join(t, "kind-import"))
+        shutil.copy(os.path.join(SRC, "kind-import", "receipts.sh"), os.path.join(t, "kind-import"))
         p = os.path.join(t, "secrets.sh")
         s = open(p).read()
         for old, new in edits:
