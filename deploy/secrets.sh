@@ -58,13 +58,16 @@ b64() { printf '%s' "$1" | base64 | tr -d '\n'; }
 get() { kc get secret "$2" -n "$1" --ignore-not-found -o json 2>/dev/null || { echo "ERROR: cannot read Secret $1/$2 ($WITHHELD)" >&2; return 1; }; }
 # True when the realm import exists. No such type on this server (no Keycloak operator, kind) is "no import"; any other
 # failure stops the run for the same reason as get.
+# The answer is stdout alone: a verbose client (-v=9) logs on stderr even when the import is absent (#1161). On a failure only
+# stderr's last line is shown, as a verbose client's stderr also carries whole response bodies.
 realm_import_exists() {
-  local out rc=0
-  out=$(kc get keycloakrealmimport cmapi -n "$REALM_NS" --ignore-not-found -o name 2>&1) || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    case "$out" in *"doesn't have a resource type"*) return 1;; esac
-    echo "ERROR: cannot tell whether KeycloakRealmImport cmapi exists in $REALM_NS: $out" >&2; exit 1
-  fi
+  local out err last rc=0
+  err=$(mktemp)
+  out=$(kc get keycloakrealmimport cmapi -n "$REALM_NS" --ignore-not-found -o name 2>"$err") || rc=$?
+  last=$(tail -n 1 "$err")
+  if [ "$rc" -ne 0 ] && grep -q "doesn't have a resource type" "$err"; then rm -f "$err"; return 1; fi
+  rm -f "$err"
+  [ "$rc" -eq 0 ] || { echo "ERROR: cannot tell whether KeycloakRealmImport cmapi exists in $REALM_NS: $last" >&2; exit 1; }
   [ -n "$out" ]
 }
 # issuer_state: "present", "absent", or a reason it cannot tell, for the realm at $ISSUER. --cacert only adds what is verified against; TLS is never off.

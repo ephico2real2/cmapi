@@ -51,7 +51,8 @@ MUTANTS = {
         'get() { kc get secret "$2" -n "$1" --ignore-not-found -o json 2>/dev/null || { echo "ERROR: cannot read Secret $1/$2 ($WITHHELD)" >&2; return 1; }; }',
         'get() { kc get secret "$2" -n "$1" -o json 2>/dev/null || true; }')],
     "N a failed import read counts as no import again": [(
-        '    echo "ERROR: cannot tell whether KeycloakRealmImport cmapi exists in $REALM_NS: $out" >&2; exit 1', "    return 1")],
+        '  [ "$rc" -eq 0 ] || { echo "ERROR: cannot tell whether KeycloakRealmImport cmapi exists in $REALM_NS: $last" >&2; exit 1; }',
+        '  [ "$rc" -eq 0 ] || return 1')],
     "O a partial cmapi-keys is kept silently again": [(
         '    keys_of "$keys_existing" | grep -qx "$k" || { echo "ERROR: Secret $NS/cmapi-keys exists but lacks $k; it is never replaced automatically: fix or delete it by hand" >&2; exit 1; }',
         "    :")],
