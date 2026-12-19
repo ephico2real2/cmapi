@@ -152,7 +152,9 @@ if [ -n "${STUB_RELEASE:-}" ]; then
     "get job "*" -o jsonpath={.status.conditions"*) echo "${STUB_JOB_STATE:-Complete}"; exit 0;;
     "get job "*)
       if [ "${STUB_SCENARIO:-}" != foreign-job ] && [ ! -e "$ARGV_LOG.job-$3" ]; then exit 0; fi;;
-    "get -f - --ignore-not-found -o name"|"create -f - -o jsonpath={.metadata.uid}")
+    # The release's creates carry Helm's field manager, and each is then handed over: the object's metadata shows the create's
+    # entry (helm, Update) until a patch made it (helm, Apply) at the version read. STUB_SCENARIO=handover-refused refuses the patch.
+    "get -f - --ignore-not-found -o name"|"create --field-manager=helm -f - -o jsonpath={.metadata.uid}"|"get -f - --show-managed-fields -o jsonpath={.items[0].metadata}"|"patch -f - --type=json -p "*" -o name")
       verbose_body "$SECRETVAL"
       python3 -c '
 import json, os, sys
@@ -160,7 +162,17 @@ doc = json.load(sys.stdin)
 kind, meta = doc["kind"], doc["metadata"]
 name = meta["name"]
 case = os.getenv("STUB_SCENARIO")
-if sys.argv[1] == "get":
+handed = os.environ["ARGV_LOG"] + ".handed-" + kind + "-" + name
+if "--show-managed-fields" in sys.argv:
+    operation = "Apply" if os.path.exists(handed) else "Update"
+    print(json.dumps({"resourceVersion": "7", "managedFields": [{"manager": "helm", "operation": operation, "fieldsV1": {}}]}))
+elif sys.argv[1] == "patch":
+    fields, version = json.loads(sys.argv[sys.argv.index("-p") + 1])
+    entry, = fields["value"]
+    if case == "handover-refused" or (entry["manager"], entry["operation"], version["value"]) != ("helm", "Apply", "7"): sys.exit(1)
+    open(handed, "w").close()
+    with open(os.environ["ARGV_LOG"], "a") as log: log.write("oc-handed " + kind.lower() + "/" + name + "\n")
+elif sys.argv[1] == "get":
     if kind == "Deployment": print("deployment/" + name)
     if kind == "Secret" and case == "denied": sys.exit(1)
 else:
@@ -168,7 +180,7 @@ else:
     if kind == "Job": open(os.environ["ARGV_LOG"] + ".job-" + name, "w").close()
     elif meta["annotations"]["meta.helm.sh/release-name"] != "cmapi": sys.exit(1)
     if kind != "Secret" or case != "empty-uid": print("uid-" + kind.lower() + "-" + name)
-' "$1"; exit;;
+' "$@"; exit;;
   esac
 fi
 case "$s" in
@@ -1058,6 +1070,7 @@ cp "$ARGV_LOG" "$W/rollback-argv"; : >"$ARGV_LOG.ldap-deleted"; [ "$(STUB_ISSUER
 # and a Deployment that is already there. Only the create replies can supply a receipt.
 cp "$SRC/release-crc.sh" "$D/"
 if [ -f "$SRC/release-chart.py" ]; then cp "$SRC/release-chart.py" "$D/"; fi
+cp "$SRC/kind-import/handover.py" "$D/kind-import/"
 cp -R "$SRC/environments" "$D/"
 cat >"$W/bin/podman" <<'P'
 #!/usr/bin/env bash
@@ -1130,13 +1143,19 @@ kind: Job
 metadata: {name: cmapi-git-bootstrap, namespace: cmapi, annotations: {helm.sh/hook: "post-install,post-upgrade", helm.sh/hook-weight: "5"}}
 EOF
     ;;
-  install|upgrade) exit 0;;
+  install|upgrade)
+    # Helm 4's server-side apply, refused on a field that another manager changed on the cluster since the last release.
+    if [ "${STUB_SCENARIO:-}" = someone-changed-a-field ]; then
+      printf '%s\n' 'Error: UPGRADE FAILED: conflict occurred while applying object cmapi/cmapi-api apps/v1, Kind=Deployment: Apply failed with 2 conflicts: conflicts with "kubectl-edit" using apps/v1:' \
+        '- .spec.replicas' '- .spec.template.spec.containers[name="api"].image' >&2
+      exit 1
+    fi;;
   *) exit 2;;
 esac
 H
 chmod +x "$W/bin/helm" "$W/bin/podman"
 seed_receipts
-release() { rm -f "$ARGV_LOG".job-*; STUB_RELEASE=1 STUB_CHART=1 STUB_VERBOSE=1 run "$D/release-crc.sh" "$@"; }
+release() { rm -f "$ARGV_LOG".job-* "$ARGV_LOG".handed-*; STUB_RELEASE=1 STUB_CHART=1 STUB_VERBOSE=1 run "$D/release-crc.sh" "$@"; }
 # release-chart.py needs PyYAML: a python3 without it stops the release before its first write.
 mkdir -p "$W/nosite"; printf '#!/bin/sh\nexec %s -S "$@"\n' "$(command -v python3)" >"$W/nosite/python3"; chmod +x "$W/nosite/python3"
 rc=$(PATH="$W/nosite:$PATH" release)
@@ -1159,6 +1178,15 @@ grep -Eq '^helm (install|upgrade) .*--no-hooks' "$ARGV_LOG" && grep -qxF 'oc-del
 # The template lists the weight-10 Job first: the weight-5 one still runs, and goes, before it (Helm's own order of hooks).
 [ "$(grep -x 'oc-deleted job/cmapi-.*' "$ARGV_LOG" | tr '\n' ' ')" = "oc-deleted job/cmapi-git-bootstrap oc-deleted job/cmapi-realm-sync " ] \
   && ok "the hooks run in weight order" || bad "the hooks' order: $(grep -x 'oc-deleted job/cmapi-.*' "$ARGV_LOG" | tr '\n' ' ')"
+# Review of #1173 (reviewer 2, second pass): Helm 4 applies server-side, and a create by any other field manager is a second owner
+# that its apply conflicts with (measured on kind: every install and upgrade failed). Each create carries Helm's manager, and its
+# entry is made Helm's Apply entry before Helm runs. A hook Job is never applied by Helm, so it is left as created.
+handed=$(grep -c '^oc-handed ' "$ARGV_LOG"); created=$(grep -c '^oc create --field-manager=helm -f - ' "$ARGV_LOG")
+[ "$handed" = 5 ] && [ "$created" = 7 ] && ! grep -q '^oc-handed job/' "$ARGV_LOG" && ! grep -q '^oc create -f - ' "$ARGV_LOG" \
+  && ok "each of the 5 chart objects it creates is created as Helm's manager and handed to Helm's Apply entry" || bad "handed over $handed of 5, created $created of 7 as helm"
+[ "$(grep -n -m1 '^helm install ' "$ARGV_LOG" | cut -d: -f1)" -gt "$(grep -n '^oc-handed ' "$ARGV_LOG" | tail -1 | cut -d: -f1)" ] \
+  && ok "and Helm runs after the last handover" || bad "Helm ran before the handovers were done"
+no_secret "$W/out" "the handover's patch"
 # Rollback sees just the chart Secrets, imports grants and streams from this release.
 absent=
 for obj in "${recorded[@]}"; do
@@ -1184,6 +1212,18 @@ for scenario in conflict denied empty-uid foreign-job prune; do
   ! grep -q Traceback "$W/out" && ok "release $scenario stops with a message, not a traceback" || bad "release $scenario ended in a traceback"
   no_secret "$W/out" "release $scenario"
 done
+# A handover the API server keeps refusing stops the release before Helm runs: Helm would only conflict with the create.
+seed_receipts
+rc=$(STUB_SCENARIO=handover-refused release --deploy-only)
+[ "$rc" != 0 ] && ! grep -qE '^helm (install|upgrade) ' "$ARGV_LOG" && grep -q "still has our create's Update entry" "$W/out" \
+  && ok "a refused handover stops the release before Helm" || bad "a refused handover: rc $rc, $(tail -1 "$W/out")"
+# A field someone changed on the cluster between two releases: Helm 4 refuses to overwrite it, and the release says which
+# object, whose change and which fields, and nothing else of Helm's output.
+seed_receipts
+rc=$(STUB_SCENARIO=someone-changed-a-field release --deploy-only)
+[ "$rc" != 0 ] && grep -q 'conflicts with "kubectl-edit"' "$W/out" && grep -qF -- '- .spec.replicas' "$W/out" && grep -qF -- '- .spec.template.spec.containers[name="api"].image' "$W/out" \
+  && ok "a conflict with someone's change names the object, the manager and the fields" || bad "the conflict was hidden: $(tail -1 "$W/out")"
+no_secret "$W/out" "release someone-changed-a-field"
 # Helm refuses an object it does not own; the release says which one, and nothing else of Helm's output.
 seed_receipts
 rc=$(STUB_SCENARIO=owned-elsewhere release --deploy-only)

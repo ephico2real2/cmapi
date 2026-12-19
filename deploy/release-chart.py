@@ -8,10 +8,15 @@ import time
 
 import yaml
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "kind-import"))
+from handover import handover_patch  # noqa: E402  (the path above comes first)
+
 
 release, namespace, atomic, *values = sys.argv[1:]
 chart = [release, "deploy/helm/cmapi", "--namespace", namespace, *values]
 receipts = "deploy/kind-import/receipts.sh"
+# Helm's field manager is the base name of its binary (helm pkg/kube/client.go, getManagedFieldsManager). Our creates use it too.
+MANAGER = "helm"
 # Helm's connection must follow the same kubeconfig as oc.
 for key in list(os.environ):
     if key.startswith("HELM_KUBE"):
@@ -24,7 +29,9 @@ def run(*args, body=None):
     if result.returncode:
         obj = " " + "/".join(target(body)) if body else ""
         # Helm's ownership refusal names only the object and the label or annotation it lacks, and is the usual cause on CRC.
-        why = "".join(f"\n  {line}" for line in result.stderr.splitlines() if "cannot be imported into the current release" in line)
+        # So is a server-side apply conflict: it names the object, the other field manager and the fields' paths, never a value.
+        told = re.compile(r"cannot be imported into the current release|conflicts? (occurred|with) |^- \.")
+        why = "".join(f"\n  {line}" for line in result.stderr.splitlines() if told.search(line))
         sys.exit(f"ERROR: {args[0]} {args[1]}{obj} failed (exit {result.returncode}). Other client output withheld to protect Secrets.{why}")
     return result.stdout
 
@@ -81,10 +88,25 @@ def target(doc):
 
 
 def create(doc):
-    uid = run("oc", "create", "-f", "-", "-o", "jsonpath={.metadata.uid}", body=doc).strip()
+    uid = run("oc", "create", f"--field-manager={MANAGER}", "-f", "-", "-o", "jsonpath={.metadata.uid}", body=doc).strip()
     if not re.fullmatch("[a-zA-Z0-9-]+", uid):
         sys.exit(f"ERROR: missing or invalid uid from create of {'/'.join(target(doc))}")
     receipt("record", "crc", *target(doc), uid)
+
+
+def hand_over(doc):
+    """Our create's managedFields entry (helm, Update) becomes Helm's own (helm, Apply), as apply-in-order.sh does for its creates
+    (#1099). The API server tells managers apart by operation too, so without this Helm 4's server-side apply conflicts with our
+    own create on every field the server defaulted or the chart changes. Helm 3 patches client-side and never conflicts.
+    The patch holds field names and the version read, no value; a write in between fails it (409) and it is read again."""
+    for _ in range(5):
+        metadata = json.loads(run("oc", "get", "-f", "-", "--show-managed-fields", "-o", "jsonpath={.items[0].metadata}", body=doc))
+        patch = handover_patch(metadata, MANAGER)
+        if patch is None:
+            return
+        subprocess.run(["oc", "patch", "-f", "-", "--type=json", "-p", json.dumps(patch), "-o", "name"],
+                       input=json.dumps(doc), capture_output=True, text=True)
+    sys.exit(f"ERROR: {'/'.join(target(doc))} still has our create's Update entry after 5 patches. Helm was not run.")
 
 
 def wait_for_job(name, ns):
@@ -138,6 +160,7 @@ for doc in resources:
     meta.setdefault("annotations", {})["meta.helm.sh/release-name"] = release
     meta["annotations"]["meta.helm.sh/release-namespace"] = namespace
     create(doc)
+    hand_over(doc)
 
 run("helm", *action, *chart, "--no-hooks")
 
