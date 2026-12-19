@@ -1,7 +1,7 @@
 # cmapi build tracker
 
 What is done, what is in progress, what remains, and which cluster proved each thing. The next-step instructions are in
-[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-17 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
+[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-19 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
 
 **2026-11-15, 05:00Z.** `main` is at `08f7fe5`. The PRs merged since, the CRC state and the next steps are in the handover's section "State on 2026-11-15". In short:
 
@@ -19,7 +19,103 @@ What is done, what is in progress, what remains, and which cluster proved each t
 Mac, **CRC** is OpenShift Local. "None" means it has not run anywhere. A kind pass never counts as a CRC pass.
 
 
-## Current: 2026-12-17
+## Current: 2026-12-19
+
+The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR and issue comments, the owner's decisions file, `workbench/cmapi/notes-1173-kind/` and `workbench/cmapi/argocd-install-crc-20261219.log`; the coordinator checks it. Times are UTC. It adds to the section below, which is history. "Proof" says where a result came from: CI is GitHub Actions, kind is a throwaway cluster on the Mac, CRC is OpenShift Local.
+
+**Late addition by the coordinator, about 08:00Z on 2026-12-19 (it wins over the rest of this section).**
+- **Argo CD applies Git to CRC: shown with a smoke test.** A throwaway branch of the public `cmapi` repository, with its own AppProject and Application, delivered one namespace and one quota (`workbench/cmapi/notes-argocd-smoke/`). Run 2 had 0 failures: the first sync took 6 s, a new commit arrived after a requested refresh, a change by hand was put back, and deleting the Application removed the namespace. Run 1 had one failure: the first sync stayed `Unknown` because the controller timed out reading the API server's OpenAPI schema; it synced after a refresh. Whether it recovers alone was not seen. Everything the test made was deleted. This does not replace #64's proof, which goes through cmapi's approval and the private configuration repository and still needs the deploy key and the two answers.
+- **#1173: run4 finished with 0 failures over the 10 steps** (`notes-1173-kind/run4.log`, real Helm v4.3.1 on kind). **Codex's review of `9f37d724` requests changes** (`workbench/cmapi/review-1173b/codex-review.md`): two High findings (client error text can show a Secret's value; the handover can touch an object that replaced ours), six Medium and two Low. No one has ruled on them yet. Next: a second reviewer who wrote neither checks them and looks for the plainest fix. The PR stays a draft.
+- **#1156 and #1183 are written, not pushed:** branch `fix/1156-local-delete-by-uid`, `ab937ada` and `fadcd282`, in `workbench/cmapi/wt-1156`; the PR text is `notes-1156/PR.md`. Both reviews are still to do. Found there: #1185 (Medium, the local worker applies over a namespace cmapi does not manage) and #1186 (Low, Backlog).
+- **#1180 and #1183 now have the In-Progress tag.** #1180's work is in `wt-1180`, #1128's in `wt-92-pr3`; neither had reported when this was written.
+
+`main` is `2b0b32a4` (PR #1172, merged 2026-12-19T05:06:20Z). The last four push runs on main are `success` (`gh run list --branch main`, newest 50446953028). Each PR below had 17 checks `SUCCESS` and 1 skipped (`images`) on its head.
+
+**Merged since `c2d8bb98`** (`gh pr view`; every merge commit is an ancestor of origin/main):
+
+| PR | Merged | Closes | What it delivered | Proof |
+|---|---|---|---|---|
+| #1149 | 12-18 06:55Z | none | Records of 2026-12-17; decision 57 in `CLAUDE.md` | CI |
+| #1150 | 12-18 06:56Z | none | docs/01, 02 and 17 as built after #1127 and #1143 | CI |
+| #1155 | 12-19 00:22Z | #1051, #1052 | Every namespace delete's plan records the Namespace UID; the prune deletes with a UID precondition and refuses on a mismatch (409 is a refusal with a note) | CI |
+| #1163 | 12-19 01:13Z | #1140 | The reader example grants only what the built code reads | CI |
+| #1158 | 12-19 01:44Z | none (Part of #1126) | Cheaper list routes, a collector threshold (`CMAPI_GC_YOUNG_THRESHOLD`), and load shedding: a 503 `overloaded` with `Retry-After` past `CMAPI_MAX_CONCURRENT_REQUESTS` (decision 58) | CI; p95 numbers in process on the Mac, not kind |
+| #1164 | 12-19 02:04Z | #1144 | A negative `graceDays` is refused at the start | CI |
+| #1151 | 12-19 03:11Z | #1044, #1145, #1152, #1161 | Secret and token calls never show a verbose client's stderr; the rollback deletes only by receipt | CI; stubs only, nothing ran on kind or CRC |
+| #1169 | 12-19 04:24Z | #1157, #1165 | Prune keeps its unreachable clock until every read succeeds; Pods and PVCs are read by list | CI |
+| #1172 | 12-19 05:06Z | #1159, #1167, #1171 | The quota list marks a namespace it cannot read (`problems`) and answers 200 | CI |
+
+#1126 was closed by mistake when #1158 merged ("closes #1126" in its body was read as a closing keyword). It was reopened at 02:14Z and stays open until the kind run at one pod's share passes.
+
+**Open PRs** (`gh pr list --state open`): three.
+
+| PR | State | Head | What is known |
+|---|---|---|---|
+| #1177 | Ready | `958cd180` | Closes #1175: an unreadable cpu or memory quota counts at the namespace's live requests. Commit `221adac0` by Opus 5.5, reviewer 1 Codex gpt-6.3-astra, `958cd180` by reviewer 2 (Fable 5.2). At read time 15 checks passed, `manifests` and `portal-ui` were pending. Check `gh pr view 1177` before relying on this row |
+| #1173 | Draft | `9f37d724` | Closes #1153. A real-Helm run on kind (Helm v4.3.1, kind v1.35.8, stub image, placeholder CRDs) found that the script's own creates conflict with Helm 4's server-side apply (PR comment, 06:22Z): run1 17 `FAIL`, run2 10, run3 9 (`notes-1173-kind/`). Run3's 9 are the two hook Jobs, which the release deletes on purpose, and the harness's own control check. The owner approved correcting the harness on 2026-12-19; `run.sh` now skips an absent hook Job. Run4 had 0 `FAIL` up to step 5 when read and had not finished. A Codex review of `9f37d724` is running: not verified |
+| #1128 | Draft | `05735b0f` | The #92 harness. CI is green (17 success, 1 skipped), after `05735b0f` made `probe.sh` executable and gave `docs/14` the full path of `checks.py`. Main is not merged into the pushed branch. An Opus agent is merging main locally and applying decisions 58 and 59 (the per-pod rates, the four page scenarios spread 0/300/600/900 ms apart); not verified, nothing of it is pushed. The kind run that would prove #1126 has not happened |
+
+**In progress, no PR and no branch on origin** (`git ls-remote`): #1180 (Opus), and #1156 with #1183 (Opus). All three are `sev:medium`; #1156 is `In-Progress`, #1180 and #1183 have no work tag yet.
+
+**Decisions 58 and 59** (`workbench/cmapi/decisions/2026-12-01-owner-answers.md`).
+
+| No. | Date | Decision |
+|---|---|---|
+| 58 | 2026-12-17 | #1126's capacity: one API pod with prod's 2-CPU limit must hold its share (10 req/s) inside the p95 budgets; profile and cut the CPU cost first; shed overload with a quick 503 and `Retry-After` |
+| 59 | 2026-12-18 | The kind proof spreads the four page scenarios' start times 0/300/600/900 ms apart, at decision 47's rates (pages p95 on the Mac: 108 ms spaced, 267 ms together, budget 300 ms) |
+
+**Argo CD Core on CRC (OpenShift 4.22.14: not verified by the drafter).** Installed 2026-12-19 about 02:47Z to 02:51Z by `deploy/argocd-bootstrap.py --target crc install` (decision 40). The log has 39 objects created: Namespace `cmapi-argocd`, the three argoproj.io CRDs, and the controller, repo-server, redis and applicationset-controller; it ends "Argo CD Core is rolled out". 39 receipts are in `~/.local/state/cmapi/receipts/argocd-crc` (counted by the drafter). No AppProject or ApplicationSet was created (none in the log; the #28 comment of 02:52Z says `--environment crc` was not run), so nothing is synced. That step waits for the owner's read-only deploy key (decision 41) and two answers: the proof namespace `abc-argoproof-dev`, and whether to adopt the `cmap-live-*` folders. To remove it: `argocd-bootstrap.py --target crc rollback --yes` (#28 comment).
+
+**Filed since 2026-12-18** (every issue from #1152 to #1184; `gh issue view`, read 2026-12-19).
+
+| Issue | State | Sev | Title (shortened) |
+|---|---|---|---|
+| #1152 | closed by #1151 | medium, security | Credentials reach a terminal or argv in scripts #1044 did not cover |
+| #1153 | open | medium | Deletes by name inside the CRC run (fix: draft #1173) |
+| #1154 | open, Backlog | low | `kubectl-stub.py`: a delete of several names stops at the first absent one |
+| #1156 | open, In-Progress | medium | Local reference app deletes a namespace by name |
+| #1157 | closed by #1169 | medium | `watch_sync` clears `unreachable_since` on each poll; the request stays locked |
+| #1159 | closed by #1172 | medium | `GET /quotas` answers 500 on an unparseable quantity |
+| #1160 | open, Backlog | low | Low batch from #1126 |
+| #1161 | closed by #1151 | medium | `realm_import_exists` treats any stderr as "the import exists" |
+| #1162 | open, Backlog | low | Low batch from #1151 |
+| #1165 | closed by #1169 | medium | Drift and rebuild GET a Pod or PVC by name; readers grant only list |
+| #1166 | open, Backlog | low | Guard: collecting `tests/core` without structlog should be tested locally |
+| #1167 | closed by #1172 | medium | `GET /quotas` answers 422 for every caller when a namespace has a retired tier |
+| #1168 | open, Backlog | low | `/quotas` and `:suggest` can answer 422 without documenting it |
+| #1170 | open, Backlog | low | Pod/PVC verification lists the namespace once per planned name |
+| #1171 | closed by #1172 | medium (in a #1126 comment; no `sev` label) | One quota quantity near 1e1000000 fails the whole quota watch cache |
+| #1174 | open, Backlog | medium | `GET /capacity` fails on a quota with more than 4300 digits |
+| #1175 | open, Backlog | medium | The ledger drops a quantity it cannot read (fix: #1177) |
+| #1176 | open, Backlog | low | Quota list row and `GET .../quota` can show different quotas |
+| #1178 | open, Backlog | low | docs/13 deletes the Kyverno policy bundle on CRC by name |
+| #1179 | open, Backlog | low | Release path: Helm v4.3.1 on the Mac, v3.19.0 in CI; `--atomic` is deprecated in Helm 4 |
+| #1180 | open, no work tag | medium | `POST /capacity:check` with `namespace` sizes the increase from `quota_now`, not the ledger |
+| #1181 | open, Backlog | low | The rebalance report offers a move of 0 cores for an uncountable namespace |
+| #1182 | open, Backlog | low | One uncountable quota makes the cluster's capacity `loading` |
+| #1183 | open, no work tag | medium | The local reference app deletes a namespace cmapi does not manage |
+| #1184 | open, Backlog | low | The local reference app prunes by name |
+
+(#1155, #1158, #1163, #1164, #1169, #1172, #1173 and #1177 are pull requests. #1173 and #1177 have no work tag, which is expected for a PR.) Old defects closed by the PRs above: #1051, #1052, #1044, #1145, #1140, #1144. Counts of `issue-register.md` (read 2026-12-19T07:54Z): 807 issues, 301 open, 506 closed, 2 open without exactly one work tag (#1180 and #1183: the coordinator tags them), 590 with no parent. Open `sev:high`: #35, #60, #157, #764, #770, #1126, #1130, #1146, #1147.
+
+**Stories #13 to #29: 15 of 17 closed** (`gh issue view`: #16 and #28 open). From the 2026-12-18 comments, the 2026-12-19 comment on #28 and the issues above:
+- **#16:** (1) #92's load proof against the 21-KPI catalog: needs #1128 merged and the kind run that proves #1126; (2) one fired alert on CRC and the fleet-dependencies picture (CRC is up since 2026-12-17); (3) the owner's approval.
+- **#28:** (1) #92's load proof; (2) Argo CD on CRC: installed, but not synced; needs the owner's deploy key and two answers; (3) the v1 freeze, the final walk on CRC and the owner's approval.
+
+**Lessons.**
+- A stub client cannot show a real Helm or API-server conflict. #1173's suites passed 483 stub cases (`crc-scripts`, PR body), then real Helm 4 failed the first install.
+- An export for Codex must include the targets of symlinks (`examples/` links into `cmapi/`) and lie where its sandbox can write. This is from the coordinator's brief; the drafter did not verify it.
+
+**Next, in order (the coordinator's plan; not an owner decision).**
+1. Land #1177. Apply decisions 58 and 59 to #1128, run the kind load run at one pod's share, then the full profile, mutants M1 to M3 and the reviews; land #1128 (closes #1129, #1130, #1146, #1147) and close #1126 when the run passes.
+2. #1173: a second reviewer rules on Codex's ten findings; fix; run the kind harness again; land it (closes #1153).
+3. #1180, #1156 and #1183 (Medium): PRs, reviews, merge. Tag #1180 and #1183.
+4. #1148 (Medium), then #1174 (Medium), then the Low batches.
+5. CRC: the owner's deploy key and two answers, then `--environment crc` and the Argo CD walk (#28); #16's alert and picture; the v1 freeze and the final walk.
+6. Measure migration 0021's write pause on a production-sized copy before any real instance (#1122).
+
+
+## Previous: 2026-12-17 (superseded by the section above)
 
 The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR and issue comments, the run records in `workbench/cmapi/out-92-pr3/`, `workbench/cmapi/decisions/2026-12-01-owner-answers.md` and `workbench/cmapi/cleanup-2026-12-11/README.md`; the coordinator checks it. Times are UTC unless marked CST (the Mac's zone, UTC-6). It adds to the section below, which is history.
 

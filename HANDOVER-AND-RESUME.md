@@ -1,10 +1,45 @@
 # cmapi: handover and resume
 
-**Resume here.** The top section is the current state, updated 2026-12-17 from `gh`, `git`, the run records and owner decisions. It supersedes
+**Resume here.** The top section is the current state, updated 2026-12-19 from `gh`, `git`, the run records and owner decisions. It supersedes
 every section below it, which is kept as history. The tracker is [`build-tracker.md`](build-tracker.md), the issues are
 [`issue-register.md`](issue-register.md), and the rules are [`CLAUDE.md`](CLAUDE.md).
 
-## State on 2026-12-17
+## State on 2026-12-19
+
+The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR and issue comments, the owner's decisions file, `workbench/cmapi/notes-1173-kind/` and the Argo CD install log; the coordinator checks it. Tables and sources are in the tracker's section "Current: 2026-12-19". This section wins where the ones below differ.
+
+**Late addition by the coordinator, about 08:00Z on 2026-12-19 (it wins over the rest of this section).**
+- **Argo CD applies Git to CRC: shown with a smoke test.** A throwaway branch of the public `cmapi` repository, with its own AppProject and Application, delivered one namespace and one quota (`workbench/cmapi/notes-argocd-smoke/`). Run 2 had 0 failures: the first sync took 6 s, a new commit arrived after a requested refresh, a change by hand was put back, and deleting the Application removed the namespace. Run 1 had one failure: the first sync stayed `Unknown` because the controller timed out reading the API server's OpenAPI schema; it synced after a refresh. Whether it recovers alone was not seen. Everything the test made was deleted. This does not replace #64's proof, which goes through cmapi's approval and the private configuration repository and still needs the deploy key and the two answers.
+- **#1173: run4 finished with 0 failures over the 10 steps** (`notes-1173-kind/run4.log`, real Helm v4.3.1 on kind). **Codex's review of `9f37d724` requests changes** (`workbench/cmapi/review-1173b/codex-review.md`): two High findings (client error text can show a Secret's value; the handover can touch an object that replaced ours), six Medium and two Low. No one has ruled on them yet. Next: a second reviewer who wrote neither checks them and looks for the plainest fix. The PR stays a draft.
+- **#1156 and #1183 are written, not pushed:** branch `fix/1156-local-delete-by-uid`, `ab937ada` and `fadcd282`, in `workbench/cmapi/wt-1156`; the PR text is `notes-1156/PR.md`. Both reviews are still to do. Found there: #1185 (Medium, the local worker applies over a namespace cmapi does not manage) and #1186 (Low, Backlog).
+- **#1180 and #1183 now have the In-Progress tag.** #1180's work is in `wt-1180`, #1128's in `wt-92-pr3`; neither had reported when this was written.
+
+- **`main`** is `2b0b32a4` (PR #1172, 2026-12-19T05:06:20Z). Merged since `c2d8bb98`, in order: #1149 and #1150 (records, docs as built), #1155 (#1051, #1052), #1163 (#1140), #1158 (Part of #1126), #1164 (#1144), #1151 (#1044, #1145, #1152, #1161), #1169 (#1157, #1165), #1172 (#1159, #1167, #1171). The last four push runs on main are `success`. No image was built from these merges (not verified; the images in "State on 2026-12-11" are the last recorded).
+- **Open PRs (three).** #1177 (ready, closes #1175; CI nearly done when read). #1173 (draft, closes #1153): a real-Helm run on kind found Helm 4's server-side-apply conflict with the script's own creates; fix `9f37d724` is pushed; the harness's check for the hook Jobs was corrected with the owner's approval and run4 is running (0 `FAIL` up to step 5 when read); a Codex review is running (not verified). #1128 (draft, head `05735b0f`, CI green): an Opus agent is merging main and applying decisions 58 and 59 locally; nothing is pushed; the kind run that proves #1126 has not happened.
+- **In progress, no PR:** #1180 (Opus); #1156 with #1183 (Opus). #1180 and #1183 have no work tag: tag them.
+- **#1126 (High) is open.** #1158 delivered the cuts and load shedding; the issue closes only when the kind run at one pod's share passes (decisions 58, 59).
+- **CRC is up** (since 2026-12-17; health check passed). **Argo CD Core was installed on 2026-12-19** in `cmapi-argocd`, without `--environment`: no AppProject or ApplicationSet, nothing synced. It waits for the owner's read-only deploy key and two answers (proof namespace `abc-argoproof-dev`; adopt the `cmap-live-*` folders). Log `workbench/cmapi/argocd-install-crc-20261219.log`; 39 receipts in `~/.local/state/cmapi/receipts/argocd-crc`; remove with `argocd-bootstrap.py --target crc rollback --yes`.
+- **Stories: 15 of 17 closed.** #16 needs #92's load proof, one fired alert and the fleet-dependencies picture on CRC, and the owner's approval. #28 needs #92's proof, Argo CD synced on CRC (the deploy key and two answers), the v1 freeze, the final walk and the owner's approval.
+- **Decisions 58 and 59** (`workbench/cmapi/decisions/2026-12-01-owner-answers.md`): 58, the budgets hold per pod in prod's shape, cost cut first, overload shed with a 503; 59, the kind proof spreads the four page scenarios 0/300/600/900 ms apart.
+- **Filed 2026-12-18 and 19:** #1152 to #1184 (the issues among them). Open Mediums: #1153, #1156, #1174, #1175, #1180, #1183. The rest are Low and in the Backlog. The tracker lists each.
+- **Lessons.** A stub client cannot show a real Helm or API-server conflict (483 stub cases passed; real Helm 4 failed). An export for Codex must include the targets of symlinks (`examples/` links into `cmapi/`) and lie where its sandbox can write (the second from the coordinator's brief, not verified). A closing keyword inside "does not close" or "closes it once" still closes: #1126 was closed by #1158 and reopened.
+- **Before migration 0021 reaches a real instance**, measure the write pause on a production-sized copy (#1122).
+
+**What a new session does first.**
+1. Read `CLAUDE.md` and this section. `git fetch origin`; check `git log origin/main -1` against `2b0b32a4` (#1177 may have merged); `gh pr list --state open` (expect #1177, #1173, #1128).
+2. Read `gh pr view 1177`, then `notes-1173-kind/run4.log` (`grep -c '  FAIL'`; its last lines say `rc=`) and ask whether the Codex review of #1173 finished. Check the local branch of #1128 before touching it.
+3. `crc status` before any CRC step; do not export `KUBECONFIG` to CRC's file. Name a unique outputs folder in every brief; run long jobs in the background and wait for the notification.
+
+**Next, in order (the coordinator's plan; not an owner decision).**
+1. Land #1177. Finish #1128's changes (decisions 58 and 59), run the kind load run at one pod's share, then the full profile, mutants M1 to M3 and reviews; land #1128 and close #1126 when the run passes.
+2. #1173: a second reviewer rules on Codex's ten findings; fix; run the kind harness again; land it.
+3. #1180, #1156 and #1183: PRs, reviews, merge.
+4. #1148 and #1174 (Medium); then the Low batches.
+5. The owner's deploy key and two answers; then `--environment crc` and the Argo CD walk (#28), #16's alert and picture, the v1 freeze and the final walk.
+6. Migration 0021's write pause (#1122).
+
+
+## State on 2026-12-17 (superseded by the section above)
 
 The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the run records in `workbench/cmapi/out-92-pr3/`, the owner's decisions file and the 2026-12-17 comments on the issues; the coordinator checks it. The tables, the run list and the issue list are in the build tracker's section "Current: 2026-12-17". The sections below are history; this section wins where they differ.
 
