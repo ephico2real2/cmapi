@@ -23,7 +23,7 @@ def test_run_tokens_authenticate_only_with_their_own_issuer_keys(tmp_path):
     issuer.mint(tmp_path)
     auth = verifier(tmp_path)
     users = {p.name: auth.authenticate(p.read_text()) for p in (tmp_path / "users").iterdir()}
-    assert len({u.sub for u in users.values()}) == 24
+    assert len({u.sub for u in users.values()}) == 44
     for name, who in users.items():
         role = name.split("-")[0]
         assert who.roles == {f"cmapi-{role}"} and who.employee_id and who.username == name

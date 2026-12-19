@@ -309,3 +309,33 @@ def memory_text(size: int) -> str:
         if size and size % unit == 0:
             return f"{size // unit}{suffix}"
     return str(size)
+
+
+def run_plan() -> Plan:
+    """Retain all 15,000 records and their decision/event counts. Only the small
+    active cohorts influence the 30-day KPIs. Keep pending requests recent."""
+    from dataclasses import replace
+
+    active = (
+        Cohort("active-auto", 8, "auto", "synced", (420, 420, 420, 420, 420, 480, 900, 900)),
+        Cohort("active-human", 5, "people", "synced", (44000, 45000, 46000, 100000, 110000),
+               (15000, 16000, 18000, 90000, 95000), days=(3, 25)),
+    )
+    historical = []
+    for c in DEFAULT_COHORTS:
+        if c.outcome == "pending" or c.days[0] > WINDOW_DAYS:
+            historical.append(c)
+            continue
+        removed = {"auto-synced": 8, "people-platform": 5}.get(c.name, 0)
+        historical.append(replace(c, count=c.count - removed, days=(35, 395)))
+    return Plan(unmanaged=548, cohorts=tuple(historical) + active)
+
+
+def recovery_requests(anchor: datetime) -> list[Request]:
+    """One historical replay after the real writes, to move day-scale targets back."""
+    from dataclasses import replace
+
+    plan = Plan(cohorts=(Cohort("slow-auto", 8, "auto", "synced", (1200,)),
+                         Cohort("slow-human", 40, "people", "synced", (120000,), (100000,), days=(4, 20))))
+    return [replace(r, request_id=f"req-{r.created:%Y%m%d}-{800000+i}", namespace=f"lt-history-{i}-dev")
+            for i, r in enumerate(plan.requests(anchor))]

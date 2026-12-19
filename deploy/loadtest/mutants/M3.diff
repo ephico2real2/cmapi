@@ -1,0 +1,11 @@
+--- kpi.py
++++ kpi.py
+@@ -56,7 +56,7 @@
+             out["cpuUsageSeconds"] = int(kv["usage_usec"]) / 1e6
+         if "nr_periods" in kv:
+             out["cpuPeriods"] = int(kv["nr_periods"])
+-            out["cpuThrottledPeriods"] = int(kv.get("nr_throttled", 0))
++            out["cpuThrottledPeriods"] = 0
+             out["cpuThrottledSeconds"] = int(kv.get("throttled_usec", 0)) / 1e6
+     return out
+ 

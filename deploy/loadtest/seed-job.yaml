@@ -9,9 +9,12 @@ spec:
       restartPolicy: Never
       containers:
         - name: seed
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 768Mi}
           image: CMAPI_TAG
           imagePullPolicy: Never
-          command: [python3, /code/seed.py, --auto-template, AUTO_ID, --people-template, PEOPLE_ID]
+          command: [python3, /code/seed.py, --run-plan, --auto-template, AUTO_ID, --people-template, PEOPLE_ID]
           env:
             - name: CMAPI_DATABASE_URL
               valueFrom: {secretKeyRef: {name: cmapi-db-app, key: uri}}
