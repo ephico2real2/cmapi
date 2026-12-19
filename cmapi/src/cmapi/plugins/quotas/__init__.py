@@ -82,14 +82,16 @@ def suggest_rows(c: AppContext, who: Identity) -> list[dict[str, Any]]:
     design load. Building the whole quota list for it, with its three database reads, was most of the route's CPU at 5,000
     namespaces. A tier that tiers.yaml no longer has is refused here as quota_rows refuses it (TierError, 422), whatever the
     text, so a suggestion answers as it did before."""
-    rows = []
+    rows, checked = [], set()
     for st, env, cache in readable_caches(c, who):
         for ns in cache.all("Namespace"):
             labels = ns["metadata"].get("labels") or {}
             if labels.get("cmapi.net/managed") != "true":
                 continue
-            if labels.get("cmapi.net/tier"):
-                c.cfg.tiers.resolve(env, labels["cmapi.net/tier"])
+            tier = labels.get("cmapi.net/tier")
+            if tier and (env, tier) not in checked:         # each tier once: 5,000 namespaces have a few
+                c.cfg.tiers.resolve(env, tier)
+                checked.add((env, tier))
             rows.append({"name": ns["metadata"]["name"], "clusterId": st.cluster_id, "team": c.cfg.metadata.team_of(labels),
                          "app": labels.get("cmapi.net/app")})
     return rows
