@@ -35,7 +35,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 
-from adapters import KubeCluster, LocalGit, LocalValidator, SimulatedCapacity
+from adapters import KubeCluster, LocalGit, LocalValidator, NotThePlannedNamespace, SimulatedCapacity
 from cmapi.core.approvals import ApprovalLedger
 from cmapi.core.config import load_instance
 from cmapi.core.configfile import read_config
@@ -111,6 +111,7 @@ class Req:
     pr: Any = None
     merge_sha: str | None = None
     attempts: int = 0
+    namespace_uid: str | None = None    # a delete's: the one namespace its prune may remove (#1156)
 
     def view(self) -> dict[str, Any]:
         req = self.requirement
@@ -154,6 +155,11 @@ def move(r: Req, event: E, who: str, note: str = "", **kw) -> None:
         del LOCKS[(r.cluster_id, r.namespace)]
     r.state = t.after
     r.events.append({"at": now(), "event": event.value, "status": t.after.value, "by": who, "note": note})
+
+
+def add_event(r: Req, event: str, who: str, text: str) -> None:
+    """An event that leaves the request in its state."""
+    r.events.append({"at": now(), "event": event, "status": r.state.value, "by": who, "note": text})
 
 
 # ---------------------------------------------------------------------------- auth
@@ -420,6 +426,10 @@ def delete_namespace(cluster_id: str, ns: str, who: Identity = Depends(caller)):
     prev, _ = GIT.read_folder(folder(cluster_id, ns))
     if not prev:
         raise Problem(404, "object-not-found", f"{ns} is not managed")
+    try:
+        namespace_uid = CLUSTER.namespace_uid(ns)
+    except RuntimeError as exc:
+        raise Problem(503, "cluster-unreachable", f"Cannot read {ns} on the cluster: {str(exc)[:300]}") from exc
     labels = yaml.safe_load(next(t for p, t in prev.items() if p.endswith("namespace.yaml")))["metadata"]["labels"]
     facts = {"plugin": "namespaces", "action": "delete", "environment": env, "namespace": ns,
              "automated": requester.automated,
@@ -431,7 +441,7 @@ def delete_namespace(cluster_id: str, ns: str, who: Identity = Depends(caller)):
         r = Req(id=rid, cluster_id=cluster_id, namespace=ns, env=env, action="delete", plugin="namespaces",
                 state=None, spec=None, files=files, hash=plan_hash(files), requirement=requirement,
                 ledger=ApprovalLedger.for_request(requirement, requester.sub, requester.record()),
-                requester=requester.record(), team=labels.get("cmapi.net/team"))
+                requester=requester.record(), team=labels.get("cmapi.net/team"), namespace_uid=namespace_uid)
         GIT_PREV[rid] = prev
         move(r, E.PLAN_AUTO_APPROVED if requirement.approved_at_plan else E.PLAN_NEEDS_APPROVAL, who.username)
         REQS[rid] = r
@@ -498,15 +508,38 @@ def cancel(rid: str, who: Identity = Depends(caller)):
     return r.view()
 
 
+# The request keeps the name's lock, and the merge took the folder out of Git. Both are why a new plan takes these steps.
+REFUSED_PRUNE_NEXT = ("The namespace that is there now was left alone. To remove it, delete it by hand and confirm the prune "
+                      "again. Or plan the delete again: restart this app (its requests are in memory), create the namespace "
+                      "again so that Git holds it, and delete it")
+
+
 @app.post("/api/v1/admin/prune:confirm", dependencies=NO_DRY_RUN)
 def prune_confirm(body: dict = Body(...), who: Identity = Depends(caller)):
+    """Deletes the namespace that the delete was planned for. 200 and `synced` once it is gone; 202 and `awaiting_prune` when
+    it is still there after the wait; 412 when the namespace on the cluster is another one."""
     CFG.roles.require(who, "operations:run")
     with LOCK:
         r = next((x for x in REQS.values() if x.state == S.AWAITING_PRUNE and x.namespace == body["namespace"]), None)
         if r is None:
             raise Problem.conflict("nothing-to-prune", f"No delete of {body['namespace']} is awaiting a prune")
-        CLUSTER.delete_namespace(r.namespace)
-        move(r, E.PRUNE_CONFIRMED, who.username, "operator confirmed the prune")
+    # Without LOCK: the wait can take a minute, and the other requests go on meanwhile.
+    try:
+        CLUSTER.delete_namespace(r.namespace, r.namespace_uid)
+    except NotThePlannedNamespace as exc:
+        why = f"{exc}. {REFUSED_PRUNE_NEXT}"
+        add_event(r, "prune_refused", who.username, why)
+        raise Problem(412, "precondition-failed", why) from exc
+    except TimeoutError as exc:
+        add_event(r, "prune_waiting", who.username, f"{exc}. To look again, confirm the prune again")
+        return JSONResponse(r.view(), status_code=202)
+    except RuntimeError as exc:
+        why = f"Cannot tell that {r.namespace} is gone: {str(exc)[:300]}. Confirm the prune again"
+        add_event(r, "prune_failed", who.username, why)
+        raise Problem(503, "cluster-unreachable", why) from exc
+    with LOCK:
+        if r.state == S.AWAITING_PRUNE:     # a second confirmation may have seen it gone first
+            move(r, E.PRUNE_CONFIRMED, who.username, "operator confirmed the prune; the namespace is gone")
     return r.view()
 
 

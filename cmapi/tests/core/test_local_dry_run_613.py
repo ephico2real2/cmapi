@@ -61,7 +61,7 @@ def test_a_prune_confirm_with_dry_run_deletes_nothing(local):
     """A delete that is awaiting its prune: `?dryRun=true` leaves the namespace and the request as they are."""
     r = local.Req(id="req-prune", cluster_id="OCP_LOCAL", namespace="payments-dev", env="dev", action="delete",
                   plugin="namespaces", state=local.S.AWAITING_PRUNE, spec=None, files={}, hash="h", requirement=None,
-                  ledger=None, requester={"requester": {"username": "ola"}}, team=None)
+                  ledger=None, requester={"requester": {"username": "ola"}}, team=None, namespace_uid="uid-1")
     local.REQS[r.id] = r
     try:
         client = TestClient(local.app)
@@ -70,7 +70,7 @@ def test_a_prune_confirm_with_dry_run_deletes_nothing(local):
         assert r.state == local.S.AWAITING_PRUNE
         # Without dryRun the call is what it was.
         assert client.post("/api/v1/admin/prune:confirm", json={"namespace": "payments-dev"}).status_code == 200
-        local.CLUSTER.delete_namespace.assert_called_once_with("payments-dev")
+        local.CLUSTER.delete_namespace.assert_called_once_with("payments-dev", "uid-1")
     finally:
         local.REQS.pop(r.id, None)
 

@@ -25,7 +25,7 @@ CLUSTER=existing ./run.sh        # the cluster your kubeconfig points at
 | Git | A local bare repository; a bot PR is a branch; the bot merges `--no-ff` against the expected head | GitHub or GitLab REST |
 | CI | kubeconform (strict), the Kyverno 1.16 CLI, and the cmapi plan-hash check | Git host CI |
 | Cluster | k3s v1.31, kind (Kubernetes v1.31.4) or any cluster, through `kubectl` and a kubeconfig | OpenShift |
-| Argo CD | A stand-in in the worker: server-side apply of the merged folder, confirmed by a read; deletes wait in `awaiting_prune` until an operator confirms | Argo CD, `Prune=confirm` |
+| Argo CD | A stand-in in the worker: server-side apply of the merged folder, confirmed by a read; deletes wait in `awaiting_prune` until an operator confirms. The prune deletes only the namespace that the plan read, by its UID, and the request is `synced` once that namespace is gone (#1156) | Argo CD, `Prune=confirm` |
 | Capacity | Simulated from `config/clusters.yaml` and `config/capacity.yaml` | cmapi-capacity and Thanos |
 | Store | In memory | PostgreSQL |
 | Dry run | `?dryRun=true` on a create or a change returns the plan and records nothing; every other write answers any `dryRun` with 400 `dry-run-not-supported` | The same rule (#606, PR #607), where a delete and the three expiry calls also preview (#602) |

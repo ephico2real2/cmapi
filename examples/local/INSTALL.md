@@ -539,6 +539,15 @@ curl -s -X POST $API/admin/prune:confirm -H "Authorization: Bearer $OPAL" "${H[@
   -d '{"namespace":"payments-sandbox"}' | jq .status
 ```
 
+The confirmation deletes the namespace that the delete was planned for, by its UID, and waits up to a minute for it to go:
+
+| Answer | Meaning |
+| --- | --- |
+| 200, `synced` | The namespace is gone |
+| 202, `awaiting_prune` | It is still there, for example held by a finalizer. The last event says so. Confirm again to look again |
+| 412 `precondition-failed` | The namespace on the cluster is another one, made under the same name since the plan, or the plan holds no UID because there was no namespace then. It was left alone, and `detail` says what to do |
+| 503 `cluster-unreachable` | `kubectl` failed, so nothing says that the namespace is gone. Confirm again |
+
 Tokens last 5 minutes; run `tok` again when a call returns 401. Errors are
 `application/problem+json`, with a `code` from the API guide (`docs/04-api-examples.md`). One
 request at a time holds a namespace: a second change before the first is `synced` gets 409
@@ -623,7 +632,7 @@ docker rm -f cmapi-keycloak
 | Rendering, tiers, metadata, approvals, lifecycle, expiry, paging | The reference modules in `examples/src/cmapi` | Same modules |
 | Git | A local bare repository; a PR is a branch | GitHub or GitLab REST, branch protection, a required cmapi check |
 | CI | kubeconform and the Kyverno CLI, run by the API itself | The Git host's CI |
-| Argo CD | A stand-in in the API's worker: server-side apply of the merged folder, confirmed by a read; deletes wait for an operator's prune confirmation | Argo CD with `Prune=confirm` |
+| Argo CD | A stand-in in the API's worker: server-side apply of the merged folder, confirmed by a read; deletes wait for an operator's prune confirmation, and remove only the namespace with the UID that the plan read | Argo CD with `Prune=confirm` |
 | Cluster | k3s, kind or yours | OpenShift, one cmapi-reader per cluster |
 | Capacity | Simulated from `config/clusters.yaml` and `config/capacity.yaml` | cmapi-capacity with Thanos snapshots |
 | Request store | In memory (lost on restart) | PostgreSQL |
