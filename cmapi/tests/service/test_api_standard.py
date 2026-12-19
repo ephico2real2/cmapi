@@ -479,7 +479,7 @@ CREATE_ANSWERS = {
             "invalid-namespace-name", "expiration-not-allowed", "expiration-in-past", "on-behalf-of-not-allowed",
             "on-behalf-of-required", "placement-not-found", "placement-mismatch"],
     "502": ["git-unavailable"],
-    "503": ["cluster-unreachable", "validator-unavailable", "validator-busy", "idp-unavailable"],     # validator-busy: #708
+    "503": ["cluster-unreachable", "validator-unavailable", "validator-busy", "idp-unavailable", "overloaded"],     # #708, #1126
 }
 
 

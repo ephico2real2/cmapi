@@ -168,9 +168,16 @@ def _live_namespace(c: AppContext, cluster_id: str, ns: str) -> tuple[dict[str, 
     return live, not cache.kind_stale("Namespace")[0]
 
 
-def _search_row(view: dict[str, Any]) -> dict[str, Any]:
-    """The view with the app label beside it, which q matches as the Quotas list does (match_rank)."""
-    return {**view, "app": view["labels"].get("cmapi.net/app")}
+def _lookup_row(c: AppContext, cluster_id: str, obj: dict[str, Any]) -> dict[str, Any]:
+    """What the lookup matches, orders and counts a namespace by, as the Quotas list does (match_rank): its name, team,
+    app label and mnemonic. Its object comes along, for the view of a row that is shown.
+
+    The view itself is built only for the rows of the answer (#1126). Before, every managed namespace got one on every
+    call, 5,000 to show 50: most of the route's CPU."""
+    m = obj["metadata"]
+    labels, ann = m.get("labels") or {}, m.get("annotations") or {}
+    return {"name": m["name"], "clusterId": cluster_id, "team": c.cfg.metadata.team_of(labels),
+            "app": labels.get("cmapi.net/app"), "mnemonic": c.cfg.metadata.mnemonic(labels, ann), "object": obj}
 
 
 def _mnemonic_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
@@ -183,10 +190,11 @@ def _mnemonic_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def _namespace_page(c: AppContext, cluster_id: str, rows: list[dict[str, Any]], q: str | None, mnemonic: str | None,
-                    limit: int | None) -> dict[str, Any]:
+                    limit: int | None, holders: dict[str, dict[str, str]], *, live_fresh: bool) -> dict[str, Any]:
     """NamespaceList (#481, design section 4.4). With none of q, mnemonic and limit sent: every row by name, as before.
     With any sent, even empty: the first `limit` matches, best first (Lister.ranked, the Quotas list's matching). The
-    mnemonic counts are over every filter but the mnemonic, so each chip keeps its number when one is chosen."""
+    mnemonic counts are over every filter but the mnemonic, so each chip keeps its number when one is chosen.
+    `rows` are _lookup_row's; the full view is built for the rows shown only (#1126)."""
     searching = q is not None or mnemonic is not None or limit is not None
     matched = c.lister.ranked(rows, ListQuery(q=q or ""))
     counts = _mnemonic_counts(matched)
@@ -194,7 +202,7 @@ def _namespace_page(c: AppContext, cluster_id: str, rows: list[dict[str, Any]], 
         # Compared as a value: a namespace without a mnemonic never matches one (not even the text "None").
         matched = [row for row in matched if row["mnemonic"] == mnemonic]
     shown = matched[:limit or SEARCH_LIMIT] if searching else matched
-    items = [{k: v for k, v in row.items() if k != "app"} for row in shown]
+    items = [_namespace_view(c, cluster_id, row["object"], holders, live_fresh=live_fresh) for row in shown]
     return {"clusterId": cluster_id, "items": items, "total": len(matched), "facets": {"mnemonics": counts}}
 
 
@@ -217,9 +225,9 @@ def list_namespaces(cluster_id: ClusterId, q: SearchText = None, mnemonic: Mnemo
     live_fresh = not cache.kind_stale("Namespace")[0]
     with c.db.session() as s:
         holders = RequestRepo(s).open_holders(cluster_id)
-    rows = [_search_row(_namespace_view(c, cluster_id, o, holders, live_fresh=live_fresh)) for o in cache.all("Namespace")
+    rows = [_lookup_row(c, cluster_id, o) for o in cache.all("Namespace")
             if (o["metadata"].get("labels") or {}).get("cmapi.net/managed") == "true"]
-    return _namespace_page(c, cluster_id, rows, q, mnemonic, limit)
+    return _namespace_page(c, cluster_id, rows, q, mnemonic, limit, holders, live_fresh=live_fresh)
 
 
 # The ETag that get_namespace sets, declared so a client generated from the document can read it (#565). It is opaque
