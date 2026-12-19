@@ -3436,7 +3436,7 @@
   "confirmed, so remove the namespace; in every mode, confirm by a read that what the plan removes is gone.\"\"\""
  ],
  "docs/24-cluster-onboarding.md|cmapi/src/cmapi/jobs/watch_sync.py|122-139": [
-  "_LISTED = (\"ServiceAccount\", \"RoleBinding\")",
+  "_LISTED = (\"ServiceAccount\", \"RoleBinding\", \"Pod\", \"PersistentVolumeClaim\")",
   "",
   "",
   "def _live(reader):",
@@ -3447,15 +3447,6 @@
   "",
   "    A read of one object that fails is Unreadable, never an absence; a cluster that cannot be read raises ClusterUnreachable,",
   "    a wait (#751, D2).\"\"\"",
-  "    def get(kind: str, ns: str | None, name: str):",
-  "        try:",
-  "            if kind in _LISTED:",
-  "                # One list of the namespace, unpaged: without `limit` the API server answers in one response.",
-  "                return next((o for o in reader.list(kind, namespace=ns)[\"items\"]",
-  "                             if (o.get(\"metadata\") or {}).get(\"name\") == name), None)",
-  "            return reader.get_object(kind, ns, name)"
- ],
- "docs/24-cluster-onboarding.md|cmapi/src/cmapi/jobs/watch_sync.py|133-139": [
   "    def get(kind: str, ns: str | None, name: str):",
   "        try:",
   "            if kind in _LISTED:",

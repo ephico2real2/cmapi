@@ -118,8 +118,8 @@ def _managed(obj: dict | None) -> bool:
 ACTOR = {"apply": "cmapi-deliverer", "argocd": "argocd", "gitops": "gitops"}
 
 
-# The kinds the reader may list in a namespace but not get (deploy/manifests/environments/crc/reader, #748).
-_LISTED = ("ServiceAccount", "RoleBinding")
+# The kinds the reader may list in a namespace but not get (deploy/manifests/environments/crc/reader, #748, #1165).
+_LISTED = ("ServiceAccount", "RoleBinding", "Pod", "PersistentVolumeClaim")
 
 
 def _live(reader):
@@ -447,6 +447,14 @@ def _cannot_read(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: Jo
     jobs.done(job)
 
 
+def _clear_read_clock(job: JobRow) -> None:
+    """A prune poll in which every read it needs succeeded: a later outage starts its own clock. Called only once the poll
+    has passed its last read, never after the reader's read alone: a deliverer that cannot be reached would then restart
+    the clock on every poll, and the request would never reach syncTimeout (#1157)."""
+    if "unreachable_since" in (job.payload or {}):
+        job.payload = {k: v for k, v in job.payload.items() if k != "unreachable_since"}
+
+
 def _not_managed(repo: RequestRepo, jobs: JobRepo, row, job: JobRow, why: str | None = None) -> None:
     """The namespace a delete would remove is not cmapi's, or not the one the delete was opened for (`why`): nothing is
     deleted, and waiting cannot fix it."""
@@ -493,8 +501,10 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
 
     Three outcomes short of that. A cluster that cannot be read (unreachable, or its reader not connected, never
     connecting included) waits for delivery.syncTimeout on one clock from the first failed read, with the reason on
-    the request once, then is sync_failed (_cannot_read). A successful read that finds the namespace still there
-    (Active, Terminating, whatever) is the operator's wait: unbounded, the reason once, CmapiPruneStuck after a day.
+    the request once, then is sync_failed (_cannot_read). The reader's and the deliverer's reads share that clock, and
+    only a poll whose every read succeeded clears it (_clear_read_clock, #1157). A successful read that finds the namespace
+    still there (Active, Terminating, whatever) is the operator's wait: unbounded, the reason once, CmapiPruneStuck after
+    a day.
     Everything else, a read refused, a cluster gone from the config, a bug, is a failure: it takes the worker's five
     attempts, and after the last the request is sync_failed, a legal state that keeps the lock and offers :retry (this
     job again) and :revert. A done job on an awaiting_prune request, with nothing left to end it, cannot happen.
@@ -526,8 +536,6 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
     except (_NotYet, ClusterUnreachable) as exc:
         _cannot_read(ctx, repo, jobs, row, job, f"{type(exc).__name__}: {exc}")
         return
-    if (job.payload or {}).get("unreachable_since"):        # a success clears the clock: a later outage starts its own
-        job.payload = {k: v for k, v in job.payload.items() if k != "unreachable_since"}
     if live is not None and not _managed(live):
         return _not_managed(repo, jobs, row, job)
     terminating = live is not None and live.get("status", {}).get("phase") == "Terminating"
@@ -540,6 +548,7 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
                                 _not_the_recorded_namespace(row.namespace, uid, "the reader", uid_of(live), smoke=smoke))
     if mode == "apply" and live is not None and not terminating:
         if not any(e.event == "prune_confirm" for e in repo.events(row.request_id)):
+            _clear_read_clock(job)
             _prune_wait(repo, jobs, row, job, ctx.delivery.poll_seconds, "waiting for POST /admin/prune:confirm")
             return
         try:
@@ -622,6 +631,7 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
             return
         finally:
             deliverer.close()
+    _clear_read_clock(job)
     if live is not None:
         # Terminating is not gone: a finalizer can hold it for ever; CmapiPruneStuck says when it has waited too long.
         _prune_wait(repo, jobs, row, job, ctx.delivery.poll_seconds, f"namespace still present ({live.get('status', {}).get('phase', 'Unknown')})")
