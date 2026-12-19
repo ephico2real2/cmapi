@@ -697,10 +697,17 @@ class WatchCache:
         with self._lock:
             st = self.state[kind]
             fresh = {key for key, _ in values}
-            if self.dropped:
-                for key in set(st.items) - fresh:
+            # Each key leaves and enters the cache as its hook is told, as in `_event`: an admission that raises midway then
+            # leaves the cache and the hook's own state (the quota ledger, the node totals) holding the same keys, and the
+            # next list drops every one that is gone. Set only after all were admitted, the cache missed the keys that the
+            # hook had taken, so they were never dropped (review of PR #1177, F2).
+            for key in set(st.items) - fresh:
+                del st.items[key]
+                if self.dropped:
                     self.dropped(kind, key)
-            st.items = {key: self._admitted(kind, key, value) for key, value in values}
+            for key, value in values:
+                st.items[key] = self._admitted(kind, key, value)
+            st.items = {key: st.items[key] for key, _ in values}          # in the list's order, as before
             st.resource_version = rv
             st.last_good, st.error, st.error_status = self.clock(), None, None
 
