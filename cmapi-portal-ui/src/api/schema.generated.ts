@@ -10497,6 +10497,17 @@ export interface components {
              */
             pods: (string | null)[];
             /**
+             * Problems
+             * @description What cmapi could not read of this namespace (#1159, #1167). The row is still listed, with what cmapi did read; one such namespace never fails the list. Present only when there is one
+             * @example [
+             *       {
+             *         "code": "tier-unknown",
+             *         "detail": "No tier named retired"
+             *       }
+             *     ]
+             */
+            problems?: components["schemas"]["QuotaRowProblem"][];
+            /**
              * Team
              * @description Team
              * @example payments
@@ -10564,6 +10575,21 @@ export interface components {
              * @example null
              */
             verdictShadowUntil?: string | null;
+        };
+        /** QuotaRowProblem */
+        QuotaRowProblem: {
+            /**
+             * Code
+             * @description `quantity-unreadable`: cmapi cannot read a quantity of requests.cpu, requests.memory or pods of the ResourceQuota, or its used over hard is out of range, so `used` leaves that key out. `tier-unknown`, `tier-not-offered` or `environment-not-served`: the tier label is one that the catalog does not have here, and the next change of the namespace is refused with this code
+             * @example tier-unknown
+             */
+            code: string;
+            /**
+             * Detail
+             * @description What, in a sentence
+             * @example No tier named retired
+             */
+            detail: string;
         };
         /** QuotaView */
         QuotaView: {

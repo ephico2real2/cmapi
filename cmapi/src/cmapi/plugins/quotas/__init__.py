@@ -5,7 +5,10 @@ PATCH on the namespace is.
 
 Each row carries its usage verdict from the latest daily sweep (capacity/sweep.py, #310), read in one query and joined in
 memory: docs/01, "Rows come from the watch cache joined in memory with the latest verdicts and recommendations; nothing calls
-Thanos and nothing queries the database per row". Recommendations are docs/03's phase 6 and not built."""
+Thanos and nothing queries the database per row". Recommendations are docs/03's phase 6 and not built.
+
+One namespace that cmapi cannot fully read never fails the list: its row names what in `problems`, and the other rows are
+unchanged (#1159, a quantity; #1167, a tier that the catalog no longer has)."""
 from __future__ import annotations
 
 from typing import Annotated, Any, Iterator
@@ -80,21 +83,36 @@ def suggest_rows(c: AppContext, who: Identity) -> list[dict[str, Any]]:
 
     Nothing from the database or the quotas (#1126). A suggestion is asked for on each keystroke: two in three calls of the
     design load. Building the whole quota list for it, with its three database reads, was most of the route's CPU at 5,000
-    namespaces. A tier that tiers.yaml no longer has is refused here as quota_rows refuses it (TierError, 422), whatever the
-    text, so a suggestion answers as it did before."""
-    rows, checked = [], set()
+    namespaces. A tier that tiers.yaml no longer has is no refusal here, as it is none in quota_rows (#1167): a suggestion
+    shows no tier."""
+    rows = []
     for st, env, cache in readable_caches(c, who):
         for ns in cache.all("Namespace"):
             labels = ns["metadata"].get("labels") or {}
             if labels.get("cmapi.net/managed") != "true":
                 continue
-            tier = labels.get("cmapi.net/tier")
-            if tier and (env, tier) not in checked:         # each tier once: 5,000 namespaces have a few
-                c.cfg.tiers.resolve(env, tier)
-                checked.add((env, tier))
             rows.append({"name": ns["metadata"]["name"], "clusterId": st.cluster_id, "team": c.cfg.metadata.team_of(labels),
                          "app": labels.get("cmapi.net/app")})
     return rows
+
+
+def _tier_outdated(c: AppContext, env: str | None, tier: str | None, tier_hash: str | None) -> tuple[bool, dict | None]:
+    """(tier-outdated, the row's problem) of a tier label. A label that the catalog does not have here, such as a retired
+    tier, is not outdated, as GET .../quota reads it (_tier_facts), and the row names the refusal that the next change of the
+    namespace would get (#1167)."""
+    if not tier or not env:
+        return False, None
+    try:
+        return c.cfg.tiers.is_outdated(env, tier, tier_hash), None
+    except TierError as exc:
+        return False, {"code": exc.code, "detail": exc.detail}
+
+
+def _unread_problem(keys: tuple[str, ...]) -> dict[str, str]:
+    """The problem of a quota whose quantities of `keys` cmapi cannot read (#1159): capacity_ledger.py, _list_usage."""
+    return {"code": "quantity-unreadable",
+            "detail": f"cmapi cannot read {', '.join(keys)} of this ResourceQuota: a quantity does not parse, or used over hard "
+                      "is out of range. `used` leaves it out"}
 
 
 def quota_rows(c: AppContext, who: Identity) -> list[dict[str, Any]]:
@@ -117,20 +135,22 @@ def quota_rows(c: AppContext, who: Identity) -> list[dict[str, Any]]:
                 continue
             q = quotas.get(m["name"], {})
             hard, used = q.get("spec", {}).get("hard", {}), q.get("status", {}).get("used", {})
-
-            usage = q["_listUsage"] if q else 0.0
-            if usage is None:
-                raise ValueError("Invalid ResourceQuota quantity")
             tier = labels.get("cmapi.net/tier")
             tier_hash = (q.get("metadata", {}).get("annotations") or {}).get("cmapi.net/tier-hash")
+            outdated, tier_problem = _tier_outdated(c, env, tier, tier_hash)
+            problems = []
+            if q.get("_listUnread"):
+                problems.append(_unread_problem(q["_listUnread"]))
+            if tier_problem:
+                problems.append(tier_problem)
             rows.append({"name": m["name"], "clusterId": st.cluster_id, "env": labels.get("cmapi.net/env"),
                          "team": c.cfg.metadata.team_of(labels), "app": labels.get("cmapi.net/app"), "tier": tier,
                          "cpu": [used.get("requests.cpu", "0"), hard.get("requests.cpu")],
                          "memory": [used.get("requests.memory", "0"), hard.get("requests.memory")],
                          "pods": [used.get("pods", "0"), hard.get("pods")],
-                         "used": usage,
+                         "used": q["_listUsage"] if q else 0.0,
                          "expiresAt": ann.get("cmapi.net/expires-at"), "tierHash": tier_hash,
-                         "tierOutdated": bool(tier and env and c.cfg.tiers.is_outdated(env, tier, tier_hash)),
+                         "tierOutdated": outdated, "problems": problems,
                          "openRequest": open_map.get((st.cluster_id, m["name"])),
                          **row_verdict(verdicts.get((st.cluster_id, m["name"])), c.usage.configured, hidden)})
     return rows

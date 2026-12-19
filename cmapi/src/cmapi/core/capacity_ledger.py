@@ -4,7 +4,7 @@ The watch cache of a cluster calls `admit` for each ResourceQuota that enters it
 `dropped` for each one that leaves (a DELETED event, or a relist that no longer holds it). The ledger keeps what each managed
 quota bounds and the running totals, so the capacity check of a plan and GET /api/v1/capacity read the totals in constant time
 instead of parsing every quota of the cluster on each call: `qty()` took 337 ms per 10,000 quotas (design B, M2). `admit`
-keeps the raw fields and adds the maximum usage fraction for the quota list.
+keeps the raw fields and adds, for the quota list, the maximum usage fraction and the keys it could not read (#1159).
 
 The rules (docs/16, "For each resource, the namespace-wide hard value is the smallest quantity among unscoped quotas"):
 - Only quotas labelled `cmapi.net/managed=true` count, as the capacity check always did.
@@ -19,6 +19,7 @@ The rules (docs/16, "For each resource, the namespace-wide hard value is the sma
 """
 from __future__ import annotations
 
+import math
 import threading
 from dataclasses import dataclass, field
 from decimal import Context, Decimal, DecimalException
@@ -27,6 +28,7 @@ from typing import Any, Iterable, Mapping
 from cmapi.core.tiers import REQUEST_KEYS, binding_hard as binding_hard, qty
 
 RESOURCES = ("cpu", "memory")
+LIST_KEYS = ("requests.cpu", "requests.memory", "pods")          # the three keys that the quota list shows
 MANAGED = "cmapi.net/managed"
 
 
@@ -34,10 +36,15 @@ NANO = 9                                    # qty() is exact to 1e-9 of the unit
 
 
 def _quantity(value: Any) -> Decimal | None:
+    """A quantity, or None for one that cmapi cannot read: not a quantity, past qty's range, or too large to count in
+    nano-units. 1e999991 and more pass qty and overflow Decimal's exponent in scaleb(NANO), which failed the whole
+    ResourceQuota list of the cluster at admission (#1171)."""
     try:
-        return qty(value)
-    except (TypeError, ValueError):
+        parsed = qty(value)
+        parsed.scaleb(NANO)
+    except (TypeError, ValueError, DecimalException):
         return None
+    return parsed
 
 
 def nano_units(value: Any) -> int | None:
@@ -65,7 +72,8 @@ class QuotaFacts:
     """What the ledger keeps of one managed quota."""
     namespace: str
     scoped: bool
-    list_usage: float | None                  # None if a quantity needed for the list is malformed
+    list_usage: float                         # the largest used/hard of LIST_KEYS, over the keys that cmapi can read
+    list_unread: tuple[str, ...]              # the keys of LIST_KEYS that cmapi cannot read: left out of list_usage
     bounds: tuple[Bound | None, Bound | None]     # cpu, memory; None when the quota bounds neither name of the resource
 
 
@@ -87,22 +95,30 @@ def _bound(hard: Mapping[str, Decimal | None], used: Mapping[str, Decimal | None
     return Bound(value, None)
 
 
-def _list_usage(hard: Mapping[str, Decimal | None], used: Mapping[str, Decimal | None]) -> float | None:
-    """The list uses the three literal keys, even when a CPU or memory alias binds the ledger more tightly."""
-    usage = 0.0
-    for k in ("requests.cpu", "requests.memory", "pods"):
-        limit = hard.get(k, 0)
-        if limit is None:
-            return None
-        if limit:
-            consumed = used.get(k, 0)
-            if consumed is None:
-                return None
-            try:
-                usage = max(usage, float(consumed / limit))
-            except DecimalException:
-                return None  # a bad ratio must not prevent the watch from admitting the object
-    return usage
+def _list_usage(hard: Mapping[str, Decimal | None], used: Mapping[str, Decimal | None]) -> tuple[float, tuple[str, ...]]:
+    """The list's use, and the keys it could not read. The list uses the three literal keys, even when a CPU or memory alias
+    binds the ledger more tightly.
+
+    A key whose hard or used quantity did not parse (None), or whose ratio is past what a float holds, is left out of the use
+    and named, so its row says so and the other rows are unchanged (#1159). docs/02, "Quotas and LimitRanges, free-form":
+    "a key that cmapi does not interpret is shown raw, left out of the maths, and reported"."""
+    usage, unread = 0.0, []
+    for k in LIST_KEYS:
+        limit, consumed = hard.get(k, 0), used.get(k, 0)
+        if limit is None or (limit and consumed is None):
+            unread.append(k)
+            continue
+        if not limit:
+            continue
+        try:
+            ratio = float(consumed / limit)
+        except DecimalException:          # past Decimal's range, as "1e999999" over "1n" is
+            ratio = math.inf
+        if math.isfinite(ratio):
+            usage = max(usage, ratio)
+        else:
+            unread.append(k)
+    return usage, tuple(unread)
 
 
 def quota_facts(obj: Mapping[str, Any]) -> QuotaFacts | None:
@@ -115,7 +131,7 @@ def quota_facts(obj: Mapping[str, Any]) -> QuotaFacts | None:
     keys = ("requests.cpu", "cpu", "requests.memory", "memory", "pods")
     parsed_hard = {k: _quantity(hard[k]) for k in keys if k in hard}
     parsed_used = {k: _quantity(used[k]) for k in keys if k in used}
-    return QuotaFacts(str(meta.get("namespace") or ""), is_scoped(spec), _list_usage(parsed_hard, parsed_used),
+    return QuotaFacts(str(meta.get("namespace") or ""), is_scoped(spec), *_list_usage(parsed_hard, parsed_used),
                       tuple(_bound(parsed_hard, parsed_used, r) for r in RESOURCES))
 
 
@@ -220,7 +236,7 @@ class CapacityLedger:
             facts = quota_facts(value)
             self._put(key, facts)
             if facts is not None:
-                return {**value, "_listUsage": facts.list_usage}
+                return {**value, "_listUsage": facts.list_usage, "_listUnread": facts.list_unread}
         return value
 
     def dropped(self, kind: str, key: str) -> None:

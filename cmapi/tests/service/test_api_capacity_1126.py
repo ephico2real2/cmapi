@@ -411,10 +411,9 @@ def test_a_collector_threshold_past_the_measured_one_is_refused_at_the_settings(
 
 
 @pytest.mark.parametrize("text", ["pay", "zz", "p", ""])
-def test_a_suggestion_refuses_a_tier_the_catalog_no_longer_has_as_the_quota_list_does(world, text):
-    """Before #1126 a suggestion built the quota rows, which resolve each namespace's tier: one namespace with a tier that
-    tiers.yaml no longer has made it 422 tier-unknown, as it makes the quota list. The record names only the database and a
-    quantity as answers that change, so this one stays."""
+def test_a_suggestion_answers_a_tier_the_catalog_no_longer_has_as_the_quota_list_does(world, text):
+    """A suggestion answers as the quota list does (#1158, F4). One namespace with a tier that tiers.yaml no longer has made
+    both 422 tier-unknown; since #1167 both answer 200, and the suggestion is still Lister.suggest over the quota rows."""
     client, ctx, _, kube, _, keys = world
     seed(kube, "pay-api", "billing")
     seed(kube, "other", "retail")
@@ -423,9 +422,10 @@ def test_a_suggestion_refuses_a_tier_the_catalog_no_longer_has_as_the_quota_list
     ctx.registry.cache("CRC")._list("ResourceQuota")
     headers = auth(keys, "ola", **OLA)
     listed = client.get(QUOTAS, headers=headers)
-    assert listed.status_code == 422 and listed.json()["errors"][0]["code"] == "tier-unknown"
+    assert listed.status_code == 200 and listed.json()["page"]["total"] == 2
     suggested = client.get(SUGGEST, params={"q": text}, headers=headers)
-    assert suggested.status_code == 422 and suggested.json() == listed.json()
+    who = ctx.auth.authenticate(headers["Authorization"].removeprefix("Bearer "))
+    assert suggested.status_code == 200 and suggested.json() == {"items": ctx.lister.suggest(quotas.quota_rows(ctx, who), text)}
 
 
 def test_every_api_operation_documents_the_overloaded_refusal(world):
