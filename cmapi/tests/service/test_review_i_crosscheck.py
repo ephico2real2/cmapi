@@ -202,8 +202,15 @@ case "$(basename "$0")" in
   podman)
     if [ "$1" = build ]; then for a in "$@"; do [ "$a" = cmapi-portal-ui/Containerfile ] && { echo "no such file: $a" >&2; exit 125; }; done; fi
     if [ "$1" = run ]; then git rev-parse --short=10 HEAD; fi ;;
+  helm)
+    case "$1" in
+      status) echo '{"info":{"status":"deployed"},"manifest":"kind: Deployment\nmetadata: {name: cmapi-api, namespace: cmapi}"}' ;;
+      template) printf 'kind: Deployment\nmetadata: {name: cmapi-api, namespace: cmapi}\n' ;;
+    esac ;;
   oc)
     case "$*" in
+      "get ns cmapi --ignore-not-found -o name"|"get imagestream.image.openshift.io cmapi "*) echo "$2/$3" ;;
+      "get -f - --ignore-not-found -o name") cat >/dev/null; echo deployment/cmapi-api ;;
       "whoami") echo admin ;; "whoami -t") echo tok ;;
       get\ istag*jsonpath*) echo sha256:$(printf 'b%.0s' {1..64}) ;;
       get\ istag*) exit 1 ;;
@@ -234,7 +241,7 @@ def test_no_portal_release_runs_end_to_end_with_stubbed_tools(tmp_path):
     assert "cmapi-portal" not in log, [l for l in log.splitlines() if "portal" in l]
     lock = yaml.safe_load((repo/"deploy/images.lock.yaml").read_text())
     assert set(lock) == {"cmapi"} and lock["cmapi"]["digest"].startswith("sha256:")
-    assert "helm upgrade --install" in log and "images.lock.yaml" in log and "trustedCA.certificates=" in log
+    assert "helm upgrade " in log and "images.lock.yaml" in log and "trustedCA.certificates=" in log
     assert "portal.enabled=false" in log, "a release with no portal image deploys no front door (#226)"
     # the same chart renders from that lock with the portal off
     out = subprocess.run(["helm", "template", "cmapi", str(repo/"deploy/helm/cmapi"), "-n", "cmapi", "-f", str(repo/"deploy/environments/crc.yaml"), "-f", str(repo/"deploy/images.lock.yaml"), "--set", "trustedCA.certificates=x", "--set", "portal.enabled=false"], capture_output=True, text=True)

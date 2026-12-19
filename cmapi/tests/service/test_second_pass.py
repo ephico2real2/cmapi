@@ -429,8 +429,14 @@ case "$(basename "$0")" in
     [ "$1" = push ] && touch "$STATE/pushed.$(date +%s%N)" && touch "$STATE/image"
     # a run of a registry image by digest reads the registry's stamp (registry-commit, when a test set one)
     if [ "$1" = run ]; then case "$*" in *@sha256:*) cat "$STATE/registry-commit" 2>/dev/null || cat "$STATE/commit" ;; *) cat "$STATE/commit" ;; esac; fi ;;
+  helm)
+    case "$1" in
+      status) echo '{"info":{"status":"deployed"},"manifest":"kind: Deployment\nmetadata: {name: cmapi-api, namespace: cmapi}"}' ;;
+      template) printf 'kind: Deployment\nmetadata: {name: cmapi-api, namespace: cmapi}\n' ;;
+    esac ;;
   oc)
     case "$*" in
+      "get ns cmapi --ignore-not-found -o name"|"get imagestream.image.openshift.io cmapi "*) echo "$2/$3" ;;
       "whoami") echo admin ;; "whoami -t") echo tok ;;
       get\ istag*jsonpath*) echo sha256:$(printf 'b%.0s' {1..64}) ;;
       get\ istag*) [ -e "$STATE/image" ] || exit 1 ;;
@@ -442,7 +448,7 @@ case "$(basename "$0")" in
       *"--field-manager=crc-issuer-import.sh"*" -f -"*) cat > "$STATE/issuer.json"; case "$*" in *jsonpath*) printf uid-issuer;; esac ;;
       # The issuer's baseline, one document at a time (deploy/kind-import/apply-in-order.sh): none there yet, so each is created,
       # its kind kept in order, and the answer carries what the receipt records.
-      "get -f - --ignore-not-found -o name") cat >/dev/null ;;
+      "get -f - --ignore-not-found -o name") grep -q Deployment && echo deployment/cmapi-api ;;
       "create --field-manager=kubectl -f - -o jsonpath="*) d=$(cat); k=$(printf '%s\n' "$d" | sed -n 's/^kind: //p')
         n=$(printf '%s\n' "$d" | sed -n 's/^metadata: {name: \([a-z-]*\).*/\1/p')
         printf '%s\n' "$k" >> "$STATE/issuer-baseline"; : > "$STATE/update.$k.$n"
@@ -486,7 +492,7 @@ def test_release_runs_twice_in_a_row(tmp_path):
         r = subprocess.run(["bash", "deploy/release-crc.sh", "--no-portal"], cwd=repo, env=env, capture_output=True, text=True, timeout=60)
         assert r.returncode == 0, f"run {n}: {r.stderr[-200:]}"
     assert len(list(state.glob("pushed.*"))) == 1
-    assert (tmp_path/"log").read_text().count("helm upgrade --install") == 2
+    assert (tmp_path/"log").read_text().count("helm upgrade ") == 2
 
 
 @pytest.mark.parametrize("args", [[], ["CUSTOM_ID", "my-imports"]])

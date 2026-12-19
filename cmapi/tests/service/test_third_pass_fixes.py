@@ -306,7 +306,7 @@ def test_release_stops_on_a_release_a_dead_helm_left_pending_and_names_the_way_o
     helm.write_text(f'#!/bin/sh\nif [ "$1" = status ]; then echo \'{{"info":{{"status":"{state}"}}}}\'; exit 0; fi\necho "helm $*" >> "$STUBLOG"\n')
     r = subprocess.run(["bash", "deploy/release-crc.sh", "--no-portal"], cwd=repo, env=env, capture_output=True, text=True, timeout=60)
     assert r.returncode != 0 and command in r.stderr and state in r.stderr, r.stderr[-300:]
-    assert "helm upgrade --install" not in (tmp_path / "log").read_text()
+    assert not any(line.startswith(("helm upgrade ", "helm install ")) for line in (tmp_path / "log").read_text().splitlines())
 
 
 def test_the_docs_say_what_a_request_does_with_no_argo_cd():

@@ -86,6 +86,12 @@ hub() {
     serviceaccount/cmapi-api|serviceaccount/cmapi-worker|serviceaccount/cmapi-jobs) kind=ServiceAccount ns=cmapi;;
     keycloakrealmimport/cmapi) api=k8s.keycloak.org/v2beta1 kind=KeycloakRealmImport ns=keycloak;;
     job/cmapi-realm-sync) api=batch/v1 kind=Job ns=cmapi;;
+    job/cmapi-git-bootstrap) [ -n "${STUB_CHART:-}" ] || return 1; api=batch/v1 kind=Job ns=cmapi;;
+    secret/cmapi-git-bot) [ -n "${STUB_CHART:-}" ] || return 1; kind=Secret ns=cmapi;;
+    role/cmapi-imports-*|rolebinding/cmapi-imports-*)
+      [ -n "${STUB_CHART:-}" ] || return 1
+      api=rbac.authorization.k8s.io/v1 ns=cmapi-imports kind=Role
+      [ "$1" != rolebinding ] || kind=RoleBinding;;
     deployment/cmapi-*) api=apps/v1 kind=Deployment ns=cmapi;;
     pod/cmapi-np-target) kind=Pod ns=cmapi;;
     cluster/cmapi-db) api=postgresql.cnpg.io/v1 kind=Cluster ns=cmapi;;
@@ -132,6 +138,37 @@ written() {
 . "$ENV_CHECK"
 # verbose_body <value>: with STUB_VERBOSE, what an oc at -v=9 logs on stderr for a Secret or a TokenRequest: the body, the value in it.
 verbose_body() { [ -z "${STUB_VERBOSE:-}" ] || echo "I1208 request.go] Response Body: {\"data\":{\"value\":\"$1\"}}" >&2; }
+if [ -n "${STUB_RELEASE:-}" ]; then
+  case "$s" in
+    whoami) echo admin; exit 0;;
+    "get ns cmapi") exit 1;;
+    "get ns cmapi --ignore-not-found -o name"|"create ns cmapi") exit 0;;
+    "create ns cmapi -o jsonpath={.metadata.uid}") echo uid-namespace-cmapi; exit 0;;
+    "get istag "*" -o jsonpath="*) printf 'sha256:%064d' 0; exit 0;;
+    "get istag "*) exit 1;;
+    "exec -n cmapi deploy/cmapi-api "*) git rev-parse --short=10 HEAD; exit;;
+    "rollout status "*|"wait --for=condition=complete "*) exit 0;;
+    "get job "*)
+      if [ "${STUB_SCENARIO:-}" != foreign-job ] && [ ! -e "$ARGV_LOG.job" ]; then exit 0; fi;;
+    "get -f - --ignore-not-found -o name"|"create -f - -o jsonpath={.metadata.uid}")
+      verbose_body "$SECRETVAL"
+      python3 -c '
+import json, os, sys
+doc = json.load(sys.stdin)
+kind, meta = doc["kind"], doc["metadata"]
+name = meta["name"]
+case = os.getenv("STUB_SCENARIO")
+if sys.argv[1] == "get":
+    if kind == "Deployment": print("deployment/" + name)
+    if kind == "Secret" and case == "denied": sys.exit(1)
+else:
+    if kind == "Deployment" or (kind == "Secret" and case == "conflict"): sys.exit(1)
+    if kind == "Job": open(os.environ["ARGV_LOG"] + ".job", "w").close()
+    elif meta["annotations"]["meta.helm.sh/release-name"] != "cmapi": sys.exit(1)
+    if kind != "Secret" or case != "empty-uid": print("uid-" + kind.lower() + "-" + name)
+' "$1"; exit;;
+  esac
+fi
 case "$s" in
   "whoami --show-server") echo "${STUB_SERVER:-https://api.crc.testing:6443}"; exit 0;;
   "get secret cmapi-cluster-crc -n cmapi-imports "*|"get secret cmapi-issuer-crc -n cmapi-imports "*|"get clusterrole "*|"get clusterrolebinding "*|"get role "*|"get rolebinding "*|"get serviceaccount "*|"get validatingadmissionpolicy "*|"get validatingadmissionpolicybinding "*|"get namespace cmapi-imports "*|"get namespace cmapi-system "*)
@@ -1014,6 +1051,99 @@ want "rollback: --delete-realm alone is refused" 2 "$(run "$D/crc-rollback.sh" -
 if grep -qE 'delete ' "$ARGV_LOG"; then bad "it deleted something first"; fi
 seed_receipts "${recorded[@]}"
 cp "$ARGV_LOG" "$W/rollback-argv"; : >"$ARGV_LOG.ldap-deleted"; [ "$(STUB_ISSUER_VERSION=4 STUB_LDAP_AFTER=b run "$D/crc-rollback.sh" --yes)" != 0 ] && ok "rollback fails when the rest of the directory moved" || bad "rollback passed with the rest of the directory moved"
+
+# #1153: a release on an empty CRC. The chart includes a Secret, a cluster object, a hook
+# and a Deployment that is already there. Only the create replies can supply a receipt.
+cp "$SRC/release-crc.sh" "$D/"
+if [ -f "$SRC/release-chart.py" ]; then cp "$SRC/release-chart.py" "$D/"; fi
+cp -R "$SRC/environments" "$D/"
+cat >"$W/bin/podman" <<'P'
+#!/usr/bin/env bash
+echo "podman $*" >>"$ARGV_LOG"
+case "$1" in
+  run) git rev-parse --short=10 HEAD;;
+  login) [ "${*: -2:1}" = --password-stdin ] && [ "$(cat)" = "$TOKEN" ] || exit 1;;
+esac
+P
+cat >"$W/bin/helm" <<'H'
+#!/usr/bin/env bash
+echo "helm $*" >>"$ARGV_LOG"
+echo "$SECRETVAL" >&2  # the diagnostic of a verbose client
+case "$1" in
+  status)
+    if [ "${STUB_SCENARIO:-}" = prune ]; then
+      echo '{"info":{"status":"deployed"},"manifest":"kind: Service\nmetadata: {namespace: cmapi, name: foreign}"}'
+    else echo "Error: release: not found" >&2; exit 1; fi;;
+  template)
+    cat <<EOF
+kind: Namespace
+metadata: {name: cmapi-imports}
+---
+kind: Secret
+metadata: {name: cmapi-keys, namespace: cmapi}
+stringData: {token: $SECRETVAL}
+---
+kind: Secret
+metadata: {name: cmapi-git-bot, namespace: cmapi}
+---
+kind: RoleBinding
+metadata: {name: cmapi-imports-reader, namespace: cmapi-imports}
+---
+kind: Role
+metadata: {name: cmapi-imports-reader, namespace: cmapi-imports}
+---
+kind: Deployment
+metadata: {name: cmapi-api, namespace: cmapi}
+---
+kind: Job
+metadata: {name: cmapi-realm-sync, namespace: cmapi, annotations: {helm.sh/hook: "post-install,post-upgrade"}}
+EOF
+    ;;
+  install|upgrade) exit 0;;
+  *) exit 2;;
+esac
+H
+chmod +x "$W/bin/helm" "$W/bin/podman"
+seed_receipts
+release() { rm -f "$ARGV_LOG.job"; STUB_RELEASE=1 STUB_VERBOSE=1 run "$D/release-crc.sh" "$@"; }
+want "release creates the missing objects" 0 "$(release)"
+no_secret "$W/out" "release including the login and chart Secret"
+for obj in Namespace//cmapi ImageStream/cmapi/cmapi ImageStream/cmapi/cmapi-portal Namespace//cmapi-imports Secret/cmapi/cmapi-keys Job/cmapi/cmapi-realm-sync; do
+  IFS=/ read -r kind ns name <<<"$obj"
+  uid=$(cat "$CMAPI_RECEIPTS/crc/$kind.${ns:--}.$name" 2>/dev/null)
+  want "release records the create uid for $obj" "uid-$(tr '[:upper:]' '[:lower:]' <<<"$kind")-$name" "$uid"
+done
+[ ! -e "$CMAPI_RECEIPTS/crc/Deployment.cmapi.cmapi-api" ] && ok "no receipt for an existing deployment" || bad "release adopted an existing deployment"
+grep -Eq '^helm (install|upgrade) .*--no-hooks' "$ARGV_LOG" && grep -qxF 'oc-deleted job/cmapi-realm-sync' "$ARGV_LOG" \
+  && ok "the hook runs and goes by receipt" || bad "the hook is left to Helm's by-name cleanup"
+# Rollback sees just the chart Secrets, imports grants and streams from this release.
+absent=
+for obj in "${recorded[@]}"; do
+  case "$obj" in Secret/cmapi/cmapi-keys|ImageStream/*) continue;; esac
+  IFS=/ read -r kind ns name <<<"$obj"
+  absent="$absent $(tr '[:upper:]' '[:lower:]' <<<"$kind")/$name"
+done
+want "rollback with only release receipts" 0 "$(STUB_CHART=1 STUB_ABSENT="$absent job/cmapi-git-bootstrap role/cmapi-imports-renewer rolebinding/cmapi-imports-renewer" STUB_NO_PVC=1 run "$D/crc-rollback.sh" --yes)"
+for obj in secret/cmapi-keys secret/cmapi-git-bot role/cmapi-imports-reader rolebinding/cmapi-imports-reader imagestream/cmapi imagestream/cmapi-portal; do
+  grep -qxF "oc-deleted $obj" "$ARGV_LOG" && ok "rollback deleted $obj by its release receipt" || bad "rollback missed $obj from the release"
+done
+for scenario in conflict denied empty-uid foreign-job prune; do
+  seed_receipts
+  rc=$(STUB_SCENARIO=$scenario release --deploy-only)
+  [ "$rc" != 0 ] && ! grep -q '^oc delete ' "$ARGV_LOG" \
+    && ok "release stops without a delete on $scenario" || bad "release did not stop safely on $scenario"
+  if [ "$scenario" != foreign-job ] && [ -e "$CMAPI_RECEIPTS/crc/Secret.cmapi.cmapi-keys" ]; then bad "$scenario left a Secret receipt"; fi
+  if [ "$scenario" = prune ] && grep -q '^helm upgrade ' "$ARGV_LOG"; then bad "Helm was allowed to prune"; fi
+  no_secret "$W/out" "release $scenario"
+done
+
+# The reader baseline's advice must not undo the script's receipt check.
+reader="$SRC/../examples/baseline/cmapi-reader-rbac.yaml"
+if grep -q 'deploy/baseline-crc.sh' "$reader" && ! grep -q 'oc delete clusterrolebinding cmapi-reader-monitoring' "$reader"; then
+  ok "the reader upgrade points to the receipt check"
+else
+  bad "the reader upgrade bypasses the receipt check"
+fi
 
 # baseline-crc.sh (#1044): the binding of an earlier baseline goes only by its receipt. One there without a receipt (made before
 # receipts, or someone else's of that name) is left, and the baseline fails with the command to delete it by hand.

@@ -22,7 +22,7 @@ source "$HERE/kind-import/receipts.sh"
 # only as its receipt names it; one that is there without its receipt stops the rollback before any delete.
 RECORDED=(
   # The realm's import (if step 18 did not get to it), the realm's sync and the workloads.
-  KeycloakRealmImport/keycloak/cmapi Job/cmapi/cmapi-realm-sync
+  KeycloakRealmImport/keycloak/cmapi Job/cmapi/cmapi-realm-sync Job/cmapi/cmapi-git-bootstrap
   Deployment/cmapi/cmapi-api Deployment/cmapi/cmapi-worker Deployment/cmapi/cmapi-portal
   # The worker's write, then its containment: the binding before the policy, so the worker never holds the one without the other.
   ClusterRoleBinding//cmapi-deliverer ClusterRole//cmapi-deliverer
@@ -52,6 +52,8 @@ RECORDED=(
   # Namespaces cmapi-imports and cmapi-system stay: deleting one deletes everything in it (Kubernetes, "Deleting a namespace"),
   # which no receipt covers; the next run's step 3 knows them by their receipts.
   Secret/cmapi-imports/cmapi-issuer-crc Secret/cmapi-imports/cmapi-cluster-crc
+  RoleBinding/cmapi-imports/cmapi-imports-reader RoleBinding/cmapi-imports/cmapi-imports-renewer
+  Role/cmapi-imports/cmapi-imports-reader Role/cmapi-imports/cmapi-imports-renewer
   RoleBinding/cmapi-system/cmapi-issuer-renew Role/cmapi-system/cmapi-issuer-renew ServiceAccount/cmapi-system/cmapi-issuer
   ClusterRole//cmapi-issuer ValidatingAdmissionPolicyBinding//cmapi-issuer-declared-only ValidatingAdmissionPolicy//cmapi-issuer-declared-only
   RoleBinding/openshift-monitoring/cmapi-reader-metrics-api RoleBinding/openshift-monitoring/cmapi-reader-thanos-route
@@ -60,6 +62,10 @@ RECORDED=(
   RoleBinding/cmapi-system/cmapi-reader-renew Role/cmapi-system/cmapi-reader-renew ServiceAccount/cmapi-system/cmapi-reader
   ClusterRoleBinding//cmapi-reader ClusterRole//cmapi-reader
 )
+# The chart can generate the bot Secret. In docs/13 the owner creates it by hand.
+if [ -f "$(receipt crc Secret cmapi cmapi-git-bot)" ]; then
+  RECORDED+=(Secret/cmapi/cmapi-git-bot)
+fi
 # The test users' passwords (apply-test-identities.sh recorded it): deleted by receipt after the users themselves, below.
 LDAP_SECRET=Secret/cmapi/cmapi-ldap-test-users
 # With --delete-realm, the realm's copy of its client secrets too (deploy/secrets.sh --record crc wrote it).

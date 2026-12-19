@@ -53,8 +53,8 @@ The example baseline, `examples/baseline/cmapi-reader-rbac.yaml`, grants the sam
 ## 3. Prepare both ends
 
 - For OpenShift, use 4.18 or later. For usage, provide OpenShift monitoring, a reachable Thanos Querier and the three grants above. Select `usage.source: thanos` in `capacity.yaml`. On plain Kubernetes omit the monitoring Roles and bindings. There is no OpenShift Route. The identity check falls back to a SelfSubjectReview. See `deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml:93-105`, `capacity/thanos.py:38-54`, `core/clients/kube.py:374-384` and `core/registry.py:776-795`.
-- For Policies, install Kyverno and the environment's policy bundle on the managed cluster. Enable Kyverno for that environment on the instance. See `docs/13-crc-deployment.md:935-945` and `core/registry.py:19-24`.
-- Provide a network path from the hub pods to the managed API. Provide the CA that verifies that endpoint, or install its CA in the hub trust bundle. See `docs/13-crc-deployment.md:920` and `core/registry.py:616-668`.
+- For Policies, install Kyverno and the environment's policy bundle on the managed cluster. Enable Kyverno for that environment on the instance. See `docs/13-crc-deployment.md:942-952` and `core/registry.py:19-24`.
+- Provide a network path from the hub pods to the managed API. Provide the CA that verifies that endpoint, or install its CA in the hub trust bundle. See `docs/13-crc-deployment.md:927` and `core/registry.py:616-668`.
 - On the hub, provide namespace `cmapi-imports` and its RBAC. Accounts `cmapi/cmapi-api` and `cmapi/cmapi-worker` get, list and watch Secrets there. Only the worker also patches existing Secrets. On the hub, the baseline operator needs `get` on each intended import Secret name and `create` on Secrets in `cmapi-imports` for the first import. Replacing an existing import also requires `patch` on that Secret. On the target, the operator needs `create` on `serviceaccounts/token` for the account being imported. See `deploy/manifests/components/cmapi/10-imports-reader.yaml:1-42` and `deploy/kind-import/write-import.sh:26-38`.
 
 ## 4. Add OCP_EXAMPLE
@@ -229,7 +229,7 @@ The worker scans every 60 seconds, including read-only clusters. Each account re
 
 ## 6. Offboard or repair an import
 
-Turn off writes and retire the delivery path according to its prune policy before removing credentials. Do not delete the Git folder as a shortcut: an automated root Application prunes removed objects. Remove the policy entry and restart the instance. Remove the issuer import first, then the reader import. Delete only the baseline objects owned for this integration. Preserve shared namespaces and the platform monitoring Role. On relist cmapi stops the removed cluster's caches. See `examples/cluster-configs/clusters/OCP_GF15/argocd/root-application.yaml:3-7`, `docs/13-crc-deployment.md:910`, `docs/13-crc-deployment.md:744` and `core/registry.py:902-905`.
+Turn off writes and retire the delivery path according to its prune policy before removing credentials. Do not delete the Git folder as a shortcut: an automated root Application prunes removed objects. Remove the policy entry and restart the instance. Remove the issuer import first, then the reader import. Delete only the baseline objects owned for this integration. Preserve shared namespaces and the platform monitoring Role. On relist cmapi stops the removed cluster's caches. See `examples/cluster-configs/clusters/OCP_GF15/argocd/root-application.yaml:3-7`, `docs/13-crc-deployment.md:917`, `docs/13-crc-deployment.md:751` and `core/registry.py:902-905`.
 
 | Status or finding | Cause and action |
 |---|---|

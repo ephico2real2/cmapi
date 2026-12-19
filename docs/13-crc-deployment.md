@@ -435,7 +435,7 @@ If RHBK's Job needs more than the 1 Gi limit, it is killed, the wait in step 16 
 
 | What it sees | Bound | What it does |
 |---|---|---|
-| Our pod's container not started | 300 s from the apply. An earlier import here waited about 6.5 days | Deletes `KeycloakRealmImport cmapi`, by name |
+| Our pod's container not started | 300 s from the apply. An earlier import here waited about 6.5 days | Deletes `KeycloakRealmImport cmapi` by step 15's receipt. Without a matching receipt it stops and prints the command for a person to use after checking |
 | The run stopped, not started | At once | The same delete |
 | Started, not done | 300 s after start; 79 s measured at this CPU limit | Reports. **Never interrupted** |
 | `HasErrors` with a failed pod | At once | The same delete, which stops the Job's further attempts. `HasErrors` alone is not enough: the operator also sets it for an error of its own while a pod runs on (its 26.6.4 source; RHBK's is inferred) |
@@ -548,7 +548,10 @@ The two policies go first by themselves: `-R` applies files in name order, `20-a
   $G gate "$STOP"
   since=$(head -1 "$RUN/preflight.txt" | cut -d' ' -f1)
   CMAPI_PROOF_SINCE=$since deploy/crc-proof.sh "$R" | tee "$RUN/proof.txt"
-  oc delete secret cmapi-reader-token -n cmapi-system --ignore-not-found 2>/dev/null   # a verbose client logs the deleted token there
+  echo 'No receipt for the legacy reader Secret. Check its type and ServiceAccount first.'
+  echo "  oc get secret cmapi-reader-token -n cmapi-system -o 'custom-columns=TYPE:.type,ACCOUNT:.metadata.annotations.kubernetes\.io/service-account\.name' 2>/dev/null"
+  echo 'Only if it is the old cmapi reader token and nothing still uses it, delete it by hand.'
+  echo '  oc delete secret cmapi-reader-token -n cmapi-system 2>/dev/null'
 ); stopped $? 23
 ```
 
@@ -723,6 +726,10 @@ It first checks LDAP ownership and measurements without writing or deleting anyt
 | Image streams `cmapi` and `cmapi-portal` | `deploy/crc-image.sh` (step 5), which creates the stream itself when it is not there |
 | The proof's namespace `cmapi-np-probe` and its control pod `cmapi-np-target` | `deploy/crc-proof.sh` (step 23), whose own cleanup deletes them by the same receipts, and only those this run created: it never deletes a namespace of that name that someone else made, nor another run's |
 
+**The separate Helm path.** `deploy/release-crc.sh` records the namespace and image streams it creates. It renders the chart with server lookup, creates and records missing objects before Helm updates them, and runs the two hook Jobs itself so both cleanup steps use receipts. A chart-generated `cmapi-git-bot` has a receipt and goes on rollback. The owner's Secret below stays.
+
+The script stops if an upgrade would remove objects by name. Check the listed objects before changing the release. Only upgrades with the same set of objects use automatic Helm rollback. After a failed install or an upgrade that added objects, check `helm status cmapi -n cmapi` and use the receipt checks above for cleanup. Helm's own release history stays.
+
 The database's claim `cmapi-db-1` and its PV are made by CloudNativePG and the provisioner, so they have no receipt. They count as the run's only through the `Cluster`'s receipt: the claim must name that `Cluster`'s uid as its owner (`metadata.ownerReferences`), and the PV must name that claim's uid (`spec.claimRef.uid`) and be `Released`. The rollback reads the claim before it deletes the `Cluster`, waits for Kubernetes' garbage collector to remove the claim with its owner, then reads the PV and deletes it with its uid as the precondition. A claim that names another owner is left, with its PV, and the rollback prints the command to delete it by hand. No claim, a claim with no volume, or a volume that is gone each leave a note, and the rollback goes on. This chain is proven on stubs only (`deploy/tests/crc-scripts-test.sh`); it has not run on CRC yet.
 
 **What the owner made by hand stays.** Secrets `cmapi-git-bot`, `cmapi-git-bot-ssh` and `cmapi-git` (the name before #286) and ConfigMap `cmapi-git-bot-known-hosts` were created by the owner's own commands, so no receipt exists for them, like `cmapi-ghcr-pull`. The rollback leaves them and ends by printing the command to delete each.
@@ -741,7 +748,7 @@ The database's claim `cmapi-db-1` and its PV are made by CloudNativePG and the p
 | The PV's data | The class is Retain. The script deletes the PV object only if it names the uid of the claim that this run's `Cluster` owned, and it is `Released`; the directory stays on the node (inferred), and cmapi does not write to the node | Disk on the node, a 2 Gi claim |
 | The owner's `cmapi-git-bot`, `cmapi-git-bot-ssh`, `cmapi-git` and ConfigMap `cmapi-git-bot-known-hosts` | Made by hand, so no receipt (#1044). The rollback prints the command to delete each | The bot's credentials stay in `cmapi` until the owner deletes them |
 | The images' blobs | `oc delete imagestream` removes the tags of `cmapi` and `cmapi-portal`; blobs stay until the registry is pruned (inferred) | Registry storage |
-| Namespaces `cmapi-imports` and `cmapi-system`, with whatever no receipt covers (step 21's Roles and RoleBindings `cmapi-imports-reader` and `cmapi-imports-renewer`, another cluster's import, the platform's own objects) | Deleting a namespace deletes everything in it, and the rollback deletes only what it recorded creating (#895's second review) | Two namespaces. The next run's step 3 accepts them by their receipts, and steps 6 to 21 apply into them |
+| Namespaces `cmapi-imports` and `cmapi-system`, including other clusters' imports and the platform's own objects | Deleting a namespace deletes everything in it. Rollback removes the `cmapi-imports-reader` and `cmapi-imports-renewer` bindings and Roles individually by receipt | Two namespaces. The next run's step 3 accepts them by their receipts, and steps 6 to 21 apply into them |
 
 **Deleting realm `cmapi` too,** only if the owner asks:
 

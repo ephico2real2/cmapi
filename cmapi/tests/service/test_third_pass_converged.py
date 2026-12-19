@@ -291,7 +291,7 @@ def test_a_reused_clean_tag_must_carry_this_commits_stamp(tmp_path):
     r = subprocess.run(["bash", "deploy/release-crc.sh", "--no-portal"], cwd=repo, env=env, capture_output=True, text=True, timeout=60)
     assert r.returncode != 0 and "not pushed again" not in r.stdout, r.stdout
     assert "stamps" in r.stderr and "0000000000" in r.stderr, r.stderr[-300:]
-    assert "helm upgrade --install" not in (tmp_path / "log").read_text().splitlines()[-1]
+    assert not (tmp_path / "log").read_text().splitlines()[-1].startswith(("helm upgrade ", "helm install "))
     (state / "registry-commit").unlink()
     r = subprocess.run(["bash", "deploy/release-crc.sh", "--no-portal"], cwd=repo, env=env, capture_output=True, text=True, timeout=60)
     assert r.returncode == 0 and "verified" in r.stdout, (r.stdout, r.stderr[-300:])
