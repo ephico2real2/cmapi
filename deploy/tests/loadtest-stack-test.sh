@@ -7,8 +7,8 @@ W=$(mktemp -d)
 export W LOADTEST_STATE=$W/run CMAPI_RECEIPTS=$W/receipts CNPG_MANIFEST=$W/operator
 cleanup() {
   # The fixture owns these exact files. Leave any unexpected entry for diagnosis.
-  rm -f "$W"/{args,out,operator,marker,context,uid,cluster,node,ca,deleted,helm,label,mount,services,repo-created,bot-secret} "$W"/bin/{kubectl,kind,podman,helm,shasum,su,gitea}
-  rm -f "$W/run"/{creation.nonce,kubeconfig,node.id,cluster.uid,kubeconfig.sha256,retired-node.id,images.tsv}
+  rm -f "$W"/{args,out,operator,marker,context,uid,cluster,node,ca,deleted,helm,label,mount,services,repo-created,bot-secret,volumes} "$W"/bin/{kubectl,kind,podman,helm,shasum,su,gitea}
+  rm -f "$W/run"/{creation.nonce,kubeconfig,node.id,cluster.uid,kubeconfig.sha256,retired-node.id,node-volume.name,images.tsv}
   [[ ! -d $W/run ]] || rmdir "$W/run"
   rmdir "$W/bin" "$W"
 }
@@ -20,6 +20,10 @@ export PATH="$W/bin:$PATH"
 digest=$(printf '%064d' 0)
 portal_digest=$(printf '%064d' 1)
 id=$(printf '%064d' 7)
+export NODE_VOLUME
+NODE_VOLUME=$(printf '%064d' 5)
+other_volume=$(printf '%064d' 6)
+printf '%s\n' "$NODE_VOLUME" "$other_volume" >"$W/volumes"
 printf '%s\n' "$id" >"$W/node"
 echo uid-original >"$W/uid"
 echo kind-cmapi-load >"$W/context"
@@ -146,6 +150,7 @@ case "$1" in
  ps) cat "$W/node";;
  inspect)
    if [[ $5 == *'.Id'*Mounts* ]]; then echo "$(cat "$W/node") $(cat "$W/mount")"
+   elif [[ $5 == *'eq .Type "volume"'*'eq .Destination "/var"'* && $6 == "$(cat "$W/node")" ]]; then echo "$NODE_VOLUME"
    elif [[ $5 == *Mounts* && $6 == "$(cat "$W/node")" ]]; then cat "$W/mount"
    else cat "$W/node"; fi;;
  image)
@@ -161,6 +166,12 @@ case "$1" in
  pull|tag) ;;
  save) [[ $# == 4 && $2 == -o ]]; printf '%s\n' "$4" >"$3";;
  rm) echo "$*" >"$W/deleted";;
+ volume)
+   # As Podman does, refuse a volume whose container is still there. Take one exact name and no flag.
+   [[ $# == 3 && $2 == rm && -e $W/deleted ]]
+   grep -Fxq -- "$3" "$W/volumes"
+   left=$(grep -Fxv -- "$3" "$W/volumes" || true)
+   echo "$left" >"$W/volumes";;
  *) exit 12;;
 esac
 STUB
@@ -233,6 +244,9 @@ if grep -rE 'fixture-(pki|token)-marker' "$W/run"; then exit 1; fi
 grep -Eq '^kind create .* --retain( |$)' "$W/args"
 grep -Eq '^podman machine ssh sudo journalctl -k --since @[0-9]+' "$W/args"
 [[ $(cat "$W/run/retired-node.id") == "$id" && $(cat "$W/deleted") == "rm --force --volumes $id" ]]
+# down.sh deletes the volume that the node mounts at /var, and no other (#1148).
+[[ $(cat "$W/volumes") == "$other_volume" && $(cat "$W/run/node-volume.name") == "$NODE_VOLUME" ]]
+echo "$NODE_VOLUME" >>"$W/volumes"
 "$here/down.sh"
 # Model an interrupted up, before retirement, for the ownership mismatch check.
 rm "$W/deleted" "$W/run/retired-node.id"
@@ -242,9 +256,16 @@ echo /run/different >"$W/mount"
 refused "$here/down.sh"
 [[ ! -e $W/deleted ]]
 echo "$mount" >"$W/mount"
+# A name that is not a whole generated one could match another volume: nothing is deleted.
+for name in '' 0005; do
+  refused env NODE_VOLUME="$name" "$here/down.sh"
+  [[ ! -e $W/deleted && $(wc -l <"$W/volumes") -eq 2 ]]
+done
 "$here/down.sh"
 [[ $(cat "$W/deleted") == "rm --force --volumes $id" ]]
-rm "$W/deleted" "$W/run/creation.nonce" "$W/run/retired-node.id"
+[[ $(cat "$W/volumes") == "$other_volume" ]]
+echo "$NODE_VOLUME" >>"$W/volumes"
+rm "$W/deleted" "$W/run/creation.nonce" "$W/run/retired-node.id" "$W/run/node-volume.name"
 rmdir "$W/run"
 refused env WRONG_IMAGE=1 "$here/up.sh"
 grep -Fxq "ERROR: RepoDigests lacks $CMAPI_IMAGE" "$W/out"
@@ -299,8 +320,9 @@ echo changed >>"$W/run/kubeconfig"
 refused env LOADTEST_KUBECONFIG="$W/run/kubeconfig" "$here/kubectl.sh" create namespace changed-config
 ! grep -F 'create namespace changed-config' "$W/args" >/dev/null || exit 1
 refused "$here/down.sh"
-[[ ! -e $W/deleted ]]
+[[ ! -e $W/deleted && $(wc -l <"$W/volumes") -eq 2 ]]
 : >"$W/run/kubeconfig"
 "$here/down.sh"
 [[ $(cat "$W/deleted") == "rm --force --volumes $id" ]]
-echo "PASS: digests, existing cluster, context guards, secret arguments and receipts"
+[[ $(cat "$W/volumes") == "$other_volume" ]]
+echo "PASS: digests, existing cluster, context guards, secret arguments, receipts and the node's volume"

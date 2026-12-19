@@ -19,6 +19,13 @@ else
   owned
   id=$(cat "$STATE/node.id")
 fi
+# kind makes the node's /var with "podman volume create", and "podman rm --volumes" removes anonymous volumes only, so the
+# volume needs its own removal (#1148). Its name is read from this node's own mounts before the node goes.
+volume=$(podman inspect --type container --format \
+  '{{range .Mounts}}{{if and (eq .Type "volume") (eq .Destination "/var")}}{{println .Name}}{{end}}{{end}}' "$id")
+# podman volume rm also takes part of a name, so only a whole generated name will do.
+[[ $volume =~ ^[a-f0-9]{64}$ ]] || die "cannot identify the node's /var volume; nothing deleted"
+publish_receipt "$STATE/node-volume.name" "$volume"
 # Address the verified immutable container even if the name is reused.
 podman rm --force --volumes "$id" >/dev/null
 if [[ -f $STATE/creation.nonce ]]; then
@@ -27,4 +34,7 @@ else
   mv "$STATE/node.id" "$STATE/retired-node.id"
   rm "$LOADTEST_KUBECONFIG"
 fi
-echo "Deleted the receipted cmapi-load node. Run evidence remains in $STATE."
+# No --force: podman then refuses a volume that another container uses.
+podman volume rm "$volume" >/dev/null ||
+  die "the node is deleted but its volume is not. Check what uses it, then run: podman volume rm $volume"
+echo "Deleted the receipted cmapi-load node and its volume. Run evidence remains in $STATE."
