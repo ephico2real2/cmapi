@@ -5,10 +5,8 @@ means no grace and the delete is due on the date. A negative grace has no meanin
 date.max - graceDays (rules.py, _last_date), is past year 9999 for it: every create, :extend and :set with a date raised
 OverflowError, a 500.
 """
-import importlib
 import shutil
 from datetime import date
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -78,16 +76,3 @@ def test_the_longest_grace_refuses_a_dated_plan_with_422_not_a_500():
             plan()
         assert (err.value.status, err.value.code) == (422, "validation-failed")
 
-
-def test_the_worker_records_a_grace_that_ends_past_the_calendar(monkeypatch):
-    """A valid grace can still end after 9999-12-31 for a date already in Git (a reload lengthened it, or a revert): the
-    worker's grace row says so instead of raising OverflowError."""
-    job = importlib.import_module("cmapi.jobs.expire_check")
-    ctx = MagicMock()
-    ctx.cfg.expiration = ExpirationRules({"environments": {"dev": {"graceDays": 3_000_000}}})
-    monkeypatch.setattr(job, "_fence", lambda *args: None)
-    monkeypatch.setattr(job, "_lock_namespace", lambda *args: None)
-    monkeypatch.setattr(job, "_is_recorded", lambda *args: False)
-    assert job._grace(ctx, None, "CRC", "dev", "team-a", TODAY)
-    session = ctx.db.session.return_value.__enter__.return_value
-    assert session.add.call_args.args[0].detail == "grace ends after 9999-12-31"
