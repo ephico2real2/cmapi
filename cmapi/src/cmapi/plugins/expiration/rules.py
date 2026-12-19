@@ -35,6 +35,10 @@ from cmapi.core.configfile import read_config
 from cmapi.core.errors import Problem
 
 
+# The days from 0001-01-01 to 9999-12-31: the longest grace that any date can hold.
+CALENDAR_DAYS = (date.max - date.min).days
+
+
 def utc_today() -> date:
     """Today's UTC date: the one day that the planner, GET /expirations and expire_check count from (#321)."""
     return datetime.now(timezone.utc).date()
@@ -99,14 +103,21 @@ class CheckResult:
 class ExpirationRules:
     def __init__(self, raw: Mapping[str, Any], allowed_environments: set[str] | None = None):
         d = raw.get("defaults") or {}
-        def check_enabled(entry: Mapping[str, Any]) -> None:
+        def check_entry(entry: Mapping[str, Any]) -> None:
             if not isinstance(entry.get("enabled", True), bool):
                 raise ValueError(f"expiration.yaml: enabled is true or false, not {entry['enabled']!r}")
+            # Grace lasts graceDays from the date, the date included (docs/02), so 0 means none and a negative grace has no
+            # meaning. Nor does one longer than the calendar: _last_date's date.max - graceDays overflowed for either, a 500
+            # on every dated create, :extend and :set (#1144). bool is an int in Python, so true is refused by name.
+            grace = entry.get("graceDays", 7)
+            if isinstance(grace, bool) or not isinstance(grace, int) or not 0 <= grace <= CALENDAR_DAYS:
+                raise ValueError(f"expiration.yaml: graceDays is a whole number of days, 0 or more, at most {CALENDAR_DAYS}, "
+                                 f"not {grace!r}")
 
-        check_enabled(d)            # a wrong default stops the start even when no environment inherits it
+        check_entry(d)              # a wrong default stops the start even when no environment inherits it
         def mk(over: Mapping[str, Any]) -> EnvRules:
             v = {**d, **(over or {})}
-            check_enabled(v)
+            check_entry(v)
             return EnvRules(enabled=v.get("enabled", True), allowed_at_create=v.get("allowedAtCreate", True),
                             max_extension_days=v.get("maxExtensionDays", 30),
                             max_lifetime_days=v.get("maxLifetimeDays", 180),
