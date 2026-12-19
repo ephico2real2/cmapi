@@ -83,17 +83,52 @@ def test_the_baseline_grants_thanos_in_openshift_monitoring_alone():
     assert not [r for r in cluster_rules if {"route.openshift.io", "monitoring.coreos.com", "authorization.k8s.io"} & set(r["apiGroups"])]
 
 
+def check_other_grants(docs: list[dict]) -> None:
+    """Only the monitoring grant changed: the reader's ClusterRole keeps each other permission, and the token renewal stays.
+    #1140 cut the ClusterRole to the deployed readers' rules (test_reader_example_1140 holds them equal); these are its
+    permissions, verb by verb (review B4)."""
+    objects = {(d["kind"], d["metadata"].get("namespace"), d["metadata"]["name"]): d
+               for d in docs if d["metadata"].get("namespace") != MONITORING}
+    rbac = "rbac.authorization.k8s.io"
+    expected = {
+        ("", "namespaces resourcequotas limitranges nodes"): "get list watch",
+        ("", "pods persistentvolumeclaims serviceaccounts"): "list",
+        (rbac, "roles clusterroles"): "get list watch",
+        (rbac, "rolebindings clusterrolebindings"): "list watch",
+        ("security.openshift.io", "securitycontextconstraints"): "list watch",
+        ("user.openshift.io", "users groups"): "list watch",
+        ("wgpolicyk8s.io", "policyreports clusterpolicyreports"): "get list watch",
+        ("policies.kyverno.io", "validatingpolicies"): "get list watch",
+    }
+    role = objects["ClusterRole", None, "cmapi-reader"]
+    assert "aggregationRule" not in role
+    assert all(not r.get("resourceNames") for r in role["rules"])
+    assert {(g, res, v) for r in role["rules"] for g in r["apiGroups"] for res in r["resources"] for v in r["verbs"]} == {
+        (g, res, v) for (g, resources), verbs in expected.items() for res in resources.split() for v in verbs.split()}
+    assert objects["ClusterRole", None, "cmapi-token-issuer"]["rules"] == []
+    assert objects["Role", "cmapi-system", "cmapi-reader-renew"]["rules"] == [
+        {"apiGroups": [""], "resources": ["serviceaccounts/token"], "resourceNames": ["cmapi-reader"], "verbs": ["create"]}]
+    for kind, ns, name in [("ClusterRole", None, "cmapi-reader"), ("Role", "cmapi-system", "cmapi-reader-renew")]:
+        binding = objects[kind + "Binding", ns, name]
+        assert binding["roleRef"] == {"apiGroup": rbac, "kind": kind, "name": name}
+        assert binding["subjects"] == READER
+
+
 def test_the_baseline_keeps_every_other_grant():
-    """Only the monitoring grant changed: the reader's ClusterRole keeps each other rule, and the token renewal stays."""
+    check_other_grants(load(BASELINE))
+
+
+@pytest.mark.parametrize("remove", ["watch", "renew"])
+def test_other_grants_catch_lost_permissions(remove):
+    """Review B4: a lost verb or an emptied renewal Role fails the check."""
     docs = load(BASELINE)
-    role = next(d for d in docs if d["kind"] == "ClusterRole" and d["metadata"]["name"] == "cmapi-reader")
-    groups = [g for r in role["rules"] for g in r["apiGroups"]]
-    assert groups == ["", "", "rbac.authorization.k8s.io", "security.openshift.io", "user.openshift.io", "quota.openshift.io",
-                      "redhatcop.redhat.io", "config.openshift.io", "argoproj.io", "wgpolicyk8s.io", "policies.kyverno.io",
-                      "kyverno.io"]
-    names = {(d["kind"], d["metadata"]["name"]) for d in docs}
-    assert {("ClusterRoleBinding", "cmapi-reader"), ("Role", "cmapi-reader-renew"), ("RoleBinding", "cmapi-reader-renew"),
-            ("ClusterRole", "cmapi-token-issuer")} <= names
+    if remove == "watch":
+        role = next(d for d in docs if d["kind"] == "ClusterRole" and d["metadata"]["name"] == "cmapi-reader")
+        next(r for r in role["rules"] if "nodes" in r["resources"])["verbs"].remove("watch")
+    else:
+        next(d for d in docs if d["kind"] == "Role" and d["metadata"]["name"] == "cmapi-reader-renew")["rules"] = []
+    with pytest.raises(AssertionError):
+        check_other_grants(docs)
 
 
 def test_crc_and_the_design_grant_what_the_baseline_grants():
