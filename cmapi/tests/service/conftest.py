@@ -509,7 +509,8 @@ class FakeKube(FakeWrites, KubeClient):
         held = self.objects.get(self._k(kind, namespace, name))
         if uid is not None and held is not None and held.get("metadata", {}).get("uid") != uid:
             # DeleteOptions.preconditions: "If not possible, a 409 Conflict status will be returned."
-            raise KubeError(409, f"delete {kind} {name}", f"Precondition failed: UID in precondition: {uid}")
+            raise KubeError(409, f"delete {kind} {name}", f"Precondition failed: UID in precondition: {uid}, "
+                                                          f"UID in object meta: {held.get('metadata', {}).get('uid')}")
         obj = self.objects.pop(self._k(kind, namespace, name), None)
         gone = [] if obj is None else [(kind, obj)]
         if kind == "Namespace":
@@ -520,7 +521,9 @@ class FakeKube(FakeWrites, KubeClient):
             self._emit(k, "DELETED", o)
 
     def add_unmanaged_namespace(self, name: str):
-        self.objects[self._k("Namespace", None, name)] = {"kind": "Namespace", "metadata": {"name": name, "labels": {}}}
+        # "Every Kubernetes object also has a UID" (kubernetes.io, Object Names and IDs): a delete's plan reads it (#1051).
+        self.objects[self._k("Namespace", None, name)] = {"kind": "Namespace",
+                                                          "metadata": {"name": name, "labels": {}, "uid": str(uuid.uuid4())}}
 
 
 class FakeValidator:

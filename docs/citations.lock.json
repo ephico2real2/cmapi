@@ -621,10 +621,10 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/metadata.py|1434-1434": [
   "            raise Problem.forbidden(f\"{_operator_only_reason((sources or {}).get('environment'))} Keys: {keys}.\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1088-1088": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1115-1115": [
   "            requirement=requirement_to_json(req), requester=plan.requester.record(), requester_sub=plan.requester.sub,"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1219-1219": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1246-1246": [
   "        self.cfg.roles.require(who, \"namespaces:create\" if action == \"create\" else \"namespaces:write\", env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|205-212": [
@@ -637,19 +637,19 @@
   "            raise directory_unavailable(exc) from exc",
   "        return self.with_client_owners(requester, warn=bool(on_behalf_of))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|402-402": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|434-434": [
   "            self.cfg.roles.require(who, permission or (\"namespaces:create\" if action == \"create\" else \"namespaces:write\"), env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|408-408": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|440-440": [
   "        direct = system if system is not None else self.requester_for(who, body.get(\"onBehalfOf\"))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|422-422": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|454-454": [
   "        operator = self.cfg.roles.is_operator(who, env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|796-796": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|828-828": [
   "        self.cfg.roles.require(who, \"namespaces:write\", env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|924-924": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|951-951": [
   "        self.cfg.roles.require(who, permission, env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|163-163": [
@@ -1354,19 +1354,19 @@
  "docs/16-data-model.md|cmapi/src/cmapi/jobs/channel_notify.py|31-31": [
   "        s.add(ApprovalNotificationRow(request_id=row.request_id, channel=ch.name, kind=kind,"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/jobs/expire_check.py|168-168": [
+ "docs/16-data-model.md|cmapi/src/cmapi/jobs/expire_check.py|169-169": [
   "        s.add(ExpirationNoticeRow(cluster_id=cluster_id, namespace=name, expires_at=expires.isoformat(),"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/jobs/expire_check.py|183-183": [
+ "docs/16-data-model.md|cmapi/src/cmapi/jobs/expire_check.py|184-184": [
   "        s.add(ExpirationNoticeRow(cluster_id=cluster_id, namespace=name, expires_at=expires.isoformat(), threshold_days=GRACE,"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/jobs/expire_check.py|214-214": [
+ "docs/16-data-model.md|cmapi/src/cmapi/jobs/expire_check.py|219-219": [
   "            s.add(ExpirationNoticeRow(cluster_id=cluster_id, namespace=name, expires_at=expires.isoformat(),"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/jobs/expire_check.py|255-255": [
+ "docs/16-data-model.md|cmapi/src/cmapi/jobs/expire_check.py|260-260": [
   "    return s.scalar(select(ExpirationNoticeRow.id).where("
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/jobs/expire_check.py|264-264": [
+ "docs/16-data-model.md|cmapi/src/cmapi/jobs/expire_check.py|269-269": [
   "    q = select(ExpirationNoticeRow.namespace, ExpirationNoticeRow.expires_at, ExpirationNoticeRow.threshold_days) \\"
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/plugins/expiration/router.py|103-103": [
@@ -1835,7 +1835,7 @@
   "            raise self._error(r.status_code, f\"/apis/{group_version}\", r.text)",
   "        return True"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|606-606": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|618-618": [
   "    KINDS = (\"Namespace\", \"ResourceQuota\", \"LimitRange\")"
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/nodes.py|114-114": [
@@ -1863,7 +1863,7 @@
   "            return (len(client.list(\"Pod\", namespace=ns)[\"items\"]),",
   "                    len(client.list(\"PersistentVolumeClaim\", namespace=ns)[\"items\"]))"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|611-618": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|643-650": [
   "        # A quota change on an existing namespace reads its live 14-day usage (docs/01, \"Quota changes on existing namespaces\");",
   "        # nothing else does: \"Never queried while creating a namespace or setting its first quota\" (docs/01, Thanos on onboarding).",
   "        usage_view, usage_facts = None, {}",
@@ -1873,7 +1873,7 @@
   "            if old_hard.keys() != hard.keys() or any(qty(old_hard[k]) != qty(hard[k]) for k in hard):",
   "                usage_view, usage_facts = plan_usage(self.usage.namespace(cluster_id, ns), old_hard, hard)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|885-895": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|912-922": [
   "    def _unadopted_counts(self, cluster_id: str, ns: str) -> dict[str, int | None]:",
   "        \"\"\"D2: how many ServiceAccounts and RoleBindings the namespace has, which the adoption leaves unmanaged. A kind that",
   "        cannot be read is null (not known), never 0.\"\"\"",
@@ -2481,10 +2481,10 @@
   "        path = f\"{collection}/{quote(name, safe='')}\"",
   "        r = self._request(\"GET\", path)"
  ],
- "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/clients/kube.py|606-606": [
+ "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/clients/kube.py|618-618": [
   "    KINDS = (\"Namespace\", \"ResourceQuota\", \"LimitRange\")"
  ],
- "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/clients/kube.py|643-649": [
+ "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/clients/kube.py|655-661": [
   "            out = self.client.list(kind)",
   "            return [(self._key(o, kind), self._value(kind, o)) for o in out[\"items\"]], self._resource_version(kind, out)",
   "        values: list[tuple[str, Any]] = []",
@@ -2493,7 +2493,7 @@
   "        while True:",
   "            out = self.client.list(kind, limit=self.chunk, continue_=token)"
  ],
- "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/clients/kube.py|734-734": [
+ "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/clients/kube.py|746-746": [
   "                    for ev in self.client.watch(kind, rv, timeout_seconds=60):"
  ],
  "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/clients/nodes.py|114-114": [
@@ -2531,7 +2531,7 @@
   "            return (len(client.list(\"Pod\", namespace=ns)[\"items\"]),",
   "                    len(client.list(\"PersistentVolumeClaim\", namespace=ns)[\"items\"]))"
  ],
- "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/pipeline.py|885-895": [
+ "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/pipeline.py|912-922": [
   "    def _unadopted_counts(self, cluster_id: str, ns: str) -> dict[str, int | None]:",
   "        \"\"\"D2: how many ServiceAccounts and RoleBindings the namespace has, which the adoption leaves unmanaged. A kind that",
   "        cannot be read is null (not known), never 0.\"\"\"",

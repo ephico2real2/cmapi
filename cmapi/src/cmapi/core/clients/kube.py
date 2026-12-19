@@ -565,6 +565,18 @@ class KubeError(RuntimeError):
     def __init__(self, status: int, path: str, body: str):
         super().__init__(f"{status} on {path}: {body[:300]}")
         self.status, self.path = status, path
+        # A delete whose UID precondition failed: the API server's 409 names the UID it found, and the cut above can drop it
+        # (#1052). Both of Kubernetes' checks write "Precondition failed: UID in precondition: A, UID in object meta: B"
+        # (release-1.31: pkg/registry/core/namespace/storage/storage.go Delete, apiserver/pkg/storage/interfaces.go Check).
+        found = re.search(r"UID in object meta: ([\w-]+)", body) if status == 409 else None
+        self.found_uid: str | None = found.group(1) if found else None
+
+
+def uid_of(obj: Mapping[str, Any] | None) -> str | None:
+    """metadata.uid of an object read from a cluster, or None when there is no object or it holds no usable UID."""
+    meta = (obj or {}).get("metadata")
+    uid = meta.get("uid") if isinstance(meta, Mapping) else None
+    return uid if isinstance(uid, str) and uid else None
 
 
 class ServiceAccountMissing(KubeError):
