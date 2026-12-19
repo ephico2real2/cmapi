@@ -56,7 +56,7 @@ def _confirmed_delete(monkeypatch, *, name: str, on_cluster: bool, confirmed: bo
         deliverer_factory=lambda cluster_id: deliverer(kube),
         pipeline=SimpleNamespace(workload_counts=lambda *a, **kw: (0, 0)))
     job = SimpleNamespace(job_id=1, request_id="delete", payload={}, attempts=1, last_error=None)
-    return SimpleNamespace(row=row, job=job, jobs=jobs, kube=kube, run=lambda: watch.prune(ctx, None, job))
+    return SimpleNamespace(ctx=ctx, row=row, job=job, jobs=jobs, kube=kube, run=lambda: watch.prune(ctx, None, job))
 
 
 def _no_deliverer(kube):
@@ -110,6 +110,75 @@ def test_a_poll_whose_reads_all_succeed_is_not_ended_by_an_old_clock(monkeypatch
     assert case.row.status == "synced"                          # deleted, and a read found it gone
     assert case.kube.get_object("Namespace", None, "payments-dev") is None
     assert "unreachable_since" not in case.job.payload
+
+
+def test_smoke_absence_get_times_out(monkeypatch):
+    """The reader sees no smoke namespace and the deliverer's own read of it fails: that read, not only the factory, is on
+    the clock (review of PR #1169, C4)."""
+    name = "cmapi-smoke-0123456789abcdef-dev"
+    client = _deliverer_that_cannot_read(FakeKube())
+    case = _confirmed_delete(monkeypatch, name=name, on_cluster=False, confirmed=True, deliverer=lambda kube: client)
+    case.run()
+    client.get_object.assert_called_once_with("Namespace", None, name)
+    assert case.row.status == "awaiting_prune"
+    assert "unreachable_since" in case.job.payload
+    _stale_clock(case.job)
+    case.run()
+    assert client.get_object.call_count == 2
+    assert case.row.status == "sync_failed"
+    case.jobs.done.assert_called_once_with(case.job)
+    client.delete.assert_not_called()
+
+
+@pytest.mark.parametrize("first, second", [
+    ("deliverer", "counts"), ("counts", "deliverer"), ("counts", "recovered"),
+])
+def test_smoke_timeout_follows_incomplete_polls(monkeypatch, first, second):
+    """A smoke prune has one clock: a failed workload count and a failed deliverer are the same outage, and only a poll whose
+    every read succeeded ends it (review of PR #1169, finding 1)."""
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(watch, "datetime", Clock)
+    monkeypatch.setattr(watch, "smoke_birth", lambda *args: UID)
+    name = "cmapi-smoke-0123456789abcdef-dev"
+    case = _confirmed_delete(monkeypatch, name=name, on_cluster=True, confirmed=True,
+                             deliverer=lambda kube: Mock(wraps=kube))
+    counts = Mock(side_effect=watch.Problem(503, "cluster-unreachable", "cannot list pods"))
+    case.ctx.pipeline.workload_counts = counts
+    available = case.ctx.deliverer_factory
+
+    def poll(failure):
+        case.ctx.deliverer_factory = _no_deliverer if failure == "deliverer" else available
+        case.run()
+
+    poll(first)
+    assert case.row.status == "awaiting_prune"
+    now += timedelta(seconds=TIMEOUT)
+    if second == "recovered":
+        # The reader still sees it, the deliverer sees no target: no count is needed, and every read succeeded.
+        absent = Mock()
+        absent.get_object.return_value = None
+        case.ctx.deliverer_factory = lambda cid: absent
+        case.run()
+        assert case.row.status == "awaiting_prune"
+        assert counts.call_count == 1
+        absent.delete.assert_not_called()
+        now += timedelta(seconds=1)
+        poll("counts")
+        assert case.row.status == "awaiting_prune"
+        assert counts.call_count == 2
+        now += timedelta(seconds=TIMEOUT)
+        poll("counts")
+    else:
+        poll(second)
+    assert case.row.status == "sync_failed"
+    case.jobs.done.assert_called_once_with(case.job)
+    assert case.kube.get_object("Namespace", None, name) is not None
 
 
 @pytest.mark.parametrize("kind", ["Pod", "PersistentVolumeClaim"])
