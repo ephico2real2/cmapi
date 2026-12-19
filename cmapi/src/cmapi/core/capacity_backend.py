@@ -62,6 +62,14 @@ def read_snapshot_quotas(st: ClusterState) -> QuotaRead:
     return _read_cached_quotas(cache, ledger)
 
 
+def uncounted_detail(count: int) -> str:
+    """Why the commitment is not known while `count` quotas cannot be counted (LedgerTotals.uncounted, #1175). A quota whose
+    CPU or memory cmapi cannot read counts at the namespace's live requests, and these have none that cmapi can read: no
+    headroom is shown, ranked or approved over a guess."""
+    return (f"{count} managed ResourceQuota(s) set a CPU or memory hard value that cmapi cannot read and have no readable "
+            "status.used for it: they count at the namespace's live requests once cmapi can read them")
+
+
 def _read_cached_quotas(cache: WatchCache, ledger: CapacityLedger | None) -> QuotaRead:
     stale, last = cache.kind_stale("ResourceQuota")
     status, error = cache.kind_error("ResourceQuota")
@@ -77,11 +85,7 @@ def _read_cached_quotas(cache: WatchCache, ledger: CapacityLedger | None) -> Quo
         return QuotaRead("loading", "the cluster's quota ledger has not started", last, None)
     totals = ledger.totals()
     if totals.uncounted:
-        # A quota whose CPU or memory cmapi cannot read counts at the namespace's live requests, and the quota controller has
-        # not reported them yet (#1175): the commitment is not known until it does, so no headroom is shown over a guess.
-        return QuotaRead("loading", f"{totals.uncounted} managed ResourceQuota(s) set a CPU or memory quantity that cmapi "
-                                    "cannot read and report no status.used yet: they count at the namespace's live requests "
-                                    "once Kubernetes reports them", last, None)
+        return QuotaRead("loading", uncounted_detail(totals.uncounted), last, None)
     if stale:
         return QuotaRead("stale", f"the ResourceQuota watch is stale: no good read for over {cache.RELIST_SECONDS}s", last,
                          totals)
@@ -185,6 +189,11 @@ class SimulatedCapacity:
         rows = [r for r in self._holds(cluster_id, session, exclude, exclude_placement)
                 if namespace is None or r.namespace != namespace]
         totals, live = read.ledger.snapshot({r.namespace for r in rows if r.namespace})
+        if totals.uncounted:
+            # These totals are the ones summed below, read after `read_quotas` looked: a watch event in between can leave a
+            # quota uncounted, and the sum would then show headroom that is not there (review of PR #1177, F1).
+            return CapacityResult("unknown", False, None, {"reason": uncounted_detail(totals.uncounted), "source": basis,
+                                                           "clusterId": cluster_id})
         reserved = held(rows, live)
         env = self.settings.for_cluster(environment, st.policy.placement if st.policy else None)
         deltas = {"cpu": Decimal(str(cpu_delta)), "memory": Decimal(str(memory_delta))}

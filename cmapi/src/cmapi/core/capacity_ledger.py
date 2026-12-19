@@ -14,9 +14,10 @@ The rules (docs/16, "For each resource, the namespace-wide hard value is the sma
   bound among its unscoped quotas, never their sum. Its use (`status.used`) is the binding quota's.
 - A scoped quota (`spec.scopes` or `spec.scopeSelector`) bounds only the pods its scope selects, not the namespace: it is left
   out of the totals and counted in `scoped_quotas`.
-- A quota whose every hard name of a resource cmapi cannot read counts that resource at the namespace's live requests, its
-  `status.used` (docs/02, "Accuracy controls"; #1175). Until the quota reports a use, it is counted in `uncounted`, and the
-  cluster's commitment is not known: never more headroom than exists.
+- An unscoped quota whose every hard name of a resource cmapi cannot read counts that resource at the namespace's live
+  requests, its `status.used` (docs/02, "Accuracy controls"; #1175). While it has no use that cmapi can read, it is counted
+  in `uncounted`, and the cluster's commitment is not known: never more headroom than exists. Each reader that sums the
+  totals checks `uncounted` on the totals it sums, never on an earlier read.
 
 `recount` computes the same totals from the quotas in one pass; the ledger's property test holds the incremental totals to it.
 """
@@ -36,6 +37,11 @@ MANAGED = "cmapi.net/managed"
 
 
 NANO = 9                                    # qty() is exact to 1e-9 of the unit, so nano-units are exact integers
+# The largest live requests that stand in for a hard value cmapi cannot read (review of PR #1177, F3). Kubernetes documents
+# it as the largest quantity: "no quantity may represent a number greater than 2^63-1 in magnitude" (apimachinery v1.34,
+# pkg/api/resource/quantity.go). Its parser caps only a binary-suffix quantity there, so a larger decimal one can arrive:
+# 1e400 cores then failed GET /api/v1/capacity where a float is taken, and 1e5000 where the total is written out.
+LARGEST_LIVE = Decimal(2**63 - 1)
 
 
 def _quantity(value: Any, *, nano: bool = True) -> Decimal | None:
@@ -79,9 +85,15 @@ class QuotaFacts:
     scoped: bool
     list_usage: float                         # the largest used/hard of LIST_KEYS, over the keys that cmapi can read
     list_unread: tuple[str, ...]              # the keys of LIST_KEYS, and the cpu and memory aliases, that cmapi cannot read
-    bounds: tuple[Bound | None, Bound | None]     # cpu, memory; None when the quota bounds neither name of the resource
-    at_requests: tuple[str, ...] = ()             # the resources counted at the live requests: cmapi reads no hard name of them
-    uncounted: bool = False                       # one of those has no live requests yet, so the quota cannot be counted
+    bounds: tuple[Bound | None, Bound | None]     # cpu, memory; None when the quota bounds neither name, or is `waiting`
+    # Of an unscoped quota, the resources that it names and cmapi reads no hard name of:
+    at_requests: tuple[str, ...] = ()             # those counted at the namespace's live requests
+    waiting: tuple[str, ...] = ()                 # those with no live requests that cmapi can read: not counted yet
+
+    @property
+    def uncounted(self) -> bool:
+        """Whether the quota cannot be counted yet: the commitment of its cluster is then not known."""
+        return bool(self.waiting)
 
 
 def is_scoped(spec: Mapping[str, Any]) -> bool:
@@ -98,23 +110,30 @@ def _live_requests(used: Mapping[str, Decimal | None], keys: Iterable[str]) -> i
     return None
 
 
-def _bound(hard: Mapping[str, Decimal | None], used: Mapping[str, Decimal | None], resource: str) -> Bound | None:
-    """What the quota bounds of `resource`. `hard` holds each name that the quota sets, None for one cmapi cannot read."""
+def _bound(hard: Mapping[str, Decimal | None], used: Mapping[str, Decimal | None],
+           resource: str) -> tuple[Bound | None, bool]:
+    """What the quota bounds of `resource`, and whether cmapi reads no hard name of it. `hard` holds each name that the quota
+    sets, None for one cmapi cannot read. (None, True): no hard name and no live requests that cmapi can read."""
     names = [k for k in REQUEST_KEYS[resource] if k in hard]
     if not names:
-        return None
+        return None, False
     readable = [(int(b.scaleb(NANO)), k) for k in names if (b := hard[k]) is not None]
     if not readable:
-        # docs/02: "a quota cmapi cannot parse counts at the namespace's live requests". None until the quota reports them.
-        live = _live_requests(used, REQUEST_KEYS[resource])
-        return Bound(live, live) if live is not None else None
+        # docs/02: "a quota cmapi cannot parse counts at the namespace's live requests". Both names report the same sum of
+        # pod requests; where they differ, the larger counts, so a name whose report lags hides nothing (F7).
+        reported = [u for k in REQUEST_KEYS[resource] if (u := used.get(k)) is not None and u <= LARGEST_LIVE]
+        if not reported:
+            return None, True
+        live = int(max(reported).scaleb(NANO))
+        return Bound(live, live), True
     # A readable name binds even beside an unreadable one: Kubernetes enforces both, so the namespace commits no more than it.
     value, key = min(readable, key=lambda bk: bk[0])
     # The binding name's use; the other name stands in while the first is absent.
-    return Bound(value, _live_requests(used, (key, *REQUEST_KEYS[resource])))
+    return Bound(value, _live_requests(used, (key, *REQUEST_KEYS[resource]))), False
 
 
-def _list_usage(hard: Mapping[str, Decimal | None], used: Mapping[str, Decimal | None]) -> tuple[float, tuple[str, ...]]:
+def _list_usage(hard: Mapping[str, Decimal | None], used: Mapping[str, Decimal | None], *,
+                scoped: bool) -> tuple[float, tuple[str, ...]]:
     """The list's use, and the keys it could not read. The list uses the three literal keys, even when a CPU or memory alias
     binds the ledger more tightly; an alias that cmapi cannot read is named all the same.
 
@@ -138,7 +157,9 @@ def _list_usage(hard: Mapping[str, Decimal | None], used: Mapping[str, Decimal |
         else:
             unread.append(k)
     # The aliases are not shown on the list, but capacity counts them, so one that cmapi cannot read is named too (#1175).
-    unread += [k for k in ("cpu", "memory") if (k in hard and hard[k] is None) or (k in used and used[k] is None)]
+    # Capacity leaves a scoped quota out, so its aliases are not named: its row is as it was (review of PR #1177, F5).
+    if not scoped:
+        unread += [k for k in ("cpu", "memory") if (k in hard and hard[k] is None) or (k in used and used[k] is None)]
     return usage, tuple(unread)
 
 
@@ -152,14 +173,21 @@ def quota_facts(obj: Mapping[str, Any]) -> QuotaFacts | None:
     keys = ("requests.cpu", "cpu", "requests.memory", "memory", "pods")
     parsed_hard = {k: _quantity(hard[k], nano=k != "pods") for k in keys if k in hard}
     parsed_used = {k: _quantity(used[k], nano=k != "pods") for k in keys if k in used}
-    bounds = tuple(_bound(parsed_hard, parsed_used, r) for r in RESOURCES)
-    # The resources that the quota names and whose every hard name cmapi cannot read: counted at the live requests.
-    at_requests = tuple(r for r in RESOURCES
-                        if (named := [k for k in REQUEST_KEYS[r] if k in parsed_hard])
-                        and all(parsed_hard[k] is None for k in named))
-    uncounted = any(bounds[RESOURCES.index(r)] is None for r in at_requests)
-    return QuotaFacts(str(meta.get("namespace") or ""), is_scoped(spec), *_list_usage(parsed_hard, parsed_used),
-                      bounds, at_requests, uncounted)
+    scoped = is_scoped(spec)
+    bounds: list[Bound | None] = []
+    at_requests: list[str] = []
+    waiting: list[str] = []
+    for resource in RESOURCES:
+        bound, no_hard = _bound(parsed_hard, parsed_used, resource)
+        bounds.append(bound)
+        if scoped or not no_hard:               # a scoped quota is left out of the totals: it counts and waits for nothing
+            continue
+        if bound is None:
+            waiting.append(resource)
+        else:
+            at_requests.append(resource)
+    return QuotaFacts(str(meta.get("namespace") or ""), scoped, *_list_usage(parsed_hard, parsed_used, scoped=scoped),
+                      (bounds[0], bounds[1]), tuple(at_requests), tuple(waiting))
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,7 +220,8 @@ class LedgerTotals:
     used_missing: dict[str, int]                  # resource -> namespaces whose binding quota reports no use: `used` is partial
     namespaces: int                               # namespaces with an unscoped managed quota
     scoped_quotas: int                            # managed quotas left out because they are scoped
-    uncounted: int = 0                            # unscoped managed quotas that cannot be counted yet: committed is not known
+    uncounted: int = 0                            # unscoped managed quotas that cannot be counted yet: while it is not 0,
+    #                                               `committed` is not the cluster's commitment, and no reader may sum it
 
     def quota_used(self, resource: str) -> Decimal | None:
         """The use within the managed quotas, or None when any binding quota has not reported its use: never a partial sum."""
@@ -268,7 +297,7 @@ class CapacityLedger:
             self._put(key, facts)
             if facts is not None:
                 return {**value, "_listUsage": facts.list_usage, "_listUnread": facts.list_unread,
-                        "_atRequests": facts.at_requests}
+                        "_atRequests": facts.at_requests, "_waiting": facts.waiting}
         return value
 
     def dropped(self, kind: str, key: str) -> None:

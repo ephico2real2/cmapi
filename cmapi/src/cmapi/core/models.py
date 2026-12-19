@@ -769,11 +769,12 @@ class NamespaceList(Api):
 class QuotaRowProblem(Api):
     code: str = Field(description="`quantity-unreadable`: cmapi cannot read a quantity of requests.cpu, requests.memory, pods, "
                                   "cpu or memory of the ResourceQuota that `detail` names, or its used over hard is out of "
-                                  "range, so `used` leaves that key out. When cmapi reads no hard value of CPU or memory, "
-                                  "capacity counts that resource at the namespace's live requests (`status.used`), and "
-                                  "`detail` says so. `tier-unknown`, `tier-not-offered` or `environment-not-served`: the "
-                                  "catalog cannot resolve the namespace's live tier label in this cluster's environment. A "
-                                  "change of the namespace checks the tier that Git holds", examples=["tier-unknown"])
+                                  "range, so `used` leaves that key out. When cmapi reads no hard value of CPU or memory of "
+                                  "an unscoped quota, `detail` names the resources that capacity counts at the namespace's "
+                                  "live requests (`status.used`), and those it cannot count yet. `tier-unknown`, "
+                                  "`tier-not-offered` or `environment-not-served`: the catalog cannot resolve the namespace's "
+                                  "live tier label in this cluster's environment. A change of the namespace checks the tier "
+                                  "that Git holds", examples=["tier-unknown"])
     detail: str = Field(description="What, in a sentence", examples=["No tier named retired"])
 
 
@@ -1452,14 +1453,14 @@ class CapacityCluster(Api):
     writes: bool = Field(description="clusters.yaml `writes`: a read-only cluster takes no placement and is left out of its "
                                      "group", examples=[True])
     state: CapacityState = Field(description="What can be said of its figures: `ok`; `loading` (the quotas, or the nodes of a "
-                                             "cluster sized by them, are being listed; or a managed quota whose CPU or memory "
-                                             "cmapi cannot read has no `status.used` yet, so its namespace's live requests are "
-                                             "not known); `not-imported` (clusters.yaml names the "
-                                             "cluster and no import Secret does: nothing was tried); `unreachable` (the import is "
-                                             "not connected: the detail names its status of GET /clusters); `forbidden` "
-                                             "(cmapi-reader may not list ResourceQuotas); `stale` (no good read for 30 minutes: "
-                                             "the figures are the last ones read); `no-size` (no `simulatedCapacity`, and the "
-                                             "nodes' allocatable is not known)", examples=["ok"])
+                                             "cluster sized by them, are being listed; or an unscoped managed quota whose "
+                                             "CPU or memory hard value cmapi cannot read has no `status.used` that cmapi can "
+                                             "read for it, so its namespace's live requests are not known); `not-imported` "
+                                             "(clusters.yaml names the cluster and no import Secret does: nothing was tried); "
+                                             "`unreachable` (the import is not connected: the detail names its status of GET "
+                                             "/clusters); `forbidden` (cmapi-reader may not list ResourceQuotas); `stale` (no "
+                                             "good read for 30 minutes: the figures are the last ones read); `no-size` (no "
+                                             "`simulatedCapacity`, and the nodes' allocatable is not known)", examples=["ok"])
     state_detail: str | None = Field(description="Why, in words; null when the state is ok", examples=[None])
     as_of: datetime | None = Field(description="The last good read of the figures, to the minute. For `unreachable` and "
                                                "`not-imported`, the minute the registry observed the current import status, "

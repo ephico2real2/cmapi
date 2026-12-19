@@ -108,14 +108,18 @@ def _tier_outdated(c: AppContext, env: str | None, tier: str | None, tier_hash: 
         return False, {"code": exc.code, "detail": exc.detail}
 
 
-def _unread_problem(quota: str, keys: tuple[str, ...], at_requests: tuple[str, ...]) -> dict[str, str]:
+def _unread_problem(quota: str, keys: tuple[str, ...], at_requests: tuple[str, ...],
+                    waiting: tuple[str, ...]) -> dict[str, str]:
     """The problem of a quota whose quantities of `keys` cmapi cannot read (#1159): capacity_ledger.py, _list_usage. It names
     the quota, as a namespace can hold several and the row shows one (review of PR #1172, F3). `at_requests`: the resources
-    that capacity counts at the namespace's live requests instead, as docs/02 says, "with a warning" (#1175)."""
+    that capacity counts at the namespace's live requests instead, as docs/02 says, "with a warning" (#1175). `waiting`:
+    those it cannot count yet, for want of live requests that it can read (QuotaFacts)."""
     detail = (f"cmapi cannot read {', '.join(keys)} of ResourceQuota {quota}: a quantity does not parse, or used over hard is "
               "out of range. `used` leaves it out")
     if at_requests:
         detail += f". Capacity counts its {' and '.join(at_requests)} at the namespace's live requests (status.used)"
+    if waiting:
+        detail += f". Capacity is unknown until status.used is readable for {' and '.join(waiting)}"
     return {"code": "quantity-unreadable", "detail": detail}
 
 
@@ -139,14 +143,15 @@ def quota_rows(c: AppContext, who: Identity) -> list[dict[str, Any]]:
         # The row shows one managed quota of its namespace, the last that the cache holds; it names every one that cmapi
         # cannot read, so a second quota never hides it (review of PR #1172, F3).
         quotas: dict[str, dict[str, Any]] = {}
-        unread: dict[str, list[tuple[str, tuple[str, ...], tuple[str, ...]]]] = {}       # name, keys, at_requests
+        unread: dict[str, list[tuple[str, tuple[str, ...], tuple[str, ...], tuple[str, ...]]]] = {}   # _unread_problem's
         for q in cache.all("ResourceQuota"):
             meta = q["metadata"]
             if (meta.get("labels") or {}).get("cmapi.net/managed") != "true":
                 continue
             quotas[meta["namespace"]] = q
             if q.get("_listUnread"):
-                unread.setdefault(meta["namespace"], []).append((meta["name"], q["_listUnread"], q.get("_atRequests", ())))
+                unread.setdefault(meta["namespace"], []).append((meta["name"], q["_listUnread"], q.get("_atRequests", ()),
+                                                                 q.get("_waiting", ())))
         for ns in cache.all("Namespace"):
             m = ns["metadata"]
             labels, ann = m.get("labels") or {}, m.get("annotations") or {}
