@@ -35,6 +35,10 @@ from cmapi.core.configfile import read_config
 from cmapi.core.errors import Problem
 
 
+# The days from 0001-01-01 to 9999-12-31: the longest grace that any date can hold.
+CALENDAR_DAYS = (date.max - date.min).days
+
+
 def utc_today() -> date:
     """Today's UTC date: the one day that the planner, GET /expirations and expire_check count from (#321)."""
     return datetime.now(timezone.utc).date()
@@ -103,11 +107,12 @@ class ExpirationRules:
             if not isinstance(entry.get("enabled", True), bool):
                 raise ValueError(f"expiration.yaml: enabled is true or false, not {entry['enabled']!r}")
             # Grace lasts graceDays from the date, the date included (docs/02), so 0 means none and a negative grace has no
-            # meaning; _last_date's date.max - graceDays overflowed for one, a 500 on every dated create, :extend and :set
-            # (#1144). bool is an int in Python, so true is refused by name.
+            # meaning. Nor does one longer than the calendar: _last_date's date.max - graceDays overflowed for either, a 500
+            # on every dated create, :extend and :set (#1144). bool is an int in Python, so true is refused by name.
             grace = entry.get("graceDays", 7)
-            if isinstance(grace, bool) or not isinstance(grace, int) or grace < 0:
-                raise ValueError(f"expiration.yaml: graceDays is a whole number of days, 0 or more, not {grace!r}")
+            if isinstance(grace, bool) or not isinstance(grace, int) or not 0 <= grace <= CALENDAR_DAYS:
+                raise ValueError(f"expiration.yaml: graceDays is a whole number of days, 0 or more, at most {CALENDAR_DAYS}, "
+                                 f"not {grace!r}")
 
         check_entry(d)              # a wrong default stops the start even when no environment inherits it
         def mk(over: Mapping[str, Any]) -> EnvRules:

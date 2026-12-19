@@ -180,8 +180,12 @@ def _grace(ctx: AppContext, lease: Any, cluster_id: str, env: str, name: str, ex
         _lock_namespace(s, cluster_id, name)
         if _is_recorded(s, cluster_id, name, expires, GRACE):
             return True
+        # A date already in Git can have a grace that ends after 9999-12-31, where date arithmetic overflows (#1144).
+        detail = "grace ends after 9999-12-31"
+        if grace_days <= (date.max - expires).days:
+            detail = f"grace ends on {(expires + timedelta(days=grace_days)).isoformat()}"
         s.add(ExpirationNoticeRow(cluster_id=cluster_id, namespace=name, expires_at=expires.isoformat(), threshold_days=GRACE,
-                                  detail=f"grace ends on {(expires + timedelta(days=grace_days)).isoformat()}"))
+                                  detail=detail))
     EXPIRY_ACTIONS.labels("grace", env).inc()
     log.info("expiry_grace", cluster_id=cluster_id, namespace=name, expires_at=expires.isoformat())
     return True
