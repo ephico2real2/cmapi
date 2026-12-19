@@ -139,7 +139,8 @@ def _check_cluster(ctx: AppContext, lease: Any, notifier: EmailNotifier | None, 
         guard_facts = {k: facts[k] for k in GUARD_FACTS}
         if name in extended:                      # the policy guard reads hours; the reference check counts whole days
             guard_facts["lastExtensionHoursAgo"] = int((utcnow() - extended[name]).total_seconds() // 3600)
-        act(name, "delete", _open_delete, ctx, lease, cluster_id, env, name, dated[name][1], guard_facts)
+        meta, expires = dated[name]
+        act(name, "delete", _open_delete, ctx, lease, cluster_id, env, name, expires, guard_facts, meta.get("uid"))
     for name, guard in result.held:
         EXPIRY_ACTIONS.labels("delete_held", env).inc()
         log.info("expiry_delete_held", cluster_id=cluster_id, namespace=name, guard=guard, expires_at=dated[name][1].isoformat())
@@ -192,12 +193,16 @@ def _grace(ctx: AppContext, lease: Any, cluster_id: str, env: str, name: str, ex
 
 
 def _open_delete(ctx: AppContext, lease: Any, cluster_id: str, env: str, name: str, expires: date,
-                 guard_facts: Mapping[str, Any]) -> bool:
+                 guard_facts: Mapping[str, Any], scanned_uid: str | None) -> bool:
     """The normal delete request, through the pipeline. A refusal (another request holds the namespace, it is protected, its
     date moved, Git or the cluster cannot be read) holds the delete until the next run, as a failed guard does."""
     grace_days = ctx.cfg.expiration.rules(env).grace_days
     try:
         plan = ctx.pipeline.plan_expiry_delete(cluster_id, name, expires_at=expires, facts=guard_facts)
+        if plan.facts["namespaceUid"] != scanned_uid:
+            # The scan judged one namespace (its dates, its notices); the plan would delete the one there now (#1051).
+            raise Problem(412, "precondition-failed", f"{name} is not the namespace the expiry check read: it was deleted "
+                                                      "and made again since. The next check reads it again")
         with ctx.db.session() as s:
             _fence(s, lease)
             _lock_namespace(s, cluster_id, name)

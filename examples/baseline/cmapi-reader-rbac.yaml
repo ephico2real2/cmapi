@@ -20,44 +20,46 @@ rules: []
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata: {name: cmapi-reader}
+# What the built code reads, and nothing more (#1140). The example and both deployed readers
+# (deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml, deploy/kind-import/reader.yaml) grant the same effective
+# ClusterRole permissions; docs/24-cluster-onboarding.md, section 2, names the code that calls each rule.
+# Argo CD Applications are not here. Before upgrading an Argo CD site, install the reader Role and RoleBinding in the
+# configured Argo CD namespace, as docs/24 section 2 ("Grants for enabled features") describes; the shipped one is
+# deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml. The reader gets the configured Application by name
+# (the root one, or each namespace's under a per-namespace template); the per-namespace sync view also lists them.
 rules:
   - apiGroups: [""]
-    resources: [namespaces, nodes, resourcequotas, limitranges, serviceaccounts]
+    resources: [namespaces, resourcequotas, limitranges]
+    verbs: [get, list, watch]
+  - apiGroups: [""]                      # allocatable, zones and readiness, watched for the Capacity tab (#302, core/clients/nodes.py)
+    resources: [nodes]
     verbs: [get, list, watch]
   - apiGroups: [""]                      # counted for the delete thresholds (pods > 20, pvcs > 10)
     resources: [pods, persistentvolumeclaims]
     verbs: [list]
+  - apiGroups: [""]                      # counted for the adoption plan's "not adopted" (D2, Pipeline._unadopted_counts, #748)
+    resources: [serviceaccounts]
+    verbs: [list]
+  - apiGroups: [rbac.authorization.k8s.io] # the role a ServiceAccount grant binds, read before it is planned (story #23,
+    resources: [roles, clusterroles]     # core/access_plan.py): get only, by name
+    verbs: [get]
+  # The count of RoleBindings of the adoption plan (#748), and the access cache of the live RBAC and identity reads (story #15,
+  # core/clients/access.py). List and watch.
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [roles, rolebindings, clusterroles, clusterrolebindings]
-    verbs: [get, list, watch]
-  - apiGroups: [security.openshift.io]
+    verbs: [list, watch]
+  - apiGroups: [security.openshift.io]   # the SCCs of GET .../sccs and of a user's grants (story #15); OpenShift only
     resources: [securitycontextconstraints]
-    verbs: [get, list, watch]
-  - apiGroups: [user.openshift.io]
-    resources: [users, groups, identities]
-    verbs: [get, list, watch]
-  - apiGroups: [quota.openshift.io]
-    resources: [clusterresourcequotas]
-    verbs: [get, list, watch]
-  - apiGroups: [redhatcop.redhat.io]
-    resources: [groupsyncs, namespaceconfigs, groupconfigs]
-    verbs: [get, list]
-  - apiGroups: [config.openshift.io]
-    resources: [oauths]
-    resourceNames: [cluster]
-    verbs: [get]
-  - apiGroups: [argoproj.io]
-    resources: [applications]
-    verbs: [get, list, watch]
-  - apiGroups: [wgpolicyk8s.io]          # Kyverno policy reports, for the Policies tab
+    verbs: [list, watch]
+  - apiGroups: [user.openshift.io]       # the users and groups of the identity reads (story #15); OpenShift only
+    resources: [users, groups]
+    verbs: [list, watch]
+  - apiGroups: [wgpolicyk8s.io]          # Kyverno's policy reports, watched for the Policies tab (#302, core/clients/policyreports.py)
     resources: [policyreports, clusterpolicyreports]
     verbs: [get, list, watch]
-  - apiGroups: [policies.kyverno.io]      # CEL policy kinds: readiness and bundle tag
-    resources: [validatingpolicies, mutatingpolicies, generatingpolicies, deletingpolicies, imagevalidatingpolicies]
+  - apiGroups: [policies.kyverno.io]     # the bundle on the cluster: each policy's digest, actions and readiness (#302)
+    resources: [validatingpolicies]
     verbs: [get, list, watch]
-  - apiGroups: [kyverno.io]               # legacy ClusterPolicy family, counted separately
-    resources: [clusterpolicies, policies]
-    verbs: [get, list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

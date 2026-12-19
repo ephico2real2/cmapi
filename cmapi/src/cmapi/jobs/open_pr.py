@@ -66,7 +66,7 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
     """A :revert on a sync_failed request: a new request that restores the folder as it was before the plan."""
     from cmapi.core.identity.checks import Requester, initiator_facts, with_initiator
     from cmapi.core.identity.claims import Identity
-    from cmapi.core.pipeline import Plan, CapacityResult, created_day, metadata_of, namespace_doc, utc_today
+    from cmapi.core.pipeline import Plan, CapacityResult, metadata_of, namespace_doc
     from cmapi.core.access_plan import ACCESS_PLUGINS, restored_access_facts
 
     repo, jobs = RequestRepo(s), JobRepo(s)
@@ -146,13 +146,8 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
         facts["warnings"] = [f.message for f in findings]
     else:
         # The delete of what a create wrote, judged as Pipeline._plan_delete judges one: Git's protection labels (a protected
-        # namespace is refused), the namespace's age on the cluster and its workloads.
-        try:
-            created = created_day(ctx.pipeline.registry.cache(row.cluster_id).namespace(row.namespace))
-        except Problem:
-            created = None
-        pods, pvcs = ctx.pipeline.workload_counts(row.cluster_id, row.namespace)
-        facts.update(pods=pods, pvcs=pvcs, namespaceAgeDays=(utc_today() - created).days if created else 0,
+        # namespace is refused), and the live namespace's age, workloads and UID.
+        facts.update(ctx.pipeline.delete_facts(row.cluster_id, row.namespace)[1],
                      protected=ctx.cfg.approvals.is_protected(labels))
     # In this job's transaction, which holds the request's row lock (repo.move): a second pooled session would need a spare
     # connection while it holds that lock (#696).
