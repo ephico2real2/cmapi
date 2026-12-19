@@ -35,6 +35,8 @@ exit 0
 
 
 RUN_START = "2026-11-18T16:34:15Z"
+CHECK_TOKEN = "oc get secret cmapi-reader-token -n cmapi-system"
+DELETE_TOKEN = "oc delete secret cmapi-reader-token -n cmapi-system"
 PREFLIGHT = RUN_START + " request headroom 3250 Mi, this step needs 768 Mi, leaving 2482 Mi; the stop line is 2048 Mi\nnote    : namespace cmapi-system exists: it is cmapi's only if an earlier step of this run made it"
 
 
@@ -121,6 +123,8 @@ def run_blocks(doc, steps, only=None, watch_delay="", failing=""):
                     continue
                 r2, sc, after2, st = go(n, fail=key)
                 stopped_right(f"{key[:60]} failing", n, r2, sc, after2, st, fail=key)
+                if n == 23 and DELETE_TOKEN in r2.stdout:
+                    out.append("step 23 suggested deleting the legacy Secret after a failure")
                 if n == 20 and key.startswith("oc wait job/") and "oc logs job/cmapi-realm-sync -n cmapi" not in sc:
                     out.append("a realm sync that failed lost its log")
             for bad in wrong.get(n, ()):
@@ -131,6 +135,10 @@ def run_blocks(doc, steps, only=None, watch_delay="", failing=""):
                 r2, sc, after2, st = go(n, STUB_LISTED="namespace/cmapi-system")
                 stopped_right("something listed", n, r2, sc, after2, st)
             if n == 23:
+                if any("cmapi-reader-token" in c for c in step_calls):
+                    out.append("step 23 ran a command against the legacy Secret")
+                if not 0 <= r.stdout.find(CHECK_TOKEN) < r.stdout.find(DELETE_TOKEN):
+                    out.append("step 23 did not print the legacy Secret check and manual delete in order")
                 # The proof was given step 2's first time, and nothing else (#425). With no record of step 2, the step stops.
                 if go.since != [RUN_START]:
                     out.append(f"step 23 gives the proof CMAPI_PROOF_SINCE {go.since}, not step 2's first time {RUN_START}")
@@ -556,10 +564,7 @@ def problems(doc, only=None):
     steps = steps_of(doc)
     need(sorted(steps) == list(range(1, 26)), f"the steps are 1 to 25 in order: {sorted(steps)}")
     run = "\n".join(steps.values())
-    delete_legacy = "oc delete secret cmapi-reader-token -n cmapi-system --ignore-not-found"
-    proof = steps.get(23, "")
-    need(run.count(delete_legacy) == 1 and 0 <= proof.find("deploy/crc-proof.sh") < proof.find(delete_legacy),
-         "legacy credential retired before proof of reader adoption")
+    need(run.count("cmapi-reader-token") == steps.get(23, "").count("cmapi-reader-token"), "legacy Secret outside step 23")
     # Ruling 13: every apply under one field manager. Lines are joined at a trailing backslash first.
     lines = re.sub(r"\\\n\s*", " ", run).splitlines()
     applies = [piece for line in lines for piece in re.split(r"&&|;", line) if re.search(r"\boc apply\b", piece)]
@@ -678,6 +683,8 @@ MUTANTS = {
     # #1153: steps 18 and 20 delete only by receipt, and a record that comes after its apply records nothing.
     "step 18's import deleted by name": ("deploy/kind-import/receipts.sh delete crc KeycloakRealmImport/keycloak/cmapi", "oc delete keycloakrealmimport cmapi -n keycloak"),
     "step 20's Job deleted by name": ("deploy/kind-import/receipts.sh delete crc Job/cmapi/cmapi-realm-sync", "oc delete job cmapi-realm-sync -n cmapi --ignore-not-found"),
+    "step 23 executes the manual delete": ('); stopped $? 23', '  ' + DELETE_TOKEN + '\n); stopped $? 23'),
+    "step 23 omits the check": (CHECK_TOKEN, "see the old Secret"),
     "the realm's import recorded after its apply": ('  deploy/kind-import/apply-in-order.sh --record crc "$I" cmapi-wave1 oc\n  oc apply --server-side --field-manager=cmapi-wave1 -f "$I"\n', '  oc apply --server-side --field-manager=cmapi-wave1 -f "$I"\n  deploy/kind-import/apply-in-order.sh --record crc "$I" cmapi-wave1 oc\n'),
     "TLS off": ('  deploy/crc-trust.sh --check\n', '  curl -k x\n  deploy/crc-trust.sh --check\n'),
     "the issuer check skipped": ("deploy/secrets.sh --issuer https://keycloak.apps-crc.testing/realms/cmapi --ca-file \"$CMAPI_CRC_CA\"", "deploy/secrets.sh --no-issuer-check"),

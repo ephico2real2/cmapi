@@ -14,6 +14,11 @@
 # A sha-<commit> tag is immutable: pushing a different image under an existing tag is refused.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+oc_() { oc "$@"; }
+# shellcheck source=SCRIPTDIR/kind-import/receipts.sh
+source deploy/kind-import/receipts.sh
+# deploy/release-chart.py reads the chart's YAML with PyYAML. Stop before the first write when python3 has none.
+python3 -c 'import yaml' 2>/dev/null || { echo "ERROR: python3 has no PyYAML (python3 -m pip install pyyaml): nothing done" >&2; exit 1; }
 
 REGISTRY="${REGISTRY:-default-route-openshift-image-registry.apps-crc.testing}"
 INTERNAL_REGISTRY="${INTERNAL_REGISTRY:-image-registry.openshift-image-registry.svc:5000}"
@@ -73,8 +78,10 @@ if [ "$DEPLOY_ONLY" != true ]; then
   oc get cm default-ingress-cert -n openshift-config-managed -o jsonpath='{.data.ca-bundle\.crt}' > "$CA_DIR/ca.crt"
   # The session token on stdin, never on an argument, where ps shows it to every local user ("--password-stdin: Take the password
   # from stdin", podman-login(1), read 2026-12-18; #1152).
-  oc whoami -t | podman login --cert-dir "$CA_DIR" -u "$(oc whoami)" --password-stdin "${REGISTRY}" >/dev/null
-  oc get ns "${NAMESPACE}" >/dev/null 2>&1 || oc create ns "${NAMESPACE}" >/dev/null
+  oc whoami -t 2>/dev/null | podman login --cert-dir "$CA_DIR" -u "$(oc whoami)" --password-stdin "${REGISTRY}" >/dev/null 2>&1 ||
+    { echo "ERROR: podman login to ${REGISTRY} failed (its output is withheld): check oc whoami and the registry's route. Nothing created" >&2; exit 1; }
+  found=$(oc get ns "$NAMESPACE" --ignore-not-found -o name)
+  [ -n "$found" ] || create_recorded crc Namespace "" "$NAMESPACE" create ns "$NAMESPACE"
   : > "$LOCK.tmp"
   echo "# Written by deploy/release-crc.sh: the images the chart deploys, by digest. Commit ${COMMIT}." >> "$LOCK.tmp"
   for img in "${IMAGES[@]}"; do
@@ -92,6 +99,9 @@ if [ "$DEPLOY_ONLY" != true ]; then
       fi
       echo "verified: ${img}:${TAG} in the registry stamps ${COMMIT}, not pushed again"
     else
+      # A push can create the stream, but gives us no uid for rollback.
+      found=$(oc get imagestream.image.openshift.io "$img" -n "$NAMESPACE" --ignore-not-found -o name)
+      [ -n "$found" ] || create_recorded crc ImageStream "$NAMESPACE" "$img" create imagestream "$img" -n "$NAMESPACE"
       podman tag "${img}:${TAG}" "${REGISTRY}/${NAMESPACE}/${img}:${TAG}"
       podman push --cert-dir "$CA_DIR" "${REGISTRY}/${NAMESPACE}/${img}:${TAG}" >/dev/null
     fi
@@ -113,22 +123,6 @@ trap 'rm -f "$TRUST"' EXIT
 { oc get secret keycloak-tls -n keycloak -o jsonpath='{.data.ca\.crt}' 2>/dev/null | base64 -d; echo
   oc get cm default-ingress-cert -n openshift-config-managed -o jsonpath='{.data.ca-bundle\.crt}'; } > "$TRUST"
 grep -q 'BEGIN CERTIFICATE' "$TRUST" || { echo "ERROR: no CA certificate read from the cluster" >&2; exit 1; }
-# --atomic: a failed install or upgrade rolls back, so a failure helm lives through leaves no half-made release with
-# "no deployed releases" blocking the next run. The generated Secrets, the realm import and the imports namespace carry
-# helm.sh/resource-policy: keep, so a rollback of a first install keeps them and the next run reuses them. To keep
-# a failed release's pods for inspection: RELEASE_ATOMIC=false.
-#
-# A helm killed, or cut off from the API at the moment it would roll back, cannot run that rollback (measured): the
-# release stays pending-*, and every later run stops on "another operation is in progress". Say which command ends it.
-RELEASE_STATE=$(helm status "${RELEASE}" --namespace "${NAMESPACE}" -o json 2>/dev/null \
-  | python3 -c 'import json,sys; print(json.load(sys.stdin)["info"]["status"])' 2>/dev/null || true)
-case "$RELEASE_STATE" in
-  pending-install)
-    echo "ERROR: release ${RELEASE} is pending-install from a helm that did not finish. If no other helm is running: helm uninstall ${RELEASE} -n ${NAMESPACE} (the generated Secrets stay), then run this again" >&2; exit 1 ;;
-  pending-upgrade|pending-rollback)
-    echo "ERROR: release ${RELEASE} is ${RELEASE_STATE} from a helm that did not finish. If no other helm is running: helm rollback ${RELEASE} -n ${NAMESPACE}, then run this again" >&2; exit 1 ;;
-esac
-ATOMIC=$([ "${RELEASE_ATOMIC:-true}" = true ] && echo "--atomic --cleanup-on-fail" || echo "")
 # -f every time: helm upgrade starts from chart defaults and applies only what this call passes.
 # The front door is the cmapi-portal image: a release without it deploys none, whatever the values say.
 PORTAL_SET=()
@@ -136,8 +130,11 @@ if [ "$BUILD_PORTAL" != true ]; then
   PORTAL_SET=(--set portal.enabled=false)
   echo "note    : --no-portal: no front door, so the instance has no host; reach the API with oc port-forward"
 fi
-helm upgrade --install "${RELEASE}" deploy/helm/cmapi --namespace "${NAMESPACE}" \
-  -f "$RELEASE_VALUES" -f "$LOCK" --set-file "trustedCA.certificates=$TRUST" ${PORTAL_SET[@]+"${PORTAL_SET[@]}"} --wait --timeout 10m ${ATOMIC}
+# The chart helper creates and records missing objects before Helm updates them.
+# Only an upgrade of the same set can safely use --atomic. After a failed install
+# or upgrade, run this again: the objects it made keep their receipts.
+CMAPI_OC=oc python3 deploy/release-chart.py "$RELEASE" "$NAMESPACE" "${RELEASE_ATOMIC:-true}" \
+  -f "$RELEASE_VALUES" -f "$LOCK" --set-file "trustedCA.certificates=$TRUST" ${PORTAL_SET[@]+"${PORTAL_SET[@]}"} --wait --timeout 10m
 oc rollout status "deploy/${RELEASE}-api" -n "${NAMESPACE}" --timeout=300s
 oc rollout status "deploy/${RELEASE}-worker" -n "${NAMESPACE}" --timeout=300s
 

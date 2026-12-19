@@ -209,8 +209,9 @@ server certificate's name is the one the pods will connect to (`verify-full` che
 
   A refusal leaves the schema at `0018`. During a rolling update from a healthy release the pods of that release keep
   serving while the new pods wait in their migrate container, which the kubelet restarts while the new pods are wanted.
-  After an atomic Helm rollback (`deploy/release-crc.sh` upgrades with `--atomic` and a 10-minute timeout), correct the data
-  and rerun the upgrade. **Back to 0018:** `cmapi-migrate 0018 --downgrade` drops the check.
+  After an atomic Helm rollback, correct the data and rerun the upgrade. `deploy/release-crc.sh` waits 10 minutes and
+  uses `--atomic` by default only when the upgrade keeps the same set of objects.
+  **Back to 0018:** `cmapi-migrate 0018 --downgrade` drops the check.
 
 - **`0020` (#1030), a stored request's cluster ID ends with a letter or a digit.** It replaces 0019's `ck_cr_cluster_id`
   with `^[A-Z][A-Z0-9_]{0,61}[A-Z0-9]$`, still 2 to 63 characters. 0019's pattern took an ID that ends in `_`, such as

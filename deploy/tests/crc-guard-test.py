@@ -29,12 +29,17 @@ if a[:2]==["get","keycloakrealmimport"] and "cmapi" not in a: out({"items":s["im
 if a[:3]==["get","keycloakrealmimport","cmapi"]:
     if s.get("our_import") is None: sys.exit(0)
     out(s["our_import"])
+if a==["get","keycloakrealmimport.k8s.keycloak.org","cmapi","-n","keycloak","--ignore-not-found","-o","jsonpath={.metadata.uid}|{.metadata.resourceVersion}"]:
+    print(s["our_import"]["metadata"]["uid"]+"|32"); sys.exit(0)
 if a[:2]==["get","keycloak"]: out({"metadata":{"generation":s["cr_generation"]}})
 if a[:2]==["get","pod"]: out(s["pods"][a[2]])
 if a[:2]==["get","pods"]: out({"items":s["import_pods"]})
 if a[:2]==["get","job"]: sys.exit(0)
-if a[0]=="delete":
+if a==["delete","--raw","/apis/k8s.keycloak.org/v2beta1/namespaces/keycloak/keycloakrealmimports/cmapi","-f","-"]:
+    if json.load(sys.stdin)["preconditions"]!={"uid":s["our_import"]["metadata"]["uid"],"resourceVersion":"32"} or s["replaced"]:
+        sys.exit(1)
     s["our_import"]=None; json.dump(s,open(os.environ["STUB_STATE"],"w")); sys.exit(0)
+if a[:2]==["wait","--for=delete"]: sys.exit(0 if s["our_import"] is None else 1)
 print("stub: unhandled",a,file=sys.stderr); sys.exit(3)
 '''
 
@@ -86,11 +91,17 @@ def tls_server():
 
 
 PORT = tls_server()
+os.makedirs(os.path.join(W, "receipts", "crc"))
+receipt = os.path.join(W, "receipts", "crc", "KeycloakRealmImport.keycloak.cmapi")
+# Mutants run in W and use the same receipt helper as the guard.
+os.mkdir(os.path.join(W, "kind-import"))
+shutil.copy(os.path.join(HERE, "..", "kind-import", "receipts.sh"), os.path.join(W, "kind-import"))
 open(os.path.join(W, "oc"), "w").write(OC); os.chmod(os.path.join(W, "oc"), 0o755)
 os.mkdir(os.path.join(W, "bin"))
 KIND = os.path.join(W, "bin", "kind")
 open(KIND, "w").write('#!/bin/sh\n[ -z "$STUB_KIND" ] || echo "$STUB_KIND"\n'); os.chmod(KIND, 0o755)
 ENV = {**os.environ, "CMAPI_OC": os.path.join(W, "oc"), "STUB_STATE": STATE, "STUB_ARGV": ARGV, "CMAPI_CRC_CA": os.path.join(W, "ca.crt"),
+       "CMAPI_RECEIPTS": os.path.join(W, "receipts"),
        "CMAPI_KEYCLOAK_URL": f"https://localhost:{PORT}", "PATH": os.path.join(W, "bin") + ":" + os.environ["PATH"],
        "CMAPI_GUARD_POLL": "0.1", "CMAPI_GUARD_REPORT_AFTER": "0.5", "CMAPI_GUARD_SCHEDULE_DEADLINE": "0.4", "CMAPI_GUARD_RUN_DEADLINE": "0.4", "CMAPI_GUARD_WATCH_START": "0.5"}
 
@@ -275,22 +286,39 @@ def cases(guard):
     os.unlink(stop + ".alive")
     rc, text, _ = watch(lambda s: None, 0.5)
     yield "a watch that ended cleanly leaves the gate open", rc == 0 and not os.path.exists(stop + ".alive") and run(guard, "gate", stop).returncode == 0
-    # the import's wait, and its withdrawal: only ever our own, by name
-    def waits(our, pods, stop_set=False, watch_gone=False, fail_reads=0, reads_ok=0, **env):
-        open(ARGV, "w").close(); s = base_state(); s["our_import"] = our; s["import_pods"] = pods; s["fail_reads"] = fail_reads; s["reads_ok"] = reads_ok; save(s)
+    # A withdrawal and a refusal both stop the run. Check the API's state and the message as well as the exit code.
+    def waits(our, pods, stop_set=False, watch_gone=False, fail_reads=0, reads_ok=0, replaced=False, **env):
+        open(ARGV, "w").close(); s = base_state(); s["our_import"] = our; s["import_pods"] = pods; s["fail_reads"] = fail_reads; s["reads_ok"] = reads_ok
+        s["replaced"] = replaced
+        save(s)
         if os.path.exists(stop): os.unlink(stop)
         if stop_set: open(stop, "w").close()
         if watch_gone: open(stop + ".alive", "w").write("999999")
         r = run(guard, "import-wait", stop, **env); deletes = [l.strip() for l in open(ARGV) if l.startswith("delete")]
+        waits.withdrawn = "withdrawn" in r.stdout
+        waits.error = r.stderr
+        waits.gone = json.load(open(STATE))["our_import"] is None
         if watch_gone: os.unlink(stop + ".alive")
         return r.returncode, deletes
-    only_ours = ["delete keycloakrealmimport cmapi -n keycloak --wait=true --timeout=60s"]
+    only_ours = ["delete --raw /apis/k8s.keycloak.org/v2beta1/namespaces/keycloak/keycloakrealmimports/cmapi -f -"]
     pending = {"status": {"phase": "Pending"}}; running = {"status": {"phase": "Running", "containerStatuses": [{"state": {"running": {}}}]}}
     done = {"metadata": {"name": "cmapi"}, "status": {"conditions": [{"type": "Done", "status": "True"}, {"type": "HasErrors", "status": "False"}]}}
     started = {"metadata": {"name": "cmapi"}, "status": {"conditions": [{"type": "Started", "status": "True"}, {"type": "Done", "status": "False"}, {"type": "HasErrors", "status": "False"}]}}
     errors = {"metadata": {"name": "cmapi"}, "status": {"conditions": [{"type": "HasErrors", "status": "True"}, {"type": "Done", "status": "False"}]}}
     s = base_state(); s["http"]["cmapi"] = [200, '{"realm":"cmapi","public_key":"k"}']; base_http = s["http"]
-    rc, d = waits(started, [pending]); yield "not started by the deadline: withdrawn, by name only", rc == 1 and d == only_ours
+    for obj in (started, errors):
+        obj["metadata"]["uid"] = "our-uid"
+    if os.path.exists(receipt): os.unlink(receipt)
+    for label in ("missing", "stale"):
+        if label == "stale": open(receipt, "w").write("older-uid\n")
+        rc, d = waits(started, [], stop_set=True)
+        yield f"{label} receipt leaves the import with a manual command", (rc == 1 and not d and not waits.gone and not waits.withdrawn
+              and "oc delete keycloakrealmimport.k8s.keycloak.org cmapi -n keycloak" in waits.error
+              and "STOP: KeycloakRealmImport cmapi was not withdrawn" in waits.error)
+    open(receipt, "w").write("our-uid\n")
+    rc, d = waits(started, [], stop_set=True, replaced=True)
+    yield "a replacement during withdrawal survives a conflict", rc == 1 and d == only_ours and not waits.gone and not waits.withdrawn
+    rc, d = waits(started, [pending]); yield "not started by the deadline: withdrawn by receipt", rc == 1 and d == only_ours and waits.gone and waits.withdrawn
     rc, d = waits(started, [], stop_set=True); yield "the run stopped, not started: withdrawn", rc == 1 and d == only_ours
     rc, d = waits(started, [], watch_gone=True, CMAPI_GUARD_SCHEDULE_DEADLINE="60"); yield "the watch gone, not started: withdrawn", rc == 1 and d == only_ours
     rc, d = waits(started, [running]); yield "running too long: reported, never interrupted", rc == 1 and d == []
@@ -348,7 +376,8 @@ MUTANTS = {
     "the watch never reports": ("if down and waited >= REPORT_AFTER_SECONDS and not reported:", "if False:"),
     "the watch does not stop the run": ("open(stop_file, \"a\").close()", "pass"),
     "a pending import is left to fire": ("if not started and time.monotonic() - t0 > SCHEDULE_DEADLINE:", "if False:"),
-    "withdrawal deletes every import": ('oc("delete", "keycloakrealmimport", OURS, "-n", NS, "--wait=true", "--timeout=60s")', 'oc("delete", "keycloakrealmimport", "--all", "-n", NS)'),
+    "withdrawal deletes by name": ('if subprocess.run([receipts, "delete", "crc", f"KeycloakRealmImport/{NS}/{OURS}"], timeout=360).returncode:', 'if oc("delete", "keycloakrealmimport", OURS, "-n", NS) and False:'),
+    "a refused withdrawal says nothing": ('raise Stop(f"KeycloakRealmImport {OURS} was not withdrawn', 'return None  # ('),
     "a running import is killed": ('print(f"{now()} the import has run {int(RUN_DEADLINE)} s without finishing. It is not interrupted; report to the owner", flush=True)', 'withdraw("too long")'),
     "verification off": ("    return c\n", "    c.check_hostname = False; c.verify_mode = ssl.CERT_NONE\n    return c\n"),
 }

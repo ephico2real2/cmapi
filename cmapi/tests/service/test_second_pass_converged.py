@@ -280,10 +280,11 @@ def test_release_is_atomic_unless_told_otherwise(tmp_path):
     r = subprocess.run(["bash", "deploy/release-crc.sh", "--no-portal"], cwd=repo, env=env, capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr[-300:]
     log = (tmp_path / "log").read_text()
-    assert "--atomic --cleanup-on-fail" in log and "--wait --timeout 10m" in log, log
+    assert "--atomic" in log and "--cleanup-on-fail" not in log and "--wait --timeout 10m" in log, log
     r = subprocess.run(["bash", "deploy/release-crc.sh", "--no-portal"], cwd=repo, env={**env, "RELEASE_ATOMIC": "false"}, capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr[-300:]
-    assert "--atomic" not in (tmp_path / "log").read_text().splitlines()[-1]
+    upgrades = [line for line in (tmp_path / "log").read_text().splitlines() if line.startswith("helm upgrade ")]
+    assert len(upgrades) == 2 and "--atomic" not in upgrades[-1]
 
 
 def test_release_twice_on_a_dirty_tree_never_reuses_the_dirty_tag(tmp_path):
