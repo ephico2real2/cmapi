@@ -198,7 +198,7 @@ A role can have a list of environments. The route checks the permission again wh
 | Confirm a prune | The request's environment | `cmapi/src/cmapi/routers/admin.py:204` |
 | Issue a ServiceAccount token (#24) | The cluster's environment | `cmapi/src/cmapi/plugins/sa_tokens/router.py`, `issue_token` |
 | List requests | Only the environments where the caller has `requests:read` | `requests.py:37` |
-| List quotas | Only the environments where the caller has `objects:read` | `cmapi/src/cmapi/plugins/quotas/__init__.py:68-69` |
+| List quotas | Only the environments where the caller has `objects:read` | `cmapi/src/cmapi/plugins/quotas/__init__.py:71-72` |
 | List expirations | Only the environments where the caller has `objects:read`; where expiration is off, only a namespace that kept a date (#479) | `cmapi/src/cmapi/plugins/expiration/router.py:127-128`, `:144-145` |
 | List policy results (#302) | Only the clusters of the environments where the caller has `objects:read`; of those, only the results on namespaces that cmapi manages, of the bundle's policies that are on the cluster. The rest is counted in `hidden`, with no name | `cmapi/src/cmapi/plugins/policies/router.py`, `results` |
 | Capacity (#302) | Only the clusters of the environments where the caller has `capacity:read`; the groups are summed from those clusters only, and the others are counted in `hiddenClusters`, with no name. No namespace is named. `env` in another environment answers 403 `environment-forbidden`; `clusterId` outside the scope answers 404 `cluster-not-found`, as an unknown cluster does | `cmapi/src/cmapi/plugins/capacity/router.py`, `capacity` |

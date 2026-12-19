@@ -766,6 +766,15 @@ class NamespaceList(Api):
 # --------------------------------------------------------------------------- quotas
 
 
+class QuotaRowProblem(Api):
+    code: str = Field(description="`quantity-unreadable`: cmapi cannot read a quantity of requests.cpu, requests.memory or pods "
+                                  "of the ResourceQuota that `detail` names, or its used over hard is out of range, so `used` "
+                                  "leaves that key out. `tier-unknown`, `tier-not-offered` or `environment-not-served`: the "
+                                  "catalog cannot resolve the namespace's live tier label in this cluster's environment. A "
+                                  "change of the namespace checks the tier that Git holds", examples=["tier-unknown"])
+    detail: str = Field(description="What, in a sentence", examples=["No tier named retired"])
+
+
 class QuotaRow(Api):
     name: str = Field(description="Namespace", examples=["payments-dev"])
     cluster_id: str = Field(description="Cluster", examples=["CRC"])
@@ -776,7 +785,8 @@ class QuotaRow(Api):
     cpu: list[str | None] = Field(description="[used, hard] requests.cpu", examples=[["0", "8"]])
     memory: list[str | None] = Field(description="[used, hard] requests.memory", examples=[["0", "16Gi"]])
     pods: list[str | None] = Field(description="[used, hard] pods", examples=[["0", "50"]])
-    used: float = Field(description="Highest used/hard ratio of the three", examples=[0.0])
+    used: float = Field(description="Highest used/hard ratio of the three, over the keys with a positive hard that cmapi "
+                                    "reads; 0 when there is none", examples=[0.0])
     expires_at: str | None = Field(description="cmapi.net/expires-at", examples=[None])
     tier_hash: str | None = Field(description="Catalog hash the quota was rendered from", examples=["dec3e603bf8d"])
     tier_outdated: bool = Field(description="The catalog changed since it was rendered", examples=[False])
@@ -801,6 +811,13 @@ class QuotaRow(Api):
                                   "days from its first sweep by default; docs/03) and the caller is not a platform lead "
                                   "(`reports:read`), the day it ends: the verdict is then `insufficient-data` and "
                                   "`verdictReason` says so. Null otherwise", examples=[None])
+    # Left out when empty, as Kubernetes leaves out an empty optional list (`omitempty`), so a row that cmapi reads in full is
+    # what it was before #1159.
+    problems: list[QuotaRowProblem] = Field(
+        default_factory=list, exclude_if=lambda v: not v,
+        description="What cmapi could not read of this namespace (#1159, #1167). The row is still listed, with what cmapi did "
+                    "read; one such namespace never fails the list. Present only when there is one",
+        examples=[[{"code": "tier-unknown", "detail": "No tier named retired"}]])
 
 
 class QuotaPage(Api):

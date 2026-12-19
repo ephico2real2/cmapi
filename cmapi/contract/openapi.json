@@ -16352,6 +16352,22 @@
             "title": "Pods",
             "type": "array"
           },
+          "problems": {
+            "description": "What cmapi could not read of this namespace (#1159, #1167). The row is still listed, with what cmapi did read; one such namespace never fails the list. Present only when there is one",
+            "examples": [
+              [
+                {
+                  "code": "tier-unknown",
+                  "detail": "No tier named retired"
+                }
+              ]
+            ],
+            "items": {
+              "$ref": "#/components/schemas/QuotaRowProblem"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
           "team": {
             "anyOf": [
               {
@@ -16406,7 +16422,7 @@
             "type": "boolean"
           },
           "used": {
-            "description": "Highest used/hard ratio of the three",
+            "description": "Highest used/hard ratio of the three, over the keys with a positive hard that cmapi reads; 0 when there is none",
             "examples": [
               0.0
             ],
@@ -16519,6 +16535,33 @@
           "verdictDay"
         ],
         "title": "QuotaRow",
+        "type": "object"
+      },
+      "QuotaRowProblem": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "`quantity-unreadable`: cmapi cannot read a quantity of requests.cpu, requests.memory or pods of the ResourceQuota that `detail` names, or its used over hard is out of range, so `used` leaves that key out. `tier-unknown`, `tier-not-offered` or `environment-not-served`: the catalog cannot resolve the namespace's live tier label in this cluster's environment. A change of the namespace checks the tier that Git holds",
+            "examples": [
+              "tier-unknown"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "description": "What, in a sentence",
+            "examples": [
+              "No tier named retired"
+            ],
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "detail"
+        ],
+        "title": "QuotaRowProblem",
         "type": "object"
       },
       "QuotaView": {
