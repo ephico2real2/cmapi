@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 import yaml
 
@@ -34,22 +35,36 @@ def receipt(*args):
         sys.exit(f"ERROR: receipts.sh {' '.join(args)} failed. Nothing after it was run.")
 
 
-def previous_release():
-    result = subprocess.run(["helm", "status", release, "--namespace", namespace, "-o", "json"],
-                            capture_output=True, text=True)
+def helm_read(*args):
+    """What Helm holds of the release, or None when there is no release. The answer holds whole Secrets: never printed."""
+    result = subprocess.run(["helm", *args, release, "--namespace", namespace, "-o", "json"], capture_output=True, text=True)
     if result.returncode:
         if "release: not found" in result.stderr:
             return None
         sys.exit("ERROR: cannot read the Helm release")
-    previous = json.loads(result.stdout)
-    state = previous["info"]["status"]
+    return json.loads(result.stdout)
+
+
+def previous_release():
+    """The objects of the revision Helm will upgrade from, and whether that revision is a deployed one. (None, False) on a first install."""
+    last = helm_read("status")
+    if last is None:
+        return None, False
+    state = last["info"]["status"]
     if state.startswith("pending-"):
         command = "uninstall" if state == "pending-install" else "rollback"
         sys.exit(f"ERROR: release {release} is {state}. Check the objects and that no Helm is running before "
                  f"manual recovery with helm {command} {release} -n {namespace}")
-    if state != "deployed":
+    if state == "deployed":
+        return documents(last["manifest"]), True
+    if state != "failed":
         sys.exit(f"ERROR: release {release} is {state}. Check it before upgrading.")
-    return documents(previous["manifest"])
+    # A failed install or upgrade is run again, not left for a person. Helm then upgrades from the last deployed revision, or from
+    # the failed one when nothing was ever deployed (helm v4.3.1 pkg/action/upgrade.go:251-270), so that is the one to compare with.
+    deployed = [entry["revision"] for entry in helm_read("history") or [] if entry["status"] == "deployed"]
+    if not deployed:
+        return documents(last["manifest"]), False
+    return documents(helm_read("status", "--revision", str(max(deployed)))["manifest"]), True
 
 
 def documents(text):
@@ -71,7 +86,21 @@ def create(doc):
     receipt("record", "crc", *target(doc), uid)
 
 
-previous = previous_release()
+def wait_for_job(name, ns):
+    """Until the Job is Complete. A Failed Job stops the release at once, as Helm's own hook wait did: oc wait --for=condition=complete
+    would sit out its whole timeout. The Job stays for a person to read; the next run deletes it by its receipt."""
+    deadline = time.monotonic() + 600
+    while time.monotonic() < deadline:
+        conditions = run("oc", "get", "job", name, "-n", ns, "-o", 'jsonpath={.status.conditions[?(@.status=="True")].type}').split()
+        if "Complete" in conditions:
+            return
+        if "Failed" in conditions:
+            sys.exit(f"ERROR: Job {name} failed. It is kept: oc logs job/{name} -n {ns}")
+        time.sleep(5)
+    sys.exit(f"ERROR: Job {name} is not complete after 10 minutes. It is kept: oc logs job/{name} -n {ns}")
+
+
+previous, deployed = previous_release()
 # Server lookup reuses the chart's existing credentials. Never print the render or put it on argv.
 mode = ["--is-upgrade"] if previous is not None else []
 rendered = documents(run("helm", "template", *chart, *mode, "--dry-run=server"))
@@ -88,14 +117,15 @@ if not resources:
     sys.exit("ERROR: empty chart")
 
 # Helm prunes removed objects by name. Its automatic rollback can do the same to
-# additions, so only upgrades of the same set may roll back automatically.
+# additions, so only upgrades of the same set may roll back automatically, and only
+# when there is a deployed revision to roll back to.
 action = ["install"]
 if previous is not None:
     old, new = set(map(target, previous)), set(map(target, resources))
     if old - new:
         sys.exit(f"ERROR: Helm would delete by name. Check the removed objects: {sorted(old - new)}")
-    action = ["upgrade", "--history-max", "0"]
-    if old == new and atomic == "true":
+    action = ["upgrade"]
+    if old == new and deployed and atomic == "true":
         action.append("--atomic")
 
 for doc in resources:
@@ -116,5 +146,5 @@ for job in sorted(jobs, key=lambda j: int(j["metadata"]["annotations"].get("helm
     kind, ns, name = target(job)
     receipt("delete", "crc", f"{kind}/{ns}/{name}")
     create(job)
-    run("oc", "wait", "--for=condition=complete", f"job/{name}", "-n", ns, "--timeout=10m")
+    wait_for_job(name, ns)
     receipt("delete", "crc", f"{kind}/{ns}/{name}")

@@ -78,7 +78,8 @@ if [ "$DEPLOY_ONLY" != true ]; then
   oc get cm default-ingress-cert -n openshift-config-managed -o jsonpath='{.data.ca-bundle\.crt}' > "$CA_DIR/ca.crt"
   # The session token on stdin, never on an argument, where ps shows it to every local user ("--password-stdin: Take the password
   # from stdin", podman-login(1), read 2026-12-18; #1152).
-  oc whoami -t 2>/dev/null | podman login --cert-dir "$CA_DIR" -u "$(oc whoami)" --password-stdin "${REGISTRY}" >/dev/null 2>&1
+  oc whoami -t 2>/dev/null | podman login --cert-dir "$CA_DIR" -u "$(oc whoami)" --password-stdin "${REGISTRY}" >/dev/null 2>&1 ||
+    { echo "ERROR: podman login to ${REGISTRY} failed (its output is withheld): check oc whoami and the registry's route. Nothing created" >&2; exit 1; }
   found=$(oc get ns "$NAMESPACE" --ignore-not-found -o name)
   [ -n "$found" ] || create_recorded crc Namespace "" "$NAMESPACE" create ns "$NAMESPACE"
   : > "$LOCK.tmp"
@@ -130,8 +131,8 @@ if [ "$BUILD_PORTAL" != true ]; then
   echo "note    : --no-portal: no front door, so the instance has no host; reach the API with oc port-forward"
 fi
 # The chart helper creates and records missing objects before Helm updates them.
-# Only an upgrade of the same set can safely use --atomic. A failed install
-# leaves its objects for crc-rollback.sh to delete by receipt.
+# Only an upgrade of the same set can safely use --atomic. After a failed install
+# or upgrade, run this again: the objects it made keep their receipts.
 CMAPI_OC=oc python3 deploy/release-chart.py "$RELEASE" "$NAMESPACE" "${RELEASE_ATOMIC:-true}" \
   -f "$RELEASE_VALUES" -f "$LOCK" --set-file "trustedCA.certificates=$TRUST" ${PORTAL_SET[@]+"${PORTAL_SET[@]}"} --wait --timeout 10m
 oc rollout status "deploy/${RELEASE}-api" -n "${NAMESPACE}" --timeout=300s

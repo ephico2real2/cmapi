@@ -147,9 +147,11 @@ if [ -n "${STUB_RELEASE:-}" ]; then
     "get istag "*" -o jsonpath="*) printf 'sha256:%064d' 0; exit 0;;
     "get istag "*) exit 1;;
     "exec -n cmapi deploy/cmapi-api "*) git rev-parse --short=10 HEAD; exit;;
-    "rollout status "*|"wait --for=condition=complete "*) exit 0;;
+    "rollout status "*) exit 0;;
+    # The conditions of a hook Job that are True, as the release's wait reads them: Complete, or Failed with STUB_JOB_STATE.
+    "get job "*" -o jsonpath={.status.conditions"*) echo "${STUB_JOB_STATE:-Complete}"; exit 0;;
     "get job "*)
-      if [ "${STUB_SCENARIO:-}" != foreign-job ] && [ ! -e "$ARGV_LOG.job" ]; then exit 0; fi;;
+      if [ "${STUB_SCENARIO:-}" != foreign-job ] && [ ! -e "$ARGV_LOG.job-$3" ]; then exit 0; fi;;
     "get -f - --ignore-not-found -o name"|"create -f - -o jsonpath={.metadata.uid}")
       verbose_body "$SECRETVAL"
       python3 -c '
@@ -163,7 +165,7 @@ if sys.argv[1] == "get":
     if kind == "Secret" and case == "denied": sys.exit(1)
 else:
     if kind == "Deployment" or (kind == "Secret" and case == "conflict"): sys.exit(1)
-    if kind == "Job": open(os.environ["ARGV_LOG"] + ".job", "w").close()
+    if kind == "Job": open(os.environ["ARGV_LOG"] + ".job-" + name, "w").close()
     elif meta["annotations"]["meta.helm.sh/release-name"] != "cmapi": sys.exit(1)
     if kind != "Secret" or case != "empty-uid": print("uid-" + kind.lower() + "-" + name)
 ' "$1"; exit;;
@@ -1062,7 +1064,7 @@ cat >"$W/bin/podman" <<'P'
 echo "podman $*" >>"$ARGV_LOG"
 case "$1" in
   run) git rev-parse --short=10 HEAD;;
-  login) [ "${*: -2:1}" = --password-stdin ] && [ "$(cat)" = "$TOKEN" ] || exit 1;;
+  login) [ -z "${STUB_LOGIN_REFUSED:-}" ] && [ "${*: -2:1}" = --password-stdin ] && [ "$(cat)" = "$TOKEN" ] || { echo "Error: logging in: invalid username/password" >&2; exit 1; };;
 esac
 P
 cat >"$W/bin/helm" <<'H'
@@ -1073,11 +1075,28 @@ case "$1" in
   status)
     # The objects of the template below, without its hook: the same set, or that set less the bot Secret.
     same='kind: Namespace\nmetadata: {name: cmapi-imports}\n---\nkind: Secret\nmetadata: {name: cmapi-keys, namespace: cmapi}\n---\nkind: RoleBinding\nmetadata: {name: cmapi-imports-reader, namespace: cmapi-imports}\n---\nkind: Role\nmetadata: {name: cmapi-imports-reader, namespace: cmapi-imports}\n---\nkind: Deployment\nmetadata: {name: cmapi-api, namespace: cmapi}'
-    case "${STUB_SCENARIO:-}" in
-      prune) echo '{"info":{"status":"deployed"},"manifest":"kind: Service\nmetadata: {namespace: cmapi, name: foreign}"}';;
-      upgrade-added) echo "{\"info\":{\"status\":\"deployed\"},\"manifest\":\"$same\"}";;
-      upgrade-same) echo "{\"info\":{\"status\":\"deployed\"},\"manifest\":\"$same\\n---\\nkind: Secret\\nmetadata: {name: cmapi-git-bot, namespace: cmapi}\"}";;
+    all="$same"'\n---\nkind: Secret\nmetadata: {name: cmapi-git-bot, namespace: cmapi}'
+    foreign='kind: Service\nmetadata: {namespace: cmapi, name: foreign}'
+    answer() { printf '{"info":{"status":"%s"},"manifest":"%s"}\n' "$1" "$2"; }
+    # helm status [--revision N] <release>: the last revision, or the one asked for. After a failed upgrade (failed-upgrade*),
+    # revision 1 is the deployed one Helm upgrades from, and revision 2 the failed one.
+    revision=; if [ "$2" = --revision ]; then revision=$3; fi
+    case "${STUB_SCENARIO:-}/$revision" in
+      prune/) answer deployed "$foreign";;
+      upgrade-added/) answer deployed "$same";;
+      upgrade-same/) answer deployed "$all";;
+      failed-install/) answer failed "$all";;
+      failed-upgrade/) answer failed "$all"'\n---\n'"$foreign";;
+      failed-upgrade/1) answer deployed "$all";;
+      failed-upgrade-prune/) answer failed "$all";;
+      failed-upgrade-prune/1) answer deployed "$foreign";;
       *) echo "Error: release: not found" >&2; exit 1;;
+    esac;;
+  history)
+    case "${STUB_SCENARIO:-}" in
+      failed-install) echo '[{"revision":1,"status":"failed"}]';;
+      failed-upgrade*) echo '[{"revision":1,"status":"deployed"},{"revision":2,"status":"failed"}]';;
+      *) exit 2;;
     esac;;
   template)
     if [ "${STUB_SCENARIO:-}" = owned-elsewhere ]; then
@@ -1105,7 +1124,10 @@ kind: Deployment
 metadata: {name: cmapi-api, namespace: cmapi}
 ---
 kind: Job
-metadata: {name: cmapi-realm-sync, namespace: cmapi, annotations: {helm.sh/hook: "post-install,post-upgrade"}}
+metadata: {name: cmapi-realm-sync, namespace: cmapi, annotations: {helm.sh/hook: "post-install,post-upgrade", helm.sh/hook-weight: "10"}}
+---
+kind: Job
+metadata: {name: cmapi-git-bootstrap, namespace: cmapi, annotations: {helm.sh/hook: "post-install,post-upgrade", helm.sh/hook-weight: "5"}}
 EOF
     ;;
   install|upgrade) exit 0;;
@@ -1114,15 +1136,19 @@ esac
 H
 chmod +x "$W/bin/helm" "$W/bin/podman"
 seed_receipts
-release() { rm -f "$ARGV_LOG.job"; STUB_RELEASE=1 STUB_VERBOSE=1 run "$D/release-crc.sh" "$@"; }
+release() { rm -f "$ARGV_LOG".job-*; STUB_RELEASE=1 STUB_CHART=1 STUB_VERBOSE=1 run "$D/release-crc.sh" "$@"; }
 # release-chart.py needs PyYAML: a python3 without it stops the release before its first write.
 mkdir -p "$W/nosite"; printf '#!/bin/sh\nexec %s -S "$@"\n' "$(command -v python3)" >"$W/nosite/python3"; chmod +x "$W/nosite/python3"
 rc=$(PATH="$W/nosite:$PATH" release)
 [ "$rc" != 0 ] && ! grep -qE '^(oc create|podman push|helm )' "$ARGV_LOG" && grep -q PyYAML "$W/out" \
   && ok "release without PyYAML stops before a write" || bad "release without PyYAML went on: rc $rc"
+# Review of #1173 (reviewer 2): a refused registry login ends with a message, before anything is created; podman's own output is withheld.
+rc=$(STUB_LOGIN_REFUSED=1 release)
+[ "$rc" != 0 ] && grep -q 'ERROR: podman login to .* failed' "$W/out" && ! grep -qE '^(oc create|podman push|helm )' "$ARGV_LOG" \
+  && ok "a refused registry login stops the release with a message" || bad "a refused registry login: rc $rc, $(tail -1 "$W/out")"
 want "release creates the missing objects" 0 "$(release)"
 no_secret "$W/out" "release including the login and chart Secret"
-for obj in Namespace//cmapi ImageStream/cmapi/cmapi ImageStream/cmapi/cmapi-portal Namespace//cmapi-imports Secret/cmapi/cmapi-keys Job/cmapi/cmapi-realm-sync; do
+for obj in Namespace//cmapi ImageStream/cmapi/cmapi ImageStream/cmapi/cmapi-portal Namespace//cmapi-imports Secret/cmapi/cmapi-keys Job/cmapi/cmapi-realm-sync Job/cmapi/cmapi-git-bootstrap; do
   IFS=/ read -r kind ns name <<<"$obj"
   uid=$(cat "$CMAPI_RECEIPTS/crc/$kind.${ns:--}.$name" 2>/dev/null)
   want "release records the create uid for $obj" "uid-$(tr '[:upper:]' '[:lower:]' <<<"$kind")-$name" "$uid"
@@ -1130,6 +1156,9 @@ done
 [ ! -e "$CMAPI_RECEIPTS/crc/Deployment.cmapi.cmapi-api" ] && ok "no receipt for an existing deployment" || bad "release adopted an existing deployment"
 grep -Eq '^helm (install|upgrade) .*--no-hooks' "$ARGV_LOG" && grep -qxF 'oc-deleted job/cmapi-realm-sync' "$ARGV_LOG" \
   && ok "the hook runs and goes by receipt" || bad "the hook is left to Helm's by-name cleanup"
+# The template lists the weight-10 Job first: the weight-5 one still runs, and goes, before it (Helm's own order of hooks).
+[ "$(grep -x 'oc-deleted job/cmapi-.*' "$ARGV_LOG" | tr '\n' ' ')" = "oc-deleted job/cmapi-git-bootstrap oc-deleted job/cmapi-realm-sync " ] \
+  && ok "the hooks run in weight order" || bad "the hooks' order: $(grep -x 'oc-deleted job/cmapi-.*' "$ARGV_LOG" | tr '\n' ' ')"
 # Rollback sees just the chart Secrets, imports grants and streams from this release.
 absent=
 for obj in "${recorded[@]}"; do
@@ -1170,8 +1199,34 @@ for case in "upgrade-same true --atomic" "upgrade-added true" "upgrade-same fals
   line=$(grep '^helm upgrade ' "$ARGV_LOG")
   if [ -n "$flag" ]; then [[ $line == *" --atomic"* ]] && ok "$scenario upgrades with --atomic" || bad "$scenario upgraded without --atomic"
   else [ -n "$line" ] && [[ $line != *"--atomic"* ]] && ok "$scenario upgrades without --atomic" || bad "$scenario: no upgrade, or --atomic"; fi
+  # Helm's default keeps 10 revision records, each a copy of the rendered Secrets, and prunes its own older ones: no --history-max 0.
+  [[ $line != *--history-max* ]] && ok "$scenario leaves Helm's history limit at its default" || bad "$scenario changes Helm's history limit"
   no_secret "$W/out" "release $scenario"
 done
+# Review of #1173 (reviewer 2): a failed release is run again, not left for a person. Helm upgrades from the last deployed revision,
+# or from the failed one when nothing was ever deployed (helm v4.3.1 pkg/action/upgrade.go:251-270): the prune check reads that
+# revision, and --atomic needs a deployed one to roll back to.
+seed_receipts
+want "release again after a failed install" 0 "$(STUB_SCENARIO=failed-install release --deploy-only)"
+line=$(grep '^helm upgrade ' "$ARGV_LOG")
+[ -n "$line" ] && [[ $line != *"--atomic"* ]] && ! grep -q '^helm install ' "$ARGV_LOG" \
+  && ok "a failed install is upgraded, without --atomic" || bad "after a failed install: '$line'"
+seed_receipts
+want "release again after a failed upgrade" 0 "$(STUB_SCENARIO=failed-upgrade release --deploy-only)"
+grep -q '^helm status --revision 1 ' "$ARGV_LOG" && [[ $(grep '^helm upgrade ' "$ARGV_LOG") == *" --atomic"* ]] \
+  && ok "a failed upgrade is compared with the deployed revision, not the failed one" || bad "after a failed upgrade: $(grep '^helm ' "$ARGV_LOG" | tr '\n' ';')"
+seed_receipts
+rc=$(STUB_SCENARIO=failed-upgrade-prune release --deploy-only)
+[ "$rc" != 0 ] && ! grep -q '^helm upgrade ' "$ARGV_LOG" && grep -q 'Helm would delete by name' "$W/out" \
+  && ok "after a failed upgrade, an object only the deployed revision holds still stops the release" || bad "Helm was allowed to prune the deployed revision's object: rc $rc"
+no_secret "$W/out" "release after a failed release"
+# A hook Job that fails stops the release at once and is kept, with its receipt, for the next run to delete.
+seed_receipts
+rc=$(STUB_JOB_STATE=Failed release --deploy-only)
+[ "$rc" != 0 ] && grep -q 'ERROR: Job cmapi-git-bootstrap failed' "$W/out" && ! grep -q '^oc-deleted job/' "$ARGV_LOG" \
+  && [ "$(cat "$CMAPI_RECEIPTS/crc/Job.cmapi.cmapi-git-bootstrap" 2>/dev/null)" = uid-job-cmapi-git-bootstrap ] \
+  && ok "a failed hook Job stops the release and is kept with its receipt" || bad "a failed hook Job: rc $rc, $(tail -1 "$W/out")"
+no_secret "$W/out" "release with a failed hook Job"
 
 # The reader baseline's advice must not undo the script's receipt check.
 reader="$SRC/../examples/baseline/cmapi-reader-rbac.yaml"
