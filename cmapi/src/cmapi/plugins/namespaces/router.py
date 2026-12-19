@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Annotated, Any, Callable
+from typing import Annotated, Any
 
 from fastapi import Depends, Query, Response
 from fastapi.responses import JSONResponse
@@ -190,11 +190,11 @@ def _mnemonic_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def _namespace_page(c: AppContext, cluster_id: str, rows: list[dict[str, Any]], q: str | None, mnemonic: str | None,
-                    limit: int | None, view: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
+                    limit: int | None, holders: dict[str, dict[str, str]], *, live_fresh: bool) -> dict[str, Any]:
     """NamespaceList (#481, design section 4.4). With none of q, mnemonic and limit sent: every row by name, as before.
     With any sent, even empty: the first `limit` matches, best first (Lister.ranked, the Quotas list's matching). The
     mnemonic counts are over every filter but the mnemonic, so each chip keeps its number when one is chosen.
-    `rows` are _lookup_row's, and `view` makes the NamespaceView of a shown row's object."""
+    `rows` are _lookup_row's; the full view is built for the rows shown only (#1126)."""
     searching = q is not None or mnemonic is not None or limit is not None
     matched = c.lister.ranked(rows, ListQuery(q=q or ""))
     counts = _mnemonic_counts(matched)
@@ -202,7 +202,7 @@ def _namespace_page(c: AppContext, cluster_id: str, rows: list[dict[str, Any]], 
         # Compared as a value: a namespace without a mnemonic never matches one (not even the text "None").
         matched = [row for row in matched if row["mnemonic"] == mnemonic]
     shown = matched[:limit or SEARCH_LIMIT] if searching else matched
-    items = [view(row["object"]) for row in shown]
+    items = [_namespace_view(c, cluster_id, row["object"], holders, live_fresh=live_fresh) for row in shown]
     return {"clusterId": cluster_id, "items": items, "total": len(matched), "facets": {"mnemonics": counts}}
 
 
@@ -227,8 +227,7 @@ def list_namespaces(cluster_id: ClusterId, q: SearchText = None, mnemonic: Mnemo
         holders = RequestRepo(s).open_holders(cluster_id)
     rows = [_lookup_row(c, cluster_id, o) for o in cache.all("Namespace")
             if (o["metadata"].get("labels") or {}).get("cmapi.net/managed") == "true"]
-    return _namespace_page(c, cluster_id, rows, q, mnemonic, limit,
-                           lambda o: _namespace_view(c, cluster_id, o, holders, live_fresh=live_fresh))
+    return _namespace_page(c, cluster_id, rows, q, mnemonic, limit, holders, live_fresh=live_fresh)
 
 
 # The ETag that get_namespace sets, declared so a client generated from the document can read it (#565). It is opaque
