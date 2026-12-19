@@ -4,6 +4,9 @@ Before the fix it ran `kubectl delete namespace NAME --wait=false --ignore-not-f
 between the plan and the prune was deleted, and the request was `synced` while a finalizer still held the namespace. The
 service has the same rule since #1051 (jobs/watch_sync.py, prune).
 
+#1183: it deletes no namespace without the label `cmapi.net/managed=true`, and a read of the cluster that fails is never taken
+for "there is no namespace". The service checks the label at its prune too (_managed, in the same file).
+
 kubectl is a script here, run by the app as it runs the real one. It answers as the API server does: a delete whose
 `preconditions.uid` is not the UID of the namespace is a 409 (kubernetes v1.38.0, pkg/registry/core/namespace/storage/
 storage.go, Delete), and a namespace with a finalizer stays after its delete. No cluster is reached.
@@ -13,6 +16,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import threading
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -26,9 +30,11 @@ NS = "payments-dev"
 NS_YAML = f"apiVersion: v1\nkind: Namespace\nmetadata:\n  name: {NS}\n  labels:\n    cmapi.net/team: payments\n"
 NAMESPACE_URL = f"/api/v1/clusters/OCP_LOCAL/namespaces/{NS}"
 PLANNED, REPLACEMENT = "uid-planned", "uid-replacement"
+MANAGED = {"cmapi.net/managed": "true"}
 
-# The state file: `uid` of the live namespace (null: none), `finalizer` (a delete leaves it there), `down` (no answer),
-# `before_delete` (the state that a delete finds, changed since the read before it) and `deletes` (each delete received).
+# The state file: `uid` of the live namespace (null: none), `labels` of it, `finalizer` (a delete leaves it there), `down` (no
+# answer), `read_fails` (no answer to a read of one namespace), `before_delete` (the state that a delete finds, changed since
+# the read before it), `deletes` (each delete received) and `applies` (how many were received).
 FAKE_KUBECTL = '''
 import json, pathlib, sys
 path = pathlib.Path(__file__).with_name("state.json")
@@ -38,11 +44,20 @@ def end(message=""):
     path.write_text(json.dumps(state))
     sys.exit(message or 0)
 
-if state.get("down"):
+if state.get("down") or (state.get("read_fails") and args[:2] == ["get", "namespace"]):
     end("Unable to connect to the server")
+if args[0] == "apply":
+    state["applies"] += 1
+    end()
+if args[0] == "get" and "-l" in args:
+    print(json.dumps({"items": []}))
+    end()
+if args[:2] == ["get", "resourcequota"]:
+    print(json.dumps({"spec": {"hard": {"pods": "10"}}}))
+    end()
 if args[0] == "get":
     if state["uid"]:
-        print(json.dumps({"metadata": {"name": args[2], "uid": state["uid"]}}))
+        print(json.dumps({"metadata": {"name": args[2], "uid": state["uid"], "labels": state["labels"]}}))
     elif "--ignore-not-found" not in args:
         end("Error from server (NotFound)")
     end()
@@ -67,7 +82,7 @@ class Cluster:
     def __init__(self, folder: Path):
         self.script, self.file = folder / "kubectl.py", folder / "state.json"
         self.script.write_text(FAKE_KUBECTL)
-        self.file.write_text(json.dumps({"uid": PLANNED, "deletes": []}))
+        self.file.write_text(json.dumps({"uid": PLANNED, "labels": MANAGED, "deletes": [], "applies": 0}))
 
     def set(self, **changes) -> None:
         self.file.write_text(json.dumps({**json.loads(self.file.read_text()), **changes}))
@@ -96,9 +111,11 @@ def local(ex, monkeypatch, cluster):
     spec = importlib.util.spec_from_file_location("local_app_1156", ex / "local" / "app.py")
     app = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, spec.name, app)    # its dataclasses look up their module while it loads
-    spec.loader.exec_module(app)
+    with monkeypatch.context() as loading:              # no worker in the background: a test runs it when it needs it
+        loading.setattr(threading.Thread, "start", lambda self: None)
+        spec.loader.exec_module(app)
     monkeypatch.setattr(app, "requester_for", lambda who, on_behalf_of: Mock(
-        automated=False, sub=who.sub, record=lambda: {"requester": {"username": who.username}}))
+        automated=False, sub=who.sub, person=who, email=who.email, record=lambda: {"requester": {"username": who.username}}))
     monkeypatch.setattr(app, "public_record", lambda record: record)
     app.app.dependency_overrides[app.caller] = lambda: OPERATOR
     return app
@@ -196,3 +213,62 @@ def test_a_cluster_that_does_not_answer_is_never_read_as_gone(local, cluster):
     answer = confirm(local)
     assert (answer.status_code, answer.json()["code"]) == (503, "cluster-unreachable"), answer.text
     assert request.state == local.S.AWAITING_PRUNE
+
+
+def test_a_delete_of_a_namespace_that_cmapi_does_not_manage_is_refused(local, cluster):
+    """#1183: someone made their own namespace under the name, and the folder of the old one is still in Git."""
+    cluster.set(uid="uid-strangers", labels={})
+    answer = TestClient(local.app).delete(NAMESPACE_URL)
+    assert (answer.status_code, answer.json().get("code")) == (409, "namespace-exists-unmanaged"), answer.text
+    assert (local.REQS, local.LOCKS, cluster["deletes"]) == ({}, {}, [])
+
+
+def test_a_namespace_whose_managed_label_was_removed_since_the_plan_is_left_alone(local, cluster):
+    """#1183: the same namespace, and cmapi manages it no more. The service refuses it at its prune too."""
+    request = planned_delete(local)
+    cluster.set(labels={"team": "payments"})
+    answer = confirm(local)
+    assert (cluster["uid"], cluster["deletes"]) == (PLANNED, [])
+    assert (answer.status_code, answer.json()["code"]) == (412, "precondition-failed"), answer.text
+    assert "cmapi.net/managed=true" in answer.json()["detail"]
+    assert request.state == local.S.AWAITING_PRUNE and request.events[-1]["note"] == answer.json()["detail"]
+
+
+def test_a_create_is_refused_while_the_cluster_cannot_be_read(local, cluster, monkeypatch):
+    """#1183: a read that failed counted as "no namespace", so the check for an unmanaged one passed."""
+    cluster.set(read_fails=True, labels={})
+    local.GIT.read_folder.return_value = ({}, "sha")
+    monkeypatch.setattr(local.VALIDATOR, "validate", lambda *args: [])      # kubeconform and the Kyverno CLI
+    body = {"namespace": NS, "tier": "small", "labels": {"cmapi.net/team": "payments", "cmapi.net/cost-center": "cc-4410"},
+            "annotations": {"cmapi.net/team-dl": "payments-team@ephico2real.com"}}
+    answer = TestClient(local.app).post("/api/v1/clusters/OCP_LOCAL/namespaces", json=body)
+    assert (answer.status_code, answer.json().get("code")) == (503, "cluster-unreachable"), answer.text
+    assert (local.REQS, local.LOCKS) == ({}, {})
+
+
+def test_the_worker_keeps_a_request_whose_namespace_it_cannot_read(local, cluster, monkeypatch):
+    """#1183: the read after the apply now raises. The request stays `merged` with the reason, and the next round ends it."""
+    quota = f"clusters/OCP_LOCAL/namespaces/{NS}/resourcequota.yaml"
+    request = local.Req(id="req-1", cluster_id="OCP_LOCAL", namespace=NS, env="dev", action="create", plugin="namespaces",
+                        state=local.S.MERGED, spec=None, files={quota: 'spec: {hard: {pods: "10"}}'}, hash="h",
+                        requirement=None, ledger=None, requester={}, team=None)
+    local.REQS[request.id], local.GIT_PREV[request.id] = request, {}
+    local.LOCKS[("OCP_LOCAL", NS)] = request.id
+    cluster.set(read_fails=True)
+    rounds = []
+
+    class Stop(Exception):
+        pass
+
+    def next_round(_seconds):
+        rounds.append((request.state, [e["event"] for e in request.events], len(local.LOCKS)))
+        if len(rounds) == 2:
+            cluster.set(read_fails=False)
+        if len(rounds) == 3:
+            raise Stop
+
+    monkeypatch.setattr(local, "time", Mock(sleep=next_round))
+    with pytest.raises(Stop):
+        local.worker()
+    assert rounds == [(local.S.MERGED, [], 1), (local.S.MERGED, ["error"], 1), (local.S.SYNCED, ["error", "synced"], 0)]
+    assert "Unable to connect" in request.events[0]["note"] and cluster["applies"] == 2

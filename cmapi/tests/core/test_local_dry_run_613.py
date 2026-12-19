@@ -29,7 +29,7 @@ def local(ex, monkeypatch):
     monkeypatch.syspath_prepend(str(ex / "local"))
     import adapters
     monkeypatch.setattr(adapters, "LocalGit", Mock())
-    monkeypatch.setattr(adapters, "KubeCluster", Mock())
+    monkeypatch.setattr(adapters, "KubeCluster", Mock(return_value=Mock(**{"namespace.return_value": None})))
     spec = importlib.util.spec_from_file_location("local_app_613", ex / "local" / "app.py")
     app = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, spec.name, app)    # its dataclasses look up their module while it loads
