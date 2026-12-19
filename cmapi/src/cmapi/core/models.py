@@ -768,10 +768,10 @@ class NamespaceList(Api):
 
 class QuotaRowProblem(Api):
     code: str = Field(description="`quantity-unreadable`: cmapi cannot read a quantity of requests.cpu, requests.memory or pods "
-                                  "of the ResourceQuota, or its used over hard is out of range, so `used` leaves that key out. "
-                                  "`tier-unknown`, `tier-not-offered` or "
-                                  "`environment-not-served`: the tier label is one that the catalog does not have here, and "
-                                  "the next change of the namespace is refused with this code", examples=["tier-unknown"])
+                                  "of the ResourceQuota that `detail` names, or its used over hard is out of range, so `used` "
+                                  "leaves that key out. `tier-unknown`, `tier-not-offered` or `environment-not-served`: the "
+                                  "catalog cannot resolve the namespace's live tier label in this cluster's environment. A "
+                                  "change of the namespace checks the tier that Git holds", examples=["tier-unknown"])
     detail: str = Field(description="What, in a sentence", examples=["No tier named retired"])
 
 
@@ -785,7 +785,8 @@ class QuotaRow(Api):
     cpu: list[str | None] = Field(description="[used, hard] requests.cpu", examples=[["0", "8"]])
     memory: list[str | None] = Field(description="[used, hard] requests.memory", examples=[["0", "16Gi"]])
     pods: list[str | None] = Field(description="[used, hard] pods", examples=[["0", "50"]])
-    used: float = Field(description="Highest used/hard ratio of the three", examples=[0.0])
+    used: float = Field(description="Highest used/hard ratio of the three, over the keys with a positive hard that cmapi "
+                                    "reads; 0 when there is none", examples=[0.0])
     expires_at: str | None = Field(description="cmapi.net/expires-at", examples=[None])
     tier_hash: str | None = Field(description="Catalog hash the quota was rendered from", examples=["dec3e603bf8d"])
     tier_outdated: bool = Field(description="The catalog changed since it was rendered", examples=[False])

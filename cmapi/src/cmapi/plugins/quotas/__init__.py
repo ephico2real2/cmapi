@@ -11,7 +11,7 @@ One namespace that cmapi cannot fully read never fails the list: its row names w
 unchanged (#1159, a quantity; #1167, a tier that the catalog no longer has)."""
 from __future__ import annotations
 
-from typing import Annotated, Any, Iterator
+from typing import Annotated, Any, Iterator, Mapping
 
 from fastapi import Depends, Query, Request, Response
 from fastapi.responses import StreamingResponse
@@ -98,8 +98,8 @@ def suggest_rows(c: AppContext, who: Identity) -> list[dict[str, Any]]:
 
 def _tier_outdated(c: AppContext, env: str | None, tier: str | None, tier_hash: str | None) -> tuple[bool, dict | None]:
     """(tier-outdated, the row's problem) of a tier label. A label that the catalog does not have here, such as a retired
-    tier, is not outdated, as GET .../quota reads it (_tier_facts), and the row names the refusal that the next change of the
-    namespace would get (#1167)."""
+    tier, is not outdated, as GET .../quota reads it (_tier_facts), and the row names the TierError that resolving the live
+    label gives (#1167). A change of the namespace checks the tier that Git holds (review of PR #1172, F6)."""
     if not tier or not env:
         return False, None
     try:
@@ -108,11 +108,18 @@ def _tier_outdated(c: AppContext, env: str | None, tier: str | None, tier_hash: 
         return False, {"code": exc.code, "detail": exc.detail}
 
 
-def _unread_problem(keys: tuple[str, ...]) -> dict[str, str]:
-    """The problem of a quota whose quantities of `keys` cmapi cannot read (#1159): capacity_ledger.py, _list_usage."""
+def _unread_problem(quota: str, keys: tuple[str, ...]) -> dict[str, str]:
+    """The problem of a quota whose quantities of `keys` cmapi cannot read (#1159): capacity_ledger.py, _list_usage. It names
+    the quota, as a namespace can hold several and the row shows one (review of PR #1172, F3)."""
     return {"code": "quantity-unreadable",
-            "detail": f"cmapi cannot read {', '.join(keys)} of this ResourceQuota: a quantity does not parse, or used over hard "
-                      "is out of range. `used` leaves it out"}
+            "detail": f"cmapi cannot read {', '.join(keys)} of ResourceQuota {quota}: a quantity does not parse, or used over "
+                      "hard is out of range. `used` leaves it out"}
+
+
+def _pair(used: Mapping[str, Any], hard: Mapping[str, Any], key: str) -> list[str | None]:
+    """[used, hard] of one key, as text: a raw value of another JSON type is shown, as GET .../quota shows it, and does not
+    fail the page (review of PR #1172, F5)."""
+    return [None if v is None else str(v) for v in (used.get(key, "0"), hard.get(key))]
 
 
 def quota_rows(c: AppContext, who: Identity) -> list[dict[str, Any]]:
@@ -126,28 +133,34 @@ def quota_rows(c: AppContext, who: Identity) -> list[dict[str, Any]]:
         # (reports:read) see them from the first day.
         until = shadow_until(first.get(st.cluster_id), c.analysis.shadow_days)
         hidden = until if until is not None and not c.cfg.roles.allowed(who, LEAD_PERMISSION, env) else None
-        quotas = {q["metadata"]["namespace"]: q for q in cache.all("ResourceQuota")
-                  if (q["metadata"].get("labels") or {}).get("cmapi.net/managed") == "true"}
+        # The row shows one managed quota of its namespace, the last that the cache holds; it names every one that cmapi
+        # cannot read, so a second quota never hides it (review of PR #1172, F3).
+        quotas: dict[str, dict[str, Any]] = {}
+        unread: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
+        for q in cache.all("ResourceQuota"):
+            meta = q["metadata"]
+            if (meta.get("labels") or {}).get("cmapi.net/managed") != "true":
+                continue
+            quotas[meta["namespace"]] = q
+            if q.get("_listUnread"):
+                unread.setdefault(meta["namespace"], []).append((meta["name"], q["_listUnread"]))
         for ns in cache.all("Namespace"):
             m = ns["metadata"]
             labels, ann = m.get("labels") or {}, m.get("annotations") or {}
             if labels.get("cmapi.net/managed") != "true":
                 continue
             q = quotas.get(m["name"], {})
-            hard, used = q.get("spec", {}).get("hard", {}), q.get("status", {}).get("used", {})
+            hard, used = (q.get("spec") or {}).get("hard") or {}, (q.get("status") or {}).get("used") or {}
             tier = labels.get("cmapi.net/tier")
             tier_hash = (q.get("metadata", {}).get("annotations") or {}).get("cmapi.net/tier-hash")
             outdated, tier_problem = _tier_outdated(c, env, tier, tier_hash)
-            problems = []
-            if q.get("_listUnread"):
-                problems.append(_unread_problem(q["_listUnread"]))
+            problems = [_unread_problem(name, keys) for name, keys in sorted(unread.get(m["name"], []))]
             if tier_problem:
                 problems.append(tier_problem)
             rows.append({"name": m["name"], "clusterId": st.cluster_id, "env": labels.get("cmapi.net/env"),
                          "team": c.cfg.metadata.team_of(labels), "app": labels.get("cmapi.net/app"), "tier": tier,
-                         "cpu": [used.get("requests.cpu", "0"), hard.get("requests.cpu")],
-                         "memory": [used.get("requests.memory", "0"), hard.get("requests.memory")],
-                         "pods": [used.get("pods", "0"), hard.get("pods")],
+                         "cpu": _pair(used, hard, "requests.cpu"), "memory": _pair(used, hard, "requests.memory"),
+                         "pods": _pair(used, hard, "pods"),
                          "used": q["_listUsage"] if q else 0.0,
                          "expiresAt": ann.get("cmapi.net/expires-at"), "tierHash": tier_hash,
                          "tierOutdated": outdated, "problems": problems,

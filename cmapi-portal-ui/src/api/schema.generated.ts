@@ -10533,7 +10533,7 @@ export interface components {
             tierOutdated: boolean;
             /**
              * Used
-             * @description Highest used/hard ratio of the three
+             * @description Highest used/hard ratio of the three, over the keys with a positive hard that cmapi reads; 0 when there is none
              * @example 0
              */
             used: number;
@@ -10580,7 +10580,7 @@ export interface components {
         QuotaRowProblem: {
             /**
              * Code
-             * @description `quantity-unreadable`: cmapi cannot read a quantity of requests.cpu, requests.memory or pods of the ResourceQuota, or its used over hard is out of range, so `used` leaves that key out. `tier-unknown`, `tier-not-offered` or `environment-not-served`: the tier label is one that the catalog does not have here, and the next change of the namespace is refused with this code
+             * @description `quantity-unreadable`: cmapi cannot read a quantity of requests.cpu, requests.memory or pods of the ResourceQuota that `detail` names, or its used over hard is out of range, so `used` leaves that key out. `tier-unknown`, `tier-not-offered` or `environment-not-served`: the catalog cannot resolve the namespace's live tier label in this cluster's environment. A change of the namespace checks the tier that Git holds
              * @example tier-unknown
              */
             code: string;

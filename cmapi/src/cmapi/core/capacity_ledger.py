@@ -35,13 +35,15 @@ MANAGED = "cmapi.net/managed"
 NANO = 9                                    # qty() is exact to 1e-9 of the unit, so nano-units are exact integers
 
 
-def _quantity(value: Any) -> Decimal | None:
-    """A quantity, or None for one that cmapi cannot read: not a quantity, past qty's range, or too large to count in
-    nano-units. 1e999991 and more pass qty and overflow Decimal's exponent in scaleb(NANO), which failed the whole
-    ResourceQuota list of the cluster at admission (#1171)."""
+def _quantity(value: Any, *, nano: bool = True) -> Decimal | None:
+    """A quantity, or None for one that cmapi cannot read: not a quantity, past qty's range, or (with `nano`) too large to
+    count in nano-units. 1e999991 and more pass qty and overflow Decimal's exponent in scaleb(NANO), which failed the whole
+    ResourceQuota list of the cluster at admission (#1171). Pods are a count, never taken to nano-units, so they pass
+    nano=False and keep every value that qty reads (review of PR #1172, F1)."""
     try:
         parsed = qty(value)
-        parsed.scaleb(NANO)
+        if nano:
+            parsed.scaleb(NANO)
     except (TypeError, ValueError, DecimalException):
         return None
     return parsed
@@ -105,7 +107,7 @@ def _list_usage(hard: Mapping[str, Decimal | None], used: Mapping[str, Decimal |
     usage, unread = 0.0, []
     for k in LIST_KEYS:
         limit, consumed = hard.get(k, 0), used.get(k, 0)
-        if limit is None or (limit and consumed is None):
+        if limit is None or consumed is None:          # named even with no positive limit (review of PR #1172, F2)
             unread.append(k)
             continue
         if not limit:
@@ -129,8 +131,8 @@ def quota_facts(obj: Mapping[str, Any]) -> QuotaFacts | None:
     spec = obj.get("spec") or {}
     hard, used = spec.get("hard") or {}, (obj.get("status") or {}).get("used") or {}
     keys = ("requests.cpu", "cpu", "requests.memory", "memory", "pods")
-    parsed_hard = {k: _quantity(hard[k]) for k in keys if k in hard}
-    parsed_used = {k: _quantity(used[k]) for k in keys if k in used}
+    parsed_hard = {k: _quantity(hard[k], nano=k != "pods") for k in keys if k in hard}
+    parsed_used = {k: _quantity(used[k], nano=k != "pods") for k in keys if k in used}
     return QuotaFacts(str(meta.get("namespace") or ""), is_scoped(spec), *_list_usage(parsed_hard, parsed_used),
                       tuple(_bound(parsed_hard, parsed_used, r) for r in RESOURCES))
 

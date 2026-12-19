@@ -72,7 +72,7 @@ def test_a_quantity_that_cannot_be_read_marks_its_row_and_the_list_answers_200(g
     assert {k: items[k] for k in before} == before                  # the other rows are what they were, with no `problems`
     row = items["orders"]
     assert row["problems"] == [{"code": "quantity-unreadable",
-                                "detail": "cmapi cannot read requests.cpu of this ResourceQuota: a quantity does not parse, or "
+                                "detail": "cmapi cannot read requests.cpu of ResourceQuota q: a quantity does not parse, or "
                                           "used over hard is out of range. `used` leaves it out"}]
     assert row["used"] == 0.9                                       # the pods that it can read
     assert row["cpu"] == ["1", bad]                                 # as the cluster has it
@@ -189,3 +189,73 @@ def test_both_problems_on_one_row_are_both_named(good):
     load(ctx)
     row = next(r for r in rows_of(client, headers).json()["items"] if r["name"] == "orders")
     assert [p["code"] for p in row["problems"]] == ["quantity-unreadable", "tier-unknown"]
+
+
+# ---- review of PR #1172 (reviewer 2)
+
+def test_a_row_that_cmapi_reads_in_full_has_no_problems_on_the_wire(good):
+    """F7: the rows compared above both pass through one serializer, so they would match with `problems: []` too. A row
+    that cmapi reads in full must stay what main sends: no `problems` key at all."""
+    client, ctx, kube, headers, before = good
+    assert all("problems" not in row for row in before.values())
+    seed(kube, "orders", {"pods": "12x"}, {})
+    load(ctx)
+    items = {r["name"]: r for r in rows_of(client, headers).json()["items"]}
+    assert all("problems" not in items[name] for name in before)
+    assert "problems" not in rows_of(client, headers, EXPORT).text.splitlines()[0].split(",")
+
+
+def test_a_pods_ratio_that_main_read_is_still_read(good):
+    """F1: pods are never counted in nano-units, so a pods quantity that qty reads is read, as on main (used 1.0)."""
+    client, ctx, kube, headers, _ = good
+    seed(kube, "orders", {"pods": "1e999999"}, {"pods": "1e999999"})
+    load(ctx)
+    row = next(r for r in rows_of(client, headers).json()["items"] if r["name"] == "orders")
+    assert row["used"] == 1.0 and "problems" not in row
+
+
+@pytest.mark.parametrize("hard", [{"pods": "0"}, {}], ids=["zero-limit", "no-limit"])
+def test_a_used_quantity_that_cannot_be_read_is_named_without_a_limit_too(good, hard):
+    """F2: a quantity that does not parse is named whether or not its key has a positive limit."""
+    client, ctx, kube, headers, _ = good
+    seed(kube, "orders", {**hard, "requests.cpu": "2"}, {"pods": "12x", "requests.cpu": "1"})
+    load(ctx)
+    row = next(r for r in rows_of(client, headers).json()["items"] if r["name"] == "orders")
+    assert row["used"] == 0.5 and row["pods"] == ["12x", hard.get("pods")]
+    assert [p["code"] for p in row["problems"]] == ["quantity-unreadable"] and "pods" in row["problems"][0]["detail"]
+
+
+def test_a_second_managed_quota_does_not_hide_the_one_that_cannot_be_read(good):
+    """F3: the row shows one quota of a namespace (the last that the cache holds, as on main); a quota that cmapi cannot
+    read is named whichever one that is."""
+    client, ctx, kube, headers, _ = good
+    seed(kube, "orders", {"requests.cpu": "12x"}, {})
+    kube.objects["ResourceQuota", "orders", "orders-quota"] = {
+        "metadata": {"namespace": "orders", "name": "orders-quota", "labels": {"cmapi.net/managed": "true"}},
+        "spec": {"hard": {"pods": "10"}}, "status": {"used": {"pods": "9"}}}
+    shown = set()
+    for _ in range(2):                                      # both orders of the two quotas in the cache
+        load(ctx)
+        row = next(r for r in rows_of(client, headers).json()["items"] if r["name"] == "orders")
+        assert [p["code"] for p in row["problems"]] == ["quantity-unreadable"]
+        assert "requests.cpu of ResourceQuota q" in row["problems"][0]["detail"]
+        shown.add(row["cpu"][1])
+        key = ("ResourceQuota", "orders", "q")
+        kube.objects[key] = kube.objects.pop(key)
+    assert shown == {"12x", None}                           # the order did change which quota the row shows
+
+
+@pytest.mark.parametrize("hard, used, pods", [({"pods": 10}, {"pods": 8}, ["8", "10"]),
+                                              ({"pods": []}, {"pods": "1"}, ["1", "[]"]),
+                                              (None, None, ["0", None])],
+                         ids=["a-number", "a-list", "null-maps"])
+def test_a_value_that_is_not_a_string_or_a_null_map_does_not_fail_the_list(good, hard, used, pods):
+    """F5: a raw value of another JSON type, or a null `hard` or `used`, is shown as text (as GET .../quota does) or as
+    empty, and does not fail the page."""
+    client, ctx, kube, headers, before = good
+    seed(kube, "orders", hard, used)
+    load(ctx)
+    items = {r["name"]: r for r in rows_of(client, headers).json()["items"]}
+    assert {k: items[k] for k in before} == before
+    assert items["orders"]["pods"] == pods
+    assert exported(client, headers)["orders"]["podsHard"] == (pods[1] or "")

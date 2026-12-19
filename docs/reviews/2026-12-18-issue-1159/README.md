@@ -72,3 +72,18 @@ the suggestion, both problems on one row, and (#1171) a hard or used quantity to
 the other namespaces unchanged. Each asserts that the other rows are what they were before the bad namespace
 arrived. `test_api_capacity_1126.py`: F4's test now asserts that the list and the suggestion both answer 200, the suggestion
 still Lister.suggest over the quota rows.
+
+## Review (reviewer 2, Opus 5.5, on `fe536aa1`)
+
+Reviewer 1 (Codex gpt-6.3-astra) reported F1 to F7. Reviewer 2 checked each with a service test on PostgreSQL 16 and
+applied the accepted ones as one set. Each new test fails on `fe536aa1` and passes after.
+
+| Finding | Ruling | Change |
+|---|---|---|
+| F1: a pods ratio that main read (`1e999999` over `1e999999`, `used` 1.0) became unreadable | Accepted | `_quantity(..., nano=False)` for pods, which are never taken to nano-units |
+| F2: a used quantity that does not parse was not named when its key has no positive hard | Accepted | `_list_usage` names a key whose hard or used is unreadable before it skips a zero limit |
+| F3: a second managed quota of the namespace hid the one that cmapi cannot read | Accepted, plainer fix | The row still shows the quota it showed on main; `problems` names every unreadable managed quota of the namespace, by name |
+| F4: extreme quantities break `GET /api/v1/capacity` totals | Out of scope | Identical on main; a separate issue (capacity endpoint, needs a contract decision) |
+| F5: a null `hard` or `used`, or a raw value that is not a string, failed the page | Accepted | Null maps read as empty; `_pair` shows a raw value as text, as `GET .../quota` does |
+| F6: the contract promised the next change's refusal | Accepted, no test | `QuotaRowProblem.code` and `QuotaRow.used` describe what the row observes |
+| F7: no test caught the removal of the omission guard | Accepted, plainer test | One test asserts that a fully read row has no `problems` key; it fails when `exclude_if` is removed |
