@@ -590,11 +590,14 @@ def capacity_check(body: CapacityCheckRequest, who: Identity = Depends(require("
                    c: AppContext = Depends(ctx)) -> dict[str, Any]:
     """The capacity check that every plan makes (docs/02, "The quota and namespace planners call capacity.check() through
     core"), asked on its own and changing nothing: no request, no hold. The size is the tier's quota of the cluster's
-    environment, or custom values with `tier: custom`, its binding `requests.cpu` and `requests.memory`. With `namespace`,
-    only the increase over that namespace's binding quota on the cluster counts, as a quota change's plan counts it, and its
-    own hold is left out. The check counts the cluster's committed quota and the holds of open requests and placements,
-    against its size × overcommit (`status` as a plan reads it: `exceeded` is what a plan answers 422 `capacity-exceeded` to).
-    The answer is 200 whatever the status.
+    environment, or custom values with `tier: custom`, its binding `requests.cpu` and `requests.memory`. The check counts the
+    cluster's committed quota and the holds of open requests and placements, against its size × overcommit (`status` as a plan
+    reads it: `exceeded` is what a plan answers 422 `capacity-exceeded` to). The answer is 200 whatever the status.
+
+    With `namespace`, only the increase over what that namespace commits on the cluster now counts, and its own hold is left
+    out. A namespace commits the smallest hard value of its managed, unscoped quotas, where `cpu` is the same resource as
+    `requests.cpu`, and `memory` as `requests.memory`. A quota that cmapi cannot read counts at the namespace's live requests.
+    While the cluster's commitment is not known, `status` is `unknown` and `asked` can be the whole size.
 
     Needs capacity:read in the cluster's environment; another cluster answers 404 `cluster-not-found`. A size the tier
     catalog refuses is 422 `validation-failed`; a `namespace` that the cluster does not have is 404 `object-not-found`."""
@@ -609,8 +612,12 @@ def capacity_check(body: CapacityCheckRequest, who: Identity = Depends(require("
     if body.namespace is not None:
         if not is_label(body.namespace) or st.cache is None or st.cache.namespace(body.namespace) is None:
             raise Problem(404, "object-not-found", f"{body.namespace} is not on {body.cluster_id}")
-        requests_, quotas = quota_now(st.cache).get(body.namespace, ({}, {}))
-        delta = {r: max(asked[r] - Decimal(str(quotas.get(r) or 0)), Decimal(0)) for r in RESOURCES}
+        # What the namespace commits now, from the ledger whose total the check below adds the increase to (#1180). With no
+        # ledger the check answers unknown. Read `st.ledger` once: the registry clears it when the cluster drops (#402).
+        ledger = st.ledger
+        if ledger is not None:
+            committed = ledger.namespace_committed(body.namespace)
+            delta = {r: max(asked[r] - committed[r], Decimal(0)) for r in RESOURCES}
     cap = c.pipeline.capacity.check(body.cluster_id, env, float(delta["cpu"]), float(delta["memory"]),
                                    namespace=body.namespace)
     detail = dict(cap.detail)

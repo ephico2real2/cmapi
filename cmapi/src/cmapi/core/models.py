@@ -2661,7 +2661,8 @@ class SweepRun(Api):
 class CapacityCheckRequest(RequestBody):
     cluster_id: str = Field(description="The cluster to check", examples=["CRC"])
     namespace: str | None = Field(default=None, description="An existing namespace whose quota would change: only the "
-                                                            "increase over its quota counts, and its own hold does not",
+                                                            "increase over what it commits now counts, and its own hold "
+                                                            "does not",
                                   examples=[None])
     tier: str | None = Field(default=None, description="A tier of the cluster's environment (GET /tiers); `small` when "
                                                        "neither tier nor quota is sent", examples=["medium"])

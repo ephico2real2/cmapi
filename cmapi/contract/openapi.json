@@ -2619,7 +2619,7 @@
                 "type": "null"
               }
             ],
-            "description": "An existing namespace whose quota would change: only the increase over its quota counts, and its own hold does not",
+            "description": "An existing namespace whose quota would change: only the increase over what it commits now counts, and its own hold does not",
             "examples": [
               null
             ],
@@ -25140,7 +25140,7 @@
     },
     "/api/v1/capacity:check": {
       "post": {
-        "description": "The capacity check that every plan makes (docs/02, \"The quota and namespace planners call capacity.check() through\ncore\"), asked on its own and changing nothing: no request, no hold. The size is the tier's quota of the cluster's\nenvironment, or custom values with `tier: custom`, its binding `requests.cpu` and `requests.memory`. With `namespace`,\nonly the increase over that namespace's binding quota on the cluster counts, as a quota change's plan counts it, and its\nown hold is left out. The check counts the cluster's committed quota and the holds of open requests and placements,\nagainst its size \u00d7 overcommit (`status` as a plan reads it: `exceeded` is what a plan answers 422 `capacity-exceeded` to).\nThe answer is 200 whatever the status.\n\nNeeds capacity:read in the cluster's environment; another cluster answers 404 `cluster-not-found`. A size the tier\ncatalog refuses is 422 `validation-failed`; a `namespace` that the cluster does not have is 404 `object-not-found`.\n\n**Requires** `capacity:read`.",
+        "description": "The capacity check that every plan makes (docs/02, \"The quota and namespace planners call capacity.check() through\ncore\"), asked on its own and changing nothing: no request, no hold. The size is the tier's quota of the cluster's\nenvironment, or custom values with `tier: custom`, its binding `requests.cpu` and `requests.memory`. The check counts the\ncluster's committed quota and the holds of open requests and placements, against its size \u00d7 overcommit (`status` as a plan\nreads it: `exceeded` is what a plan answers 422 `capacity-exceeded` to). The answer is 200 whatever the status.\n\nWith `namespace`, only the increase over what that namespace commits on the cluster now counts, and its own hold is left\nout. A namespace commits the smallest hard value of its managed, unscoped quotas, where `cpu` is the same resource as\n`requests.cpu`, and `memory` as `requests.memory`. A quota that cmapi cannot read counts at the namespace's live requests.\nWhile the cluster's commitment is not known, `status` is `unknown` and `asked` can be the whole size.\n\nNeeds capacity:read in the cluster's environment; another cluster answers 404 `cluster-not-found`. A size the tier\ncatalog refuses is 422 `validation-failed`; a `namespace` that the cluster does not have is 404 `object-not-found`.\n\n**Requires** `capacity:read`.",
         "operationId": "capacity_capacity_check",
         "requestBody": {
           "content": {
