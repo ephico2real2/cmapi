@@ -4148,7 +4148,7 @@ export interface components {
             snapshot: components["schemas"]["CapacitySnapshotState"];
             /**
              * State
-             * @description What can be said of its figures: `ok`; `loading` (the quotas, or the nodes of a cluster sized by them, are being listed); `not-imported` (clusters.yaml names the cluster and no import Secret does: nothing was tried); `unreachable` (the import is not connected: the detail names its status of GET /clusters); `forbidden` (cmapi-reader may not list ResourceQuotas); `stale` (no good read for 30 minutes: the figures are the last ones read); `no-size` (no `simulatedCapacity`, and the nodes' allocatable is not known)
+             * @description What can be said of its figures: `ok`; `loading` (the quotas, or the nodes of a cluster sized by them, are being listed; or a managed quota whose CPU or memory cmapi cannot read has no `status.used` yet, so its namespace's live requests are not known); `not-imported` (clusters.yaml names the cluster and no import Secret does: nothing was tried); `unreachable` (the import is not connected: the detail names its status of GET /clusters); `forbidden` (cmapi-reader may not list ResourceQuotas); `stale` (no good read for 30 minutes: the figures are the last ones read); `no-size` (no `simulatedCapacity`, and the nodes' allocatable is not known)
              * @example ok
              * @enum {string}
              */
@@ -10580,7 +10580,7 @@ export interface components {
         QuotaRowProblem: {
             /**
              * Code
-             * @description `quantity-unreadable`: cmapi cannot read a quantity of requests.cpu, requests.memory or pods of the ResourceQuota that `detail` names, or its used over hard is out of range, so `used` leaves that key out. `tier-unknown`, `tier-not-offered` or `environment-not-served`: the catalog cannot resolve the namespace's live tier label in this cluster's environment. A change of the namespace checks the tier that Git holds
+             * @description `quantity-unreadable`: cmapi cannot read a quantity of requests.cpu, requests.memory, pods, cpu or memory of the ResourceQuota that `detail` names, or its used over hard is out of range, so `used` leaves that key out. When cmapi reads no hard value of CPU or memory, capacity counts that resource at the namespace's live requests (`status.used`), and `detail` says so. `tier-unknown`, `tier-not-offered` or `environment-not-served`: the catalog cannot resolve the namespace's live tier label in this cluster's environment. A change of the namespace checks the tier that Git holds
              * @example tier-unknown
              */
             code: string;

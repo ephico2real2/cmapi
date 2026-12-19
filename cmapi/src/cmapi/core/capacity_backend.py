@@ -75,10 +75,17 @@ def _read_cached_quotas(cache: WatchCache, ledger: CapacityLedger | None) -> Quo
                          None)
     if ledger is None:
         return QuotaRead("loading", "the cluster's quota ledger has not started", last, None)
+    totals = ledger.totals()
+    if totals.uncounted:
+        # A quota whose CPU or memory cmapi cannot read counts at the namespace's live requests, and the quota controller has
+        # not reported them yet (#1175): the commitment is not known until it does, so no headroom is shown over a guess.
+        return QuotaRead("loading", f"{totals.uncounted} managed ResourceQuota(s) set a CPU or memory quantity that cmapi "
+                                    "cannot read and report no status.used yet: they count at the namespace's live requests "
+                                    "once Kubernetes reports them", last, None)
     if stale:
         return QuotaRead("stale", f"the ResourceQuota watch is stale: no good read for over {cache.RELIST_SECONDS}s", last,
-                         ledger.totals())
-    return QuotaRead("ok", None, last, ledger.totals(), ledger)
+                         totals)
+    return QuotaRead("ok", None, last, totals, ledger)
 
 
 @dataclass(frozen=True)

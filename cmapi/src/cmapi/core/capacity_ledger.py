@@ -14,6 +14,9 @@ The rules (docs/16, "For each resource, the namespace-wide hard value is the sma
   bound among its unscoped quotas, never their sum. Its use (`status.used`) is the binding quota's.
 - A scoped quota (`spec.scopes` or `spec.scopeSelector`) bounds only the pods its scope selects, not the namespace: it is left
   out of the totals and counted in `scoped_quotas`.
+- A quota whose every hard name of a resource cmapi cannot read counts that resource at the namespace's live requests, its
+  `status.used` (docs/02, "Accuracy controls"; #1175). Until the quota reports a use, it is counted in `uncounted`, and the
+  cluster's commitment is not known: never more headroom than exists.
 
 `recount` computes the same totals from the quotas in one pass; the ledger's property test holds the incremental totals to it.
 """
@@ -75,8 +78,10 @@ class QuotaFacts:
     namespace: str
     scoped: bool
     list_usage: float                         # the largest used/hard of LIST_KEYS, over the keys that cmapi can read
-    list_unread: tuple[str, ...]              # the keys of LIST_KEYS that cmapi cannot read: left out of list_usage
+    list_unread: tuple[str, ...]              # the keys of LIST_KEYS, and the cpu and memory aliases, that cmapi cannot read
     bounds: tuple[Bound | None, Bound | None]     # cpu, memory; None when the quota bounds neither name of the resource
+    at_requests: tuple[str, ...] = ()             # the resources counted at the live requests: cmapi reads no hard name of them
+    uncounted: bool = False                       # one of those has no live requests yet, so the quota cannot be counted
 
 
 def is_scoped(spec: Mapping[str, Any]) -> bool:
@@ -85,21 +90,33 @@ def is_scoped(spec: Mapping[str, Any]) -> bool:
     return bool(spec.get("scopes")) or bool((spec.get("scopeSelector") or {}).get("matchExpressions"))
 
 
-def _bound(hard: Mapping[str, Decimal | None], used: Mapping[str, Decimal | None], resource: str) -> Bound | None:
-    named = [(int(b.scaleb(NANO)), k) for k in REQUEST_KEYS[resource] if (b := hard.get(k)) is not None]
-    if not named:
-        return None
-    value, key = min(named, key=lambda bk: bk[0])
-    # The binding name's use; the other name reports the same sum of pod requests, so it stands in while the first is absent.
-    for k in (key, *REQUEST_KEYS[resource]):
+def _live_requests(used: Mapping[str, Decimal | None], keys: Iterable[str]) -> int | None:
+    """The first use that `keys` report, in nano-units. Both names of a resource report the same sum of pod requests."""
+    for k in keys:
         if (u := used.get(k)) is not None:
-            return Bound(value, int(u.scaleb(NANO)))
-    return Bound(value, None)
+            return int(u.scaleb(NANO))
+    return None
+
+
+def _bound(hard: Mapping[str, Decimal | None], used: Mapping[str, Decimal | None], resource: str) -> Bound | None:
+    """What the quota bounds of `resource`. `hard` holds each name that the quota sets, None for one cmapi cannot read."""
+    names = [k for k in REQUEST_KEYS[resource] if k in hard]
+    if not names:
+        return None
+    readable = [(int(b.scaleb(NANO)), k) for k in names if (b := hard[k]) is not None]
+    if not readable:
+        # docs/02: "a quota cmapi cannot parse counts at the namespace's live requests". None until the quota reports them.
+        live = _live_requests(used, REQUEST_KEYS[resource])
+        return Bound(live, live) if live is not None else None
+    # A readable name binds even beside an unreadable one: Kubernetes enforces both, so the namespace commits no more than it.
+    value, key = min(readable, key=lambda bk: bk[0])
+    # The binding name's use; the other name stands in while the first is absent.
+    return Bound(value, _live_requests(used, (key, *REQUEST_KEYS[resource])))
 
 
 def _list_usage(hard: Mapping[str, Decimal | None], used: Mapping[str, Decimal | None]) -> tuple[float, tuple[str, ...]]:
     """The list's use, and the keys it could not read. The list uses the three literal keys, even when a CPU or memory alias
-    binds the ledger more tightly.
+    binds the ledger more tightly; an alias that cmapi cannot read is named all the same.
 
     A key whose hard or used quantity did not parse (None), or whose ratio is past what a float holds, is left out of the use
     and named, so its row says so and the other rows are unchanged (#1159). docs/02, "Quotas and LimitRanges, free-form":
@@ -120,6 +137,8 @@ def _list_usage(hard: Mapping[str, Decimal | None], used: Mapping[str, Decimal |
             usage = max(usage, ratio)
         else:
             unread.append(k)
+    # The aliases are not shown on the list, but capacity counts them, so one that cmapi cannot read is named too (#1175).
+    unread += [k for k in ("cpu", "memory") if (k in hard and hard[k] is None) or (k in used and used[k] is None)]
     return usage, tuple(unread)
 
 
@@ -133,14 +152,21 @@ def quota_facts(obj: Mapping[str, Any]) -> QuotaFacts | None:
     keys = ("requests.cpu", "cpu", "requests.memory", "memory", "pods")
     parsed_hard = {k: _quantity(hard[k], nano=k != "pods") for k in keys if k in hard}
     parsed_used = {k: _quantity(used[k], nano=k != "pods") for k in keys if k in used}
+    bounds = tuple(_bound(parsed_hard, parsed_used, r) for r in RESOURCES)
+    # The resources that the quota names and whose every hard name cmapi cannot read: counted at the live requests.
+    at_requests = tuple(r for r in RESOURCES
+                        if (named := [k for k in REQUEST_KEYS[r] if k in parsed_hard])
+                        and all(parsed_hard[k] is None for k in named))
+    uncounted = any(bounds[RESOURCES.index(r)] is None for r in at_requests)
     return QuotaFacts(str(meta.get("namespace") or ""), is_scoped(spec), *_list_usage(parsed_hard, parsed_used),
-                      tuple(_bound(parsed_hard, parsed_used, r) for r in RESOURCES))
+                      bounds, at_requests, uncounted)
 
 
 @dataclass(frozen=True, slots=True)
 class NamespaceFigures:
     """One namespace's share of the totals: per resource, the binding (smallest) unscoped bound."""
     bounds: tuple[Bound | None, Bound | None]
+    uncounted: int = 0                            # its unscoped quotas that cannot be counted yet (QuotaFacts.uncounted)
 
 
 def namespace_figures(quotas: Iterable[QuotaFacts]) -> NamespaceFigures | None:
@@ -155,7 +181,7 @@ def namespace_figures(quotas: Iterable[QuotaFacts]) -> NamespaceFigures | None:
         # then the larger use. Every unscoped quota charges the same pods, so their uses differ only while a status lags; the
         # larger is the conservative one, and the choice never depends on the order the quotas arrived in.
         out.append(min(bounds, key=lambda b: (b.hard, b.used is None, -(b.used or 0)), default=None))
-    return NamespaceFigures((out[0], out[1]))
+    return NamespaceFigures((out[0], out[1]), sum(q.uncounted for q in unscoped))
 
 
 @dataclass(frozen=True)
@@ -166,6 +192,7 @@ class LedgerTotals:
     used_missing: dict[str, int]                  # resource -> namespaces whose binding quota reports no use: `used` is partial
     namespaces: int                               # namespaces with an unscoped managed quota
     scoped_quotas: int                            # managed quotas left out because they are scoped
+    uncounted: int = 0                            # unscoped managed quotas that cannot be counted yet: committed is not known
 
     def quota_used(self, resource: str) -> Decimal | None:
         """The use within the managed quotas, or None when any binding quota has not reported its use: never a partial sum."""
@@ -196,11 +223,13 @@ class _Acc:
     used: list[int] = field(default_factory=lambda: [0, 0])
     missing: list[int] = field(default_factory=lambda: [0, 0])
     namespaces: int = 0
+    uncounted: int = 0
 
     def add(self, figures: NamespaceFigures | None, sign: int) -> None:
         if figures is None:
             return
         self.namespaces += sign
+        self.uncounted += sign * figures.uncounted
         for i, b in enumerate(figures.bounds):
             if b is None:
                 continue
@@ -213,7 +242,7 @@ class _Acc:
     def totals(self, scoped: int) -> LedgerTotals:
         return LedgerTotals({r: amount(n) for r, n in zip(RESOURCES, self.committed)},
                             {r: amount(n) for r, n in zip(RESOURCES, self.used)},
-                            dict(zip(RESOURCES, self.missing)), self.namespaces, scoped)
+                            dict(zip(RESOURCES, self.missing)), self.namespaces, scoped, self.uncounted)
 
 
 class CapacityLedger:
@@ -238,7 +267,8 @@ class CapacityLedger:
             facts = quota_facts(value)
             self._put(key, facts)
             if facts is not None:
-                return {**value, "_listUsage": facts.list_usage, "_listUnread": facts.list_unread}
+                return {**value, "_listUsage": facts.list_usage, "_listUnread": facts.list_unread,
+                        "_atRequests": facts.at_requests}
         return value
 
     def dropped(self, kind: str, key: str) -> None:
