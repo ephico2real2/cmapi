@@ -685,6 +685,27 @@ def test_probe_window(tmp_path, status, rc, seconds, verdict):
     assert report["criteria"]["/livez"] != "pass"
 
 
+def test_livez_needs_a_sample_for_every_two_seconds_of_the_window(tmp_path):
+    """Review of #1128 (reviewer 2): one good /livez sample in a 10-minute window passed the criterion."""
+    from checks import check_probes
+
+    path = tmp_path / "probes.jsonl"
+
+    def verdict(seconds):
+        rows = [dict(time=datetime.fromtimestamp(t, timezone.utc).isoformat(), path="/livez", pod="api-a", http_code=200,
+                     curl_rc=0, time_total=0.01, size_download=0) for t in seconds]
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        report = new_report("budget", None)
+        check_probes(report, path, 100, 700, ["api-a"])
+        return report["criteria"]["/livez"], report["probes"].get("reason", "")
+
+    assert verdict(range(100, 701)) == ("pass", "")
+    assert verdict(range(100, 701, 2)) == ("pass", "")
+    # The sampler stalled after 30 seconds: its good samples say nothing about the other 9.5 minutes.
+    result, reason = verdict(range(100, 130))
+    assert result == "fail" and "api-a" in reason and "every 2 seconds" in reason
+
+
 @pytest.mark.parametrize("size,second_status", [(1024, 200), (0, 503), (0, None)])
 def test_probe_replicas(tmp_path, size, second_status):
     from checks import check_probes

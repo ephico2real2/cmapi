@@ -135,7 +135,11 @@ def check_probes(report, path, first, last, pods):
     probes.update(pods=stats_by_pod, livezFailures=failures)
     probes.pop("reason", None)
     missing = [pod for pod, paths in stats_by_pod.items() if not paths["/livez"]["samples"]]
-    report["criteria"]["/livez"] = "pass" if stats_by_pod and not missing and not failures else "fail"
+    # probe.sh takes a sample a second: 600 in the 609 s window of #1146's run, with its node overloaded. With fewer than
+    # one for every 2 seconds, the pod was not watched for the whole window, and its good samples prove nothing.
+    sparse = [pod for pod, paths in stats_by_pod.items()
+              if pod not in missing and paths["/livez"]["samples"] < (last - first) / 2]
+    report["criteria"]["/livez"] = "pass" if stats_by_pod and not missing and not sparse and not failures else "fail"
     if failures and all(
         r["http_code"] == 404 or r["curl_rc"] == 7 or (r["http_code"] == 200 and r["size_download"] > 0)
         for r in failures
@@ -144,6 +148,9 @@ def check_probes(report, path, first, last, pods):
     elif missing or not stats_by_pod:
         absent = ", ".join(missing) or "no running API pods"
         probes["reason"] = f"No /livez samples in the measured k6 window: {absent}"
+    elif sparse:
+        probes["reason"] = ("Fewer than one /livez sample for every 2 seconds of the measured k6 window: "
+                            + ", ".join(sparse))
 
 
 def budget_ms(route):
