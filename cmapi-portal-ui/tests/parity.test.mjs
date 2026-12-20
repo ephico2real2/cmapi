@@ -7,9 +7,9 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { AxeBuilder } from "@axe-core/playwright";
 import { chromium } from "playwright";
 import { distPage, serve, TABS } from "../../tests/portal/views.mjs";
+import { axeAtRest } from "./axe-at-rest.mjs";
 import { walkAdmin } from "./parity-admin.mjs";
 import { compareState } from "./parity-read.mjs";
 
@@ -508,7 +508,7 @@ for (const width of [1440, 820, 390]) {
     if (layout.leftover) findings.push(`${label} at ${width}: a leftover placeholder`);
     await page.screenshot({ path: join(out, `${label.replace(/\s+/g, "-").toLowerCase()}-${width}.png`) });
     if (width !== 820) {
-      const scan = await new AxeBuilder({ page }).analyze();
+      const scan = await axeAtRest(page);
       for (const v of scan.violations) {
         if (v.impact === "serious" || v.impact === "critical") findings.push(`${label} at ${width}: axe ${v.impact} ${v.id} (${v.nodes.length}): ${v.nodes[0].target}`);
       }

@@ -8,8 +8,8 @@ import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { Readable } from "node:stream";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AxeBuilder } from "@axe-core/playwright";
 import { chromium } from "playwright";
+import { axeAtRest } from "../axe-at-rest.mjs";
 import { withoutProposed } from "../proposed.mjs";
 import { adminState, OP_TEMPLATES, operationRow, RELOADED as STAND_IN_RELOADED, RESTART as STAND_IN_RESTART } from "./standin-admin.mjs";
 import { apiHandler, SAMPLES, servePortal, startApi, startIssuer, USERS } from "./standin.mjs";
@@ -828,7 +828,7 @@ try {
           await page.screenshot({ path: join(out, `${name}-${width}-${theme}.png`) });
           await page.setViewportSize({ width, height: 1000 });
           if (width !== 820) {
-            const scan = await new AxeBuilder({ page }).analyze();
+            const scan = await axeAtRest(page);
             for (const v of scan.violations) if (v.impact === "serious" || v.impact === "critical") findings.push(`${name} at ${width} (${theme}): axe ${v.impact} ${v.id}: ${v.nodes[0].target}`);
           }
         }

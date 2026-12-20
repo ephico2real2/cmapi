@@ -7,8 +7,8 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { AxeBuilder } from "@axe-core/playwright";
 import { chromium, errors as playwrightErrors } from "playwright";
+import { animationsEnded, axeAtRest, running } from "../axe-at-rest.mjs";
 import { checkComboBoxLifecycle } from "../combobox.mjs";
 import { withoutProposed } from "../proposed.mjs";
 import { capacityFleet, capacityGroups, COMPANY_KEYS, expirationsFrom, KEYS_479, heldPageRows, namespaceRecord, namespacesOfMockup, policyCluster, policyFleet, policyFleetWith, policyRowsFrom, quotaCsv, quotaQueryOf, quotasFrom, quotaSuggest,
@@ -2761,12 +2761,7 @@ try {
 
   // The theme class starts CSS transitions of PatternFly's colours. A screenshot or an axe scan in the next statement can read a
   // colour between the light value and the dark value: main's CI failed that way with a contrast finding on "Sign out" (#221).
-  // An animation with no end (a spinner) is not waited for.
-  const FINITE = "(a) => a.effect?.getComputedTiming().endTime !== Infinity && a.playState !== \"finished\"";
-  const running = (page) => page.evaluate(`document.getAnimations().filter(${FINITE}).length`);
-  const settled = (page) => page.evaluate(`Promise.race([
-    Promise.all(document.getAnimations().filter(${FINITE}).map((a) => a.finished.catch(() => undefined))),
-    new Promise((_, refuse) => setTimeout(() => refuse(new Error("the theme transition did not end in 5 s")), 5000))])`).then(() => undefined);
+  // animationsEnded() (axe-at-rest.mjs) waits for them.
   // PatternFly's Tabs show or hide their scroll buttons after two timers (react-core 6.7.0, Tabs.js): handleScrollButtons
   // decides 100 ms after a mount, a resize or a scroll of the tab list, and componentDidUpdate sets pf-m-scrollable 100 ms
   // after that, which starts the buttons' 125 ms margin, transform and opacity transitions. A transition exists only once its
@@ -2795,7 +2790,7 @@ try {
       assert.fail(`the tab bar's scroll buttons never came to rest: ${await page.evaluate(() => [...document.querySelectorAll(".pf-v6-c-tabs")].map((t) => t.className).join(" | "))}`);
     }
     // A click before the read (Reject, Plan change) starts transitions of its own, which can start after the first wait began.
-    for (let round = 0; round < 5 && (round === 0 || await running(page)); round++) await settled(page);
+    await animationsEnded(page);
   }
 
   await check("7 layout at 390, 820 and 1440 px in each theme, and axe at phone and desktop width", async () => {
@@ -2816,7 +2811,7 @@ try {
         assert.ok(await page.getByRole("tab", { name: "Requests" }).count(), `${width}: the tab is reachable`);
         await page.screenshot({ path: join(out, `requests-${width}-${theme}.png`), fullPage: true });
         if (width !== 820) {
-          const scan = await new AxeBuilder({ page }).analyze();
+          const scan = await axeAtRest(page);
           assert.deepEqual(scan.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`), [], `axe at ${width} ${theme}`);
         }
       }
@@ -2900,7 +2895,7 @@ try {
           assert.doesNotMatch(layout.text, /\{\{|undefined|NaN|\[object/, `${tab} ${width} ${theme}: no leftover placeholder`);
           await page.screenshot({ path: join(out, `${tab}-${width}-${theme}.png`), fullPage: true });
           if (width !== 820) {
-            const scan = await new AxeBuilder({ page }).analyze();
+            const scan = await axeAtRest(page);
             scans++;
             assert.deepEqual(scan.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`), [], `axe on ${tab} at ${width} ${theme}`);
           }
@@ -3414,7 +3409,7 @@ try {
         await page.setViewportSize({ width, height: height + 200 });
         await settle(page);
         await page.screenshot({ path: join(out, `quotas-310-${name}-${width}.png`), fullPage: true });
-        const scan = await new AxeBuilder({ page }).analyze();
+        const scan = await axeAtRest(page);
         assert.deepEqual(scan.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`), [], `axe ${name} ${width}`);
         assert.deepEqual(errors, []);
         await context.close();
@@ -3809,7 +3804,7 @@ try {
         const card = detailCard(page, protectedTarget);
         await card.scrollIntoViewIfNeeded();
         await card.screenshot({ path: join(out, `protection-${width}-${theme}.png`) });
-        const scan = await new AxeBuilder({ page }).analyze();
+        const scan = await axeAtRest(page);
         assert.deepEqual(scan.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`), [], `axe at ${width} ${theme}`);
         await card.getByRole("button", { name: "Remove protection" }).click();
         await dialog(page).locator(".pf-v6-c-alert").filter({ hasText: "1 approval in cmapi" }).waitFor();
@@ -3817,7 +3812,7 @@ try {
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
         assert.ok(overflow <= 0, `${width} ${theme}: no sideways scroll with the dialog open (${overflow})`);
         await page.screenshot({ path: join(out, `protection-dialog-${width}-${theme}.png`) });
-        const modal = await new AxeBuilder({ page }).include(".pf-v6-c-modal-box").analyze();
+        const modal = await axeAtRest(page, { include: [".pf-v6-c-modal-box"] });
         assert.deepEqual(modal.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`), [], `axe on the dialog at ${width} ${theme}`);
         await dialog(page).getByRole("button", { name: "Cancel" }).click();
         await dialog(page).waitFor({ state: "detached" });
@@ -4115,8 +4110,7 @@ try {
           await settle(page);
           const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
           if (overflow > 0) findings.push(`${where}: scrolls sideways by ${overflow}px`);
-          const builder = new AxeBuilder({ page });
-          const result = await (include ? builder.include(include) : builder).analyze();
+          const result = await axeAtRest(page, { include: include ? [include] : [] });
           for (const v of result.violations) if (v.impact === "serious" || v.impact === "critical") findings.push(`${where}: axe ${v.id} ${v.nodes[0]?.html}`);
         };
         const themed = async (page) => page.evaluate((dark) => document.documentElement.classList.toggle("pf-v6-theme-dark", dark), theme === "dark");
@@ -5740,6 +5734,31 @@ try {
       await context.close();
   });
 
+  // #1059: main's CI failed on a tooltip that axe read while it faded. The fade is made 4 s long here, so the scan starts inside it.
+  await check("1059 axe reads a tooltip at rest: one that fades in is no finding, and one with poor contrast still is", async () => {
+    const { context, page } = await quotaFresh({ width: 390 });
+    await saOpen(page);
+    await page.evaluate(() => document.documentElement.classList.add("pf-v6-theme-dark"));
+    await page.addStyleTag({ content: ".pf-v6-c-tooltip { transition: opacity 4s linear !important; }" });
+    const label = saCard(page).getByText("system:image-builder · ClusterRole", { exact: true });
+    const contrast = (found) => found.filter((v) => v.id === "color-contrast").flatMap((v) => v.nodes.map((n) => n.html)).filter((html) => html.includes("pf-v6-c-tooltip__content"));
+    /** Opens the label's tooltip and returns while it is still fading in. */
+    const fadeIn = async () => {
+      await label.hover();
+      await page.waitForFunction(() => Number(getComputedStyle(document.querySelector(".pf-v6-c-tooltip") ?? document.body).opacity) < 1);
+    };
+    await fadeIn();
+    const shown = await axeAtRest(page, { keepHover: true });
+    assert.deepEqual(contrast(shown.violations), [], "the tooltip at rest has enough contrast");
+    assert.equal(contrast(shown.passes).length, 1, "axe measured the tooltip");
+    await axeAtRest(page);
+    assert.equal(await page.locator(".pf-v6-c-tooltip").count(), 0, "with the pointer away, no tooltip is in the scan");
+    await page.addStyleTag({ content: ".pf-v6-c-tooltip__content { color: rgb(150, 150, 150) !important; }" });
+    await fadeIn();
+    assert.equal(contrast((await axeAtRest(page, { keepHover: true })).violations).length, 1, "poor contrast at rest is still a finding");
+    await context.close();
+  });
+
   // One check for each view, as the Quotas views (#508): the card's states at 390, 820 and 1440 px in each theme, with axe.
   const SA_LAYOUT_VIEWS = [
     ["sa-list", async (page) => { await saOpen(page); }],
@@ -5792,7 +5811,7 @@ try {
           await page.evaluate(() => (document.querySelector("#sa-act, #sa-tok") ?? document.querySelector("#sa-card"))?.scrollIntoView({ block: "start" }));
           await page.screenshot({ path: join(out, `${view}-${width}-${theme}.png`), fullPage: true });
           if (width !== 820) {
-            const scan = await new AxeBuilder({ page }).analyze();
+            const scan = await axeAtRest(page);
             scans++;
             assert.deepEqual(scan.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`), [], `axe on ${view} at ${width} ${theme}`);
           }
@@ -6279,7 +6298,7 @@ try {
           assert.doesNotMatch(layout.text, /\{\{|undefined|NaN|\[object/, `${view} ${width} ${theme}: no leftover placeholder`);
           await page.screenshot({ path: join(out, `${view}-${width}-${theme}.png`), fullPage: true });
           if (width !== 820) {
-            const scan = await new AxeBuilder({ page }).analyze();
+            const scan = await axeAtRest(page);
             scans++;
             assert.deepEqual(scan.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`), [], `axe on ${view} at ${width} ${theme}`);
           }
@@ -6569,7 +6588,7 @@ try {
           assert.doesNotMatch(layout.text, /\{\{|undefined|NaN|\[object/, `${view} ${width} ${theme}: no leftover placeholder`);
           await page.screenshot({ path: join(out, `${view}-${width}-${theme}.png`), fullPage: true });
           if (width !== 820) {
-            const scan = await new AxeBuilder({ page }).analyze();
+            const scan = await axeAtRest(page);
             scans++;
             assert.deepEqual(scan.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`), [], `axe on ${view} at ${width} ${theme}`);
           }
@@ -6915,7 +6934,7 @@ try {
             assert.doesNotMatch(layout.text, /\{\{|undefined|NaN|\[object/, `${view} ${width} ${theme}: no leftover placeholder`);
             await page.screenshot({ path: join(out, `${view}-${width}-${theme}.png`), fullPage: true });
             if (width !== 820) {
-              const scan = await new AxeBuilder({ page }).analyze();
+              const scan = await axeAtRest(page);
               scans++;
               assert.deepEqual(scan.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`), [], `axe on ${view} at ${width} ${theme}`);
             }
@@ -7236,7 +7255,7 @@ try {
           // As 484-L: 1440 and 390 are the evidence, 820 goes to test-output.
           await page.screenshot({ path: join(width === 820 ? out : shots537, width === 820 ? `537-${state}-${width}-${theme}.png` : `${state}-${width}-${theme}.png`), fullPage: true });
           if (width !== 820) {
-            const scan = await new AxeBuilder({ page }).analyze();
+            const scan = await axeAtRest(page);
             scans++;
             assert.deepEqual(scan.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`), [], `axe on ${state} at ${width} ${theme}`);
           }
@@ -7480,7 +7499,7 @@ try {
           await page.screenshot({ path: join(out, `${view}-${width}-${theme}.png`), fullPage: true });
           await page.setViewportSize({ width, height: 1000 });
           if (width !== 820) {
-            const scan = await new AxeBuilder({ page }).analyze();
+            const scan = await axeAtRest(page);
             scans++;
             assert.deepEqual(scan.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`), [], `axe on ${view} at ${width} ${theme}`);
           }
@@ -8329,7 +8348,7 @@ try {
           const shot = `${state}-${width}-${theme}.png`;
           await page.screenshot({ path: join(width === 820 ? out : shots, width === 820 ? `484-${shot}` : shot), fullPage: true });
           if (width !== 820) {
-            const scan = await new AxeBuilder({ page }).analyze();
+            const scan = await axeAtRest(page);
             scans++;
             assert.deepEqual(scan.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`), [], `axe on ${state} at ${width} ${theme}`);
           }
@@ -8494,7 +8513,7 @@ try {
           }
           await page.screenshot({ path: join(width === 820 ? out : adoptShots, `26-${state}-${width}-${theme}.png`), fullPage: true });
           if (width !== 820) {
-            const scan = await new AxeBuilder({ page }).analyze();
+            const scan = await axeAtRest(page);
             scans++;
             assert.deepEqual(scan.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`), [], `axe on ${state} at ${width} ${theme}`);
           }
@@ -8544,7 +8563,7 @@ try {
     assert.equal(fit.text, `Adopt ${LONG}`, "the whole text is in the page, cut only by CSS");
     await button.hover();
     await page.getByRole("tooltip").getByText(`Adopt ${LONG}`, { exact: true }).waitFor();
-    const scan = await new AxeBuilder({ page }).analyze();
+    const scan = await axeAtRest(page, { keepHover: true });
     assert.deepEqual(scan.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`), [], "axe at 390");
     await button.click();
     await page.getByLabel("Justification (required)").fill("Bring cmapi-adopt-demo under cmapi");
@@ -8711,7 +8730,7 @@ try {
           assert.doesNotMatch(layout.text, /\{\{|undefined|NaN|\[object|null/, `${state} ${width} ${theme}: no leftover placeholder`);
           await page.screenshot({ path: join(width === 820 ? out : missingShots, `739-${state}-${width}-${theme}.png`), fullPage: true });
           if (width !== 820) {
-            const scan = await new AxeBuilder({ page }).analyze();
+            const scan = await axeAtRest(page);
             scans++;
             assert.deepEqual(scan.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`), [], `axe on ${state} at ${width} ${theme}`);
           }

@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AxeBuilder } from "@axe-core/playwright";
 import { chromium } from "playwright";
+import { axeAtRest } from "../axe-at-rest.mjs";
 import { clusterFleet, clusterOf, clustersState } from "./standin-clusters.mjs";
 import { Readable } from "node:stream";
 import { apiHandler, namespaceRecord, servePortal, startApi, startIssuer, USERS } from "./standin.mjs";
@@ -626,7 +627,7 @@ await check("CL-X accessibility and layout: axe at 1440 and 390 px with a panel 
     });
     assert.deepEqual(layout, { doc: 0, main: 0, leftover: false }, `${name} at ${width}`);
     if (width !== 820) {
-      const scan = await new AxeBuilder({ page: s.page }).analyze();
+      const scan = await axeAtRest(s.page);
       const bad = scan.violations.filter((v) => ["serious", "critical"].includes(v.impact)).map((v) => `${v.id}: ${v.nodes[0].target}`);
       assert.deepEqual(bad, [], `${name} at ${width}`);
     }
