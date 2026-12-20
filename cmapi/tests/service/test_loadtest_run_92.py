@@ -2,8 +2,10 @@
 
 import json
 import math
+import re
 import subprocess
 import sys
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -732,6 +734,36 @@ def test_a_sample_without_metrics_fails_livez_and_keeps_the_run(tmp_path, monkey
     assert (live["samples"], live["errors"], live["p95Seconds"]) == (2, 1, 0.2)
     assert report["criteria"]["/livez"] == "fail"
     assert report["probes"]["samplerError"] == "Invalid curl metrics in 1 samples"
+
+
+def test_availability_counts_the_requests_refused_before_routing(monkeypatch):
+    """#1190: cmapi counts a 503 overloaded under the route "unmatched"; k6 counts it under the page it asked for."""
+    import run
+
+    plans = "/api/v1/clusters/{cluster_id}/namespaces"
+    counted = {("GET", "/api/v1/quotas", "200"): 100, ("GET", "unmatched", "503"): 10, ("GET", "unmatched", "404"): 7,
+               ("GET", "/api/v1/admin/kpi", "200"): 1,
+               ("POST", plans, "200"): 40, ("POST", plans, "503"): 5, ("POST", "unmatched", "503"): 3}
+
+    class Prometheus:
+        def query(self, expr):
+            wanted = dict(re.findall(r'(\w+)="([^"]*)"', expr)).items()
+            by_status = Counter()
+            for (method, route, status), n in counted.items():
+                if wanted <= {"method": method, "route": route, "status": status}.items():
+                    by_status[status] += n
+            return [{"metric": {"status": s}, "value": [0, str(n)]} for s, n in by_status.items()]
+
+    monkeypatch.setattr(run.time, "sleep", lambda seconds: None)
+    received = Counter({"quotas 200": 100, "quotas 503": 10, "plans 200": 40, "plans 503": 8})
+    report = new_report("kpi", None)
+    run.availability(Prometheus(), report, "P3 pulse", Counter(), received)
+    received["quotas 503"] += 1
+    run.availability(Prometheus(), report, "a refusal cmapi did not count", Counter(), received)
+    agreed, differs = report["kpis"]["api-availability"]["observations"]
+    assert agreed["ok"] and agreed["observed"] == pytest.approx(1 - 18 / 158)
+    assert agreed["metricCounts"] == agreed["clientCounts"] == {"quotas 200": 100, "quotas 503": 10, "plans 200": 40, "plans 503": 8}
+    assert not differs["ok"]
 
 
 def test_p2_abort_records_pod_state(monkeypatch, tmp_path):

@@ -249,14 +249,18 @@ def writes(client, traffic, report, jitter):
 
 
 def route_counts(client):
+    """The burst's requests by status, as cmapi counted them. cmapi refuses a request 503 overloaded before it knows the
+    route, so it counts it under the route "unmatched"; the method tells the two pages apart. docs/17 counts every 5xx
+    against api-availability, so these belong in it (#1190)."""
     counts = Counter()
     for tag, method, route in [
         ("plans", "POST", "/api/v1/clusters/{cluster_id}/namespaces"),
         ("quotas", "GET", "/api/v1/quotas"),
     ]:
-        expr = f'sum by(status)(cmapi_http_requests_total{{method="{method}",route="{route}"}})'
-        for r in client.query(expr):
-            counts[tag + " " + r["metric"]["status"]] = int(float(r["value"][1]))
+        for labels in (f'route="{route}"', 'route="unmatched",status="503"'):
+            expr = f'sum by(status)(cmapi_http_requests_total{{method="{method}",{labels}}})'
+            for r in client.query(expr):
+                counts[tag + " " + r["metric"]["status"]] += int(float(r["value"][1]))
     return counts
 
 
