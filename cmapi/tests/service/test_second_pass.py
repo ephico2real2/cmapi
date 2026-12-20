@@ -478,6 +478,7 @@ def _stubs(tmp_path):
     for tool in ("podman", "oc", "helm"):
         f = bindir/tool; f.write_text(STUB); f.chmod(f.stat().st_mode | stat.S_IEXEC)
     return {**os.environ, "PATH": f"{bindir}:{pathlib.Path(sys.executable).parent}:{os.environ['PATH']}", "STUBLOG": str(tmp_path/"log"), "STATE": str(state),
+            "CMAPI_RECEIPTS": str(tmp_path/"receipts"),  # never the receipts of this machine's own CRC
             "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}, state
 
 

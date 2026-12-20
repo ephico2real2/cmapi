@@ -231,7 +231,7 @@ def test_no_portal_release_runs_end_to_end_with_stubbed_tools(tmp_path):
     bindir = tmp_path/"bin"; bindir.mkdir()
     for tool in ("podman", "oc", "helm"):
         f = bindir/tool; f.write_text(STUB); f.chmod(f.stat().st_mode | stat.S_IEXEC)
-    env = {**os.environ, "PATH": f"{bindir}:{pathlib.Path(sys.executable).parent}:{os.environ['PATH']}", "STUBLOG": str(tmp_path/"log"),
+    env = {**os.environ, "PATH": f"{bindir}:{pathlib.Path(sys.executable).parent}:{os.environ['PATH']}", "STUBLOG": str(tmp_path/"log"), "CMAPI_RECEIPTS": str(tmp_path/"receipts"),
            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
     for cmd in (["git", "init", "-q"], ["git", "add", "."], ["git", "commit", "-qm", "x"]):
         subprocess.run(cmd, cwd=repo, env=env, check=True)

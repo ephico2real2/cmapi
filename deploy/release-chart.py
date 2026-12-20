@@ -23,15 +23,25 @@ for key in list(os.environ):
         del os.environ[key]
 
 
-def run(*args, body=None):
+# What may be printed of a failed client: Helm's refusal of an object it does not own, a conflict (the object, the other field
+# manager, the fields' paths) and the reason oc was refused. Only the words that match, never their line: Helm joins the errors of
+# several objects in one line (pkg/kube/client.go, joinErrors), and an admission webhook's message can hold a Secret's value.
+NAME = r"[\w.:/-]+"
+FIELD = r'\.(?:[\w./-]|\[\w+=[\w.,:/="-]+\])+'  # .spec.template.spec.containers[name="api"].image
+SAFE = re.compile("|".join((
+    rf'\w+ "{NAME}" in namespace "[\w-]*" exists and cannot be imported into the current release',
+    rf'conflict occurred while applying object {NAME} {NAME}, Kind=\w+: Apply failed with \d+ conflicts?:'
+    rf'(?:\sconflicts? with "{NAME}"(?: with subresource "\w+")?(?: using {NAME})?(?: at {NAME})?:(?: {FIELD}|(?:\n- {FIELD})+))+',
+    r"Error from server \((?:AlreadyExists|Conflict|Forbidden|Invalid|NotFound)\)",
+)))
+
+
+def run(*args, body=None, conflict_ok=False):
     # Both Helm and a verbose oc can print a whole Secret, even on failure.
     result = subprocess.run(args, input=json.dumps(body) if body else None, capture_output=True, text=True)
-    if result.returncode:
+    if result.returncode and not (conflict_ok and "Error from server (Conflict)" in result.stderr):
         obj = " " + "/".join(target(body)) if body else ""
-        # Helm's ownership refusal names only the object and the label or annotation it lacks, and is the usual cause on CRC.
-        # So is a server-side apply conflict: it names the object, the other field manager and the fields' paths, never a value.
-        told = re.compile(r"cannot be imported into the current release|conflicts? (occurred|with) |^- \.")
-        why = "".join(f"\n  {line}" for line in result.stderr.splitlines() if told.search(line))
+        why = "".join("\n  " + words.replace("\n", "\n  ") for words in dict.fromkeys(SAFE.findall(result.stderr)))
         sys.exit(f"ERROR: {args[0]} {args[1]}{obj} failed (exit {result.returncode}). Other client output withheld to protect Secrets.{why}")
     return result.stdout
 
@@ -97,16 +107,22 @@ def create(doc):
 def hand_over(doc):
     """Our create's managedFields entry (helm, Update) becomes Helm's own (helm, Apply), as apply-in-order.sh does for its creates
     (#1099). The API server tells managers apart by operation too, so without this Helm 4's server-side apply conflicts with our
-    own create on every field the server defaulted or the chart changes. Helm 3 patches client-side and never conflicts.
-    The patch holds field names and the version read, no value; a write in between fails it (409) and it is read again."""
-    for _ in range(5):
+    own create, on a field the server completed or the chart changed. Helm 3 patches client-side and does not read these entries.
+    Only for the object our receipt names by its uid: one that someone else made, or made again, is left to Helm's own checks.
+    The patch holds the names of fields and list items, never a Secret's value, and the version read. When the object changed since
+    (OpenShift writes each new Namespace and ServiceAccount right after its create), the API server answers 409: it is read again."""
+    uid = run(receipts, "uid", "crc", *target(doc)).strip()
+    if not uid:
+        return
+    for patches in range(6):
         metadata = json.loads(run("oc", "get", "-f", "-", "--show-managed-fields", "-o", "jsonpath={.items[0].metadata}", body=doc))
         patch = handover_patch(metadata, MANAGER)
-        if patch is None:
+        if metadata["uid"] != uid or patch is None:
             return
-        subprocess.run(["oc", "patch", "-f", "-", "--type=json", "-p", json.dumps(patch), "-o", "name"],
-                       input=json.dumps(doc), capture_output=True, text=True)
-    sys.exit(f"ERROR: {'/'.join(target(doc))} still has our create's Update entry after 5 patches. Helm was not run.")
+        if patches == 5:
+            sys.exit(f"ERROR: {'/'.join(target(doc))} still has our create's Update entry after 5 patches: something keeps changing "
+                     "the object. Helm was not run. Run this again.")
+        run("oc", "patch", "-f", "-", "--type=json", "-p", json.dumps(patch), "-o", "name", body=doc, conflict_ok=True)
 
 
 def wait_for_job(name, ns):
@@ -152,14 +168,14 @@ if previous is not None:
         action.append("--atomic")
 
 for doc in resources:
-    if run("oc", "get", "-f", "-", "--ignore-not-found", "-o", "name", body=doc).strip():
-        continue
-    # Helm checks these on install. Only put them on our own create.
-    meta = doc["metadata"]
-    meta.setdefault("labels", {})["app.kubernetes.io/managed-by"] = "Helm"
-    meta.setdefault("annotations", {})["meta.helm.sh/release-name"] = release
-    meta["annotations"]["meta.helm.sh/release-namespace"] = namespace
-    create(doc)
+    if not run("oc", "get", "-f", "-", "--ignore-not-found", "-o", "name", body=doc).strip():
+        # Helm checks these on install. Only put them on our own create.
+        meta = doc["metadata"]
+        meta.setdefault("labels", {})["app.kubernetes.io/managed-by"] = "Helm"
+        meta.setdefault("annotations", {})["meta.helm.sh/release-name"] = release
+        meta["annotations"]["meta.helm.sh/release-namespace"] = namespace
+        create(doc)
+    # Also when it was there: an earlier run may have stopped between its create and this.
     hand_over(doc)
 
 run("helm", *action, *chart, "--no-hooks")
