@@ -78,8 +78,10 @@ reject_budget() {
   grep -F "$expected" "$work/log" || { cat "$work/log"; exit 1; }
 }
 reject_budget 'exceeds machine memory' EXTRA_LIMIT=8Gi
-# 5696 MiB without the extra workload or the 64 MiB probe: the seed container counts once, as the Job and the pod cloned
-# from it never run together. 2432 MiB more fills the machine. 2433 is over, and so is a probe left out of the sum.
+# The Helm stub above renders no chart, so this sum is not the real stack's 5,760 MiB of limits. Without the extra workload
+# and the 64 MiB probe it is 5,696 MiB: the 2,048 MiB node reserve plus 3,648 MiB of limits in services.yaml, monitor.yaml,
+# the k6 pod and seed-job.yaml (its container counts once, as the Job and the pod cloned from it never run together).
+# 2432 MiB more and the probe fill the machine. 2433 is over, and so is a probe left out of the sum.
 env EXTRA_LIMIT=2432Mi "$here/check.sh" --preflight | grep -F '= 8192 MiB'
 reject_budget 'exceeds machine memory' EXTRA_LIMIT=2433Mi
 reject_budget 'extra-pod/extra missing memory limit' EXTRA_LIMIT=
