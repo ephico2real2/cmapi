@@ -513,7 +513,9 @@ class FakeKube(FakeWrites, KubeClient):
             raise KubeError(409, f"delete {kind} {name}", f"Precondition failed: UID in precondition: {uid}, "
                                                           f"UID in object meta: {held.get('metadata', {}).get('uid')}")
         if resource_version is not None and held is not None and held["metadata"].get("resourceVersion") != resource_version:
-            raise KubeError(409, f"delete {kind} {name}", "Conflict")
+            raise KubeError(409, f"delete {kind} {name}",
+                            f"Precondition failed: ResourceVersion in precondition: {resource_version}, "
+                            f"ResourceVersion in object meta: {held['metadata'].get('resourceVersion')}")
         obj = self.objects.pop(self._k(kind, namespace, name), None)
         gone = [] if obj is None else [(kind, obj)]
         if kind == "Namespace":

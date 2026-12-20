@@ -304,11 +304,11 @@ def test_revert_plans_the_inverse_without_deleting_the_live_namespace(planner, m
     assert kube.get_object("Namespace", None, NAME)["metadata"]["uid"] == OLD
 
 
-def test_a_409_without_the_servers_uid_says_unknown_when_the_name_is_now_gone(pruning):
+def test_a_409_and_a_second_read_that_both_name_no_uid_say_unknown(pruning):
     """Kubernetes names the UID it found in its 409; a refusal without it says "unknown" and invents none."""
     case = pruning()
     case.deliverer.delete.side_effect = KubeError(409, "namespaces", "conflict")
-    case.deliverer.get_object.side_effect = [case.live, None]
+    case.deliverer.get_object.side_effect = [case.live, {"metadata": {"name": case.name}}]
     case.run()
     assert case.row.status == "sync_failed"
     note = case.events[-1].note

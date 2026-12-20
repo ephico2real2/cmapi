@@ -511,15 +511,19 @@ def _delete_conflict(ctx, repo, jobs, row, job, deliverer, uid: str, smoke: bool
     except ClusterUnreachable as error:
         return _cannot_read(ctx, repo, jobs, row, job, f"after the delete conflict: {error}")
     seen = uid_of(current)
-    if seen == uid:
-        if not _managed(current):
-            return _not_managed(repo, jobs, row, job)
+    if seen == uid and not _managed(current):
+        return _not_managed(repo, jobs, row, job)
+    # The API server compares the UID first, and its 409 names the UID it found when that is another one. A 409 that names
+    # none was about this namespace's version. When the name is free now, this namespace is gone: the next poll confirms it.
+    gone = current is None and exc.found_uid is None
+    if seen == uid or gone:
         # A stale read counts against syncTimeout. The next poll repeats every check, including the smoke workload count.
+        # The clock may have started at an outage, so the note at its end says only what is true of both.
         return _cannot_read(ctx, repo, jobs, row, job, f"{row.namespace} changed resourceVersion before delete (409)",
-                            failing="the namespace kept changing")
+                            failing="the namespace could not be deleted")
 
-    # No proof that the name still belongs to this UID. Keep the server's UID for the note alone if the name is gone
-    # (#1052). A smoke step quotes only the first 200 characters, so both UIDs come before the name.
+    # Another namespace holds the name, or held it at the delete: keep the UID that the server named (#1052).
+    # A smoke step quotes only the first 200 characters, so both UIDs come before the name.
     log.warning("prune_uid_conflict", request_id=row.request_id, namespace=row.namespace, error=str(exc)[:300])
     next_step = "An operator checks it" if smoke else _NOT_RECORDED_NEXT
     return _not_managed(repo, jobs, row, job, f"409, nothing deleted: the API server refused the delete with UID "

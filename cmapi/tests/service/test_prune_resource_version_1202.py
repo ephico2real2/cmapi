@@ -114,6 +114,79 @@ def test_unreachable_conflict_read_uses_the_same_clock(pruning):
     case.deliverer.close.assert_called_once()
 
 
+def version_conflict(case, change):
+    """The first DELETE loses to `change`, and the answer is the API server's own text for a resourceVersion conflict."""
+    def conflict(*args, **kwargs):
+        case.deliverer.delete.side_effect = None          # any later DELETE goes to the stand-in, which checks both
+        change()
+        raise KubeError(409, "namespaces", "Precondition failed: ResourceVersion in precondition: 2, "
+                                           "ResourceVersion in object meta: 3")
+
+    case.deliverer.delete.side_effect = conflict
+
+
+@pytest.mark.parametrize("smoke", [False, True])
+def test_a_namespace_gone_after_the_conflict_ends_the_delete(pruning, smoke):
+    """Someone else deleted the planned namespace: that is the end the request waits for, not a refusal."""
+    case = pruning(smoke)
+    version_conflict(case, lambda: case.kube.delete("Namespace", None, case.name))
+    case.run()
+    assert case.row.status == "awaiting_prune"
+    case.run()
+    assert case.row.status == "synced" and not case.job.payload
+    case.deliverer.delete.assert_called_once()
+
+
+def test_a_namespace_terminating_after_the_conflict_is_waited_for(pruning):
+    case = pruning()
+
+    def terminate():
+        case.live["status"]["phase"] = "Terminating"
+        case.live["metadata"]["resourceVersion"] = "3"
+
+    version_conflict(case, terminate)
+    case.run()
+    case.run()
+    assert case.row.status == "awaiting_prune" and not case.job.payload        # the operator's wait: no clock runs
+    assert case.events[-1].note == "namespace still present (Terminating)"
+    case.deliverer.delete.assert_called_once()
+
+
+def test_the_note_at_the_timeout_is_true_after_an_outage(pruning):
+    """One conflict can end a clock that an outage started: the namespace changed once, not for all that time."""
+    case = pruning()
+    version_conflict(case, lambda: case.live["metadata"].update(resourceVersion="3"))
+    case.job.payload["unreachable_since"] = "2000-01-01T00:00:00+00:00"
+    case.run()
+    assert case.row.status == "sync_failed"
+    note = case.events[-1].note
+    assert note.startswith("the namespace could not be deleted for ") and "kept changing" not in note, note
+
+
+def test_retry_after_conflicts_deletes_at_the_version_it_reads(pruning):
+    """:retry leaves the request sync_failed and queues a new prune job, which has no clock yet (routers/requests.py)."""
+    case = pruning()
+    case.row.status, case.job.payload = "sync_failed", None
+    version_conflict(case, lambda: case.live["metadata"].update(resourceVersion="3"))
+    case.run()
+    assert case.row.status == "sync_failed" and "unreachable_since" in case.job.payload
+    case.jobs.retry.assert_called_once()                  # the retry's own conflict is a wait too
+    case.run()
+    assert case.deliverer.delete.call_args.kwargs == {"uid": OLD, "resource_version": "3"}
+    assert case.row.status == "synced" and not case.job.payload
+
+
+def test_no_delete_when_the_deliverers_own_read_has_no_label(pruning):
+    """The label went between the reader's read and the deliverer's: that version must never reach a DELETE."""
+    case = pruning()
+    unlabelled = deepcopy(case.live)
+    unlabelled["metadata"].pop("labels")
+    case.deliverer.get_object.return_value = unlabelled
+    case.run()
+    case.deliverer.delete.assert_not_called()
+    assert case.row.status == "sync_failed" and "not cmapi-managed" in case.events[-1].note
+
+
 @pytest.mark.parametrize("target", [None, {}, {"resourceVersion": ""}, {"resourceVersion": 1}])
 def test_no_delete_without_a_checked_version(pruning, target):
     case = pruning()
