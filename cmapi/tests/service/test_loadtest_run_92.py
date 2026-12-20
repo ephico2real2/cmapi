@@ -248,6 +248,31 @@ def test_ramp_finds_the_first_step_over_budget_and_the_first_overloaded():
     assert calm["firstShareOverBudget"] is None and calm["firstShareOverloaded"] is None
 
 
+def test_ramp_names_the_first_step_with_errors_or_with_a_route_that_got_no_response(tmp_path):
+    """Review of #1128, finding 5: an empty ramp read as "over budget at no step", and fast errors lowered a step's p95
+    with nothing in the summary to say so."""
+    routes = ("quotas", "requests", "expirations", "namespaces", "suggest")
+    empty = ramp_summary([])
+    assert empty["steps"][0]["noResponse"] == list(routes) and empty["firstShareWithErrors"] == 0.25
+    lines = [ramp_point(step, route, 100) for step in range(5) for route in routes]
+    clean = ramp_summary(lines)
+    assert clean["firstShareWithErrors"] is None and [s["errors"] for s in clean["steps"]] == [0] * 5
+    # Step 1: 19 errors in 10 ms beside a slow answer. Step 2: a refusal only, which is not an error. Step 3: a dropped arrival.
+    lines += [ramp_point(1, "quotas", 10, status="500")] * 19 + [ramp_point(1, "quotas", 700)]
+    lines += [ramp_point(2, "quotas", 5, status="503"), ramp_point(2, "quotas", 1, "overloaded")]
+    lines.append(ramp_point(3, "suggest", 1, "dropped_iterations"))
+    ramp = ramp_summary(lines)
+    assert [s["errors"] for s in ramp["steps"]] == [0, 19, 0, 0, 0]
+    assert ramp["firstShareWithErrors"] == 0.5 and ramp["firstShareOverloaded"] == 1
+    assert ramp_summary([line for line in lines if '"500"' not in line])["firstShareWithErrors"] == 2
+    report = new_report("budget", None)
+    report["ramp"] = ramp_summary(lines[5:])
+    write_report(tmp_path, report)
+    md = (tmp_path / "report.md").read_text()
+    assert "a dropped arrival or a route with no response is at 0.25 shares" in md
+    assert "At 0.25 shares there was no response at all from: quotas, requests, expirations, namespaces, suggest." in md
+
+
 def test_report_shows_what_proves_one_pods_share(tmp_path):
     report = new_report("budget", None)
     refused = json.loads(point("quotas", 5))

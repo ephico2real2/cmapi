@@ -222,10 +222,13 @@ def raw_budget(lines, generator, node):
 
 
 def ramp_summary(lines):
-    """One row per step of the ramp, and one pod's measured capacity (#1126): the first step whose p95 passes a budget
-    and the first step with a 503 overloaded. Both are in shares of one pod, None when no step reaches it."""
+    """One row per step of the ramp, and one pod's measured capacity (#1126): the first step whose p95 passes a budget,
+    the first step with a 503 overloaded, and the first step where something else went wrong (a timeout or another error
+    status, a dropped arrival, or a route with no response at all). Each is in shares of one pod, None when no step
+    reaches it. The pod held the steps before the first of the three."""
     latencies = defaultdict(list)
     statuses = defaultdict(Counter)
+    answered = Counter()
     overloaded = Counter()
     dropped = Counter()
     for line in lines:
@@ -239,6 +242,7 @@ def ramp_summary(lines):
         value = point["data"]["value"]
         if point["metric"] == "http_req_duration":
             statuses[int(step)][tags["status"]] += 1
+            answered[int(step), route] += 1
             # A 503 is refused at once. Its short time would hide how long the answered requests took.
             if tags["status"] != "503":
                 latencies[int(step), route].append(value)
@@ -254,6 +258,9 @@ def ramp_summary(lines):
         steps.append(dict(
             share=share,
             statuses=dict(statuses[number]),
+            # Timeouts and error statuses count in the p95 below, so a step with errors has no clean p95.
+            errors=sum(n for status, n in statuses[number].items() if status not in ("200", "503")),
+            noResponse=[route for route in ROUTES if not answered[number, route]],
             overloaded=overloaded[number],
             dropped=dropped[number],
             p95_ms=latency,
@@ -263,6 +270,7 @@ def ramp_summary(lines):
         steps=steps,
         firstShareOverBudget=next((s["share"] for s in steps if s["overBudget"]), None),
         firstShareOverloaded=next((s["share"] for s in steps if s["overloaded"]), None),
+        firstShareWithErrors=next((s["share"] for s in steps if s["errors"] or s["dropped"] or s["noResponse"]), None),
     )
 
 
@@ -354,7 +362,12 @@ def write_report(directory, report):
             lines.append(f"| {s['share']} | {s['statuses']} | {s['overloaded']} | {s['dropped']} | {s['p95_ms']} | "
                          f"{', '.join(s['overBudget']) or '—'} |")
         lines += ["", f"p95 first passes a budget at {ramp['firstShareOverBudget']} shares; the first 503 overloaded is at "
-                      f"{ramp['firstShareOverloaded']} shares (None: at no step)."]
+                      f"{ramp['firstShareOverloaded']} shares (None: at no step).",
+                  "", "The first step with a timeout, another error status, a dropped arrival or a route with no response is at "
+                      f"{ramp['firstShareWithErrors']} shares (None: at no step). From that step on, the p95 is not of clean "
+                      "answers."]
+        lines += [f"At {s['share']} shares there was no response at all from: {', '.join(s['noResponse'])}."
+                  for s in ramp["steps"] if s["noResponse"]]
     if "probes" in saved:
         probes = saved["probes"]
         lines += ["", "| Pod | Probe | Samples | p95 seconds | Max seconds | At or over timeout | Curl timeouts | Non-200 | Errors |",
