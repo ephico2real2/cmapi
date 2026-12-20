@@ -37,6 +37,7 @@ from sqlalchemy.orm import Session
 from cmapi.capacity.advice import OPT_IN_LABEL, OPT_IN_VALUE, RecommendationRepo
 from cmapi.capacity.recommend import EXPIRES_AFTER_DAYS, QUOTA_KEYS, RESOURCES, decrease_only
 from cmapi.capacity.sweep import VerdictRepo, shadow_until
+from cmapi.core.capacity_ledger import read_quantity
 from cmapi.core.channels import notifier_for
 from cmapi.core.db.models import RecommendationRow
 from cmapi.core.db.repo import AuditRepo, JobRepo, RequestRepo, fingerprint
@@ -87,10 +88,16 @@ def expired(r: RecommendationRow, today: date) -> bool:
 
 def stale_reason(r: RecommendationRow, files: Mapping[str, str], tiers: Any, env: str) -> str | None:
     """Why the recommendation no longer fits: the quota in Git that it was made from moved (requests.cpu, requests.memory or
-    the pods it keeps), the namespace is gone, or the named tier it snapped to no longer renders the proposed values
-    (tiers.yaml changed since the sweep, so the change would not be the one the guardrails were checked on)."""
+    the pods it keeps) or holds a quantity that cmapi cannot read, the namespace is gone, or the named tier it snapped to no
+    longer renders the proposed values (tiers.yaml changed since the sweep, so the change would not be the one the guardrails
+    were checked on)."""
     if namespace_doc(files) is None:
         return f"{r.namespace} is no longer managed in Git"
+    hard = ((own_quota(objects_of(files, "ResourceQuota"), r.namespace) or {}).get("spec") or {}).get("hard") or {}
+    # Every key, not only the three compared below: the plan of the change reads them all (#1196).
+    unread = sorted(k for k, v in hard.items() if read_quantity(v, nano=False) is None)
+    if unread:
+        return f"cmapi cannot read the quantity of {', '.join(unread)} in the quota that Git holds for {r.namespace}"
     now = git_quota(files, r.namespace)
     made = (r.current_size or {}).get("quota") or {}
     for res in RESOURCES:
@@ -98,7 +105,6 @@ def stale_reason(r: RecommendationRow, files: Mapping[str, str], tiers: Any, env
         if now is None or res not in now or was is None or abs(float(now[res]) - float(was)) > 1e-6:
             return (f"the quota in Git is not the one the recommendation was made from: {QUOTA_KEYS[res]} "
                     f"{'none' if now is None or res not in now else now[res]} now, {was} then")
-    hard = ((own_quota(objects_of(files, "ResourceQuota"), r.namespace) or {}).get("spec") or {}).get("hard") or {}
     pods_now, pods_then = hard.get("pods"), made.get("pods")
     if (pods_now is None) != (pods_then is None) or (pods_now is not None and qty(str(pods_now)) != qty(str(pods_then))):
         return f"the quota in Git is not the one the recommendation was made from: pods {pods_now} now, {pods_then} then"
