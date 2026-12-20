@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from cmapi.capacity.snapshots import SnapshotRepo
 from cmapi.core.capacity import RESOURCES
-from cmapi.core.capacity_backend import cluster_size, held, read_snapshot_quotas
+from cmapi.core.capacity_backend import cluster_size, held, read_snapshot_quotas, uncounted_detail
 from cmapi.core.capacity_ledger import binding_hard
 from cmapi.core.context import AppContext
 from cmapi.core.db.models import CapacityReservationRow
@@ -80,8 +80,13 @@ def candidate(c: AppContext, st: ClusterState, session: Session, ask: Ask, lates
         read = read_snapshot_quotas(st)
         if read.state == "ok" and read.ledger is not None:
             totals, live = read.ledger.snapshot({h.namespace for h in rows if h.namespace})
-            committed, namespaces = dict(totals.committed), totals.namespaces
-            reserved = held(rows, live)
+            if totals.uncounted:
+                # As the plan's check: the totals ranked on say themselves whether they are complete (review of PR #1177,
+                # F1). The commitment stays None, which `rank` excludes as partial-data.
+                detail = uncounted_detail(totals.uncounted)
+            else:
+                committed, namespaces = dict(totals.committed), totals.namespaces
+                reserved = held(rows, live)
         else:
             detail = read.detail
     zone_rows = {scope.removeprefix("zone:"): row for scope, row in latest.rows.items() if scope.startswith("zone:")}

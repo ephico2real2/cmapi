@@ -2497,7 +2497,7 @@
   "        while True:",
   "            out = self.client.list(kind, limit=self.chunk, continue_=token)"
  ],
- "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/clients/kube.py|746-746": [
+ "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/clients/kube.py|753-753": [
   "                    for ev in self.client.watch(kind, rv, timeout_seconds=60):"
  ],
  "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/clients/nodes.py|114-114": [
