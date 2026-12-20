@@ -167,8 +167,10 @@ case "$1" in
  save) [[ $# == 4 && $2 == -o ]]; printf '%s\n' "$4" >"$3";;
  rm) echo "$*" >"$W/deleted";;
  volume)
-   # As Podman does, refuse a volume whose container is still there. Take one exact name and no flag.
-   [[ $# == 3 && $2 == rm && -e $W/deleted ]]
+   if [[ "${*:2}" == "ls --format {{.Name}}" ]]; then cat "$W/volumes"; exit; fi
+   # As Podman does, refuse a volume whose container is still there, or that another container uses (VOLUME_BUSY). Take
+   # one exact name and no flag.
+   [[ $# == 3 && $2 == rm && -e $W/deleted && ${VOLUME_BUSY:-0} == 0 ]]
    grep -Fxq -- "$3" "$W/volumes"
    left=$(grep -Fxv -- "$3" "$W/volumes" || true)
    echo "$left" >"$W/volumes";;
@@ -246,8 +248,10 @@ grep -Eq '^podman machine ssh sudo journalctl -k --since @[0-9]+' "$W/args"
 [[ $(cat "$W/run/retired-node.id") == "$id" && $(cat "$W/deleted") == "rm --force --volumes $id" ]]
 # down.sh deletes the volume that the node mounts at /var, and no other (#1148).
 [[ $(cat "$W/volumes") == "$other_volume" && $(cat "$W/run/node-volume.name") == "$NODE_VOLUME" ]]
-echo "$NODE_VOLUME" >>"$W/volumes"
+# Nothing is left, so a second down.sh does nothing. Then the fixture gets its volume back for the next case.
 "$here/down.sh"
+[[ $(cat "$W/volumes") == "$other_volume" ]]
+echo "$NODE_VOLUME" >>"$W/volumes"
 # Model an interrupted up, before retirement, for the ownership mismatch check.
 rm "$W/deleted" "$W/run/retired-node.id"
 rm -r "$evidence"
@@ -261,6 +265,13 @@ for name in '' 0005; do
   refused env NODE_VOLUME="$name" "$here/down.sh"
   [[ ! -e $W/deleted && $(wc -l <"$W/volumes") -eq 2 ]]
 done
+# Another container uses the volume when the node goes: down.sh fails, and fails again on each retry until Podman lets the
+# volume go. The retry used to report success and leave the volume (review of #1128, finding 6).
+refused env VOLUME_BUSY=1 "$here/down.sh"
+[[ $(cat "$W/run/retired-node.id") == "$id" && $(cat "$W/deleted") == "rm --force --volumes $id" ]]
+refused env VOLUME_BUSY=1 "$here/down.sh"
+grep -Fq "its volume is not" "$W/out"
+grep -Fxq "$NODE_VOLUME" "$W/volumes"
 "$here/down.sh"
 [[ $(cat "$W/deleted") == "rm --force --volumes $id" ]]
 [[ $(cat "$W/volumes") == "$other_volume" ]]
