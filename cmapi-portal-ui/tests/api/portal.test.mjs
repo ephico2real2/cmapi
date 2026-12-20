@@ -5745,7 +5745,11 @@ try {
     /** Opens the label's tooltip and returns while it is still fading in. */
     const fadeIn = async () => {
       await label.hover();
-      await page.waitForFunction(() => Number(getComputedStyle(document.querySelector(".pf-v6-c-tooltip") ?? document.body).opacity) < 1);
+      await page.waitForFunction(() => {
+        const tooltip = document.querySelector(".pf-v6-c-tooltip");
+        const opacity = tooltip ? Number(getComputedStyle(tooltip).opacity) : 0;
+        return opacity > 0 && opacity < 1; // at 0 axe skips the tooltip, so the fade must have begun
+      });
     };
     await fadeIn();
     const shown = await axeAtRest(page, { keepHover: true });
