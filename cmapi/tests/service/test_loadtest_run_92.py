@@ -273,6 +273,29 @@ def test_ramp_names_the_first_step_with_errors_or_with_a_route_that_got_no_respo
     assert "At 0.25 shares there was no response at all from: quotas, requests, expirations, namespaces, suggest." in md
 
 
+@pytest.mark.parametrize("restarts,changed", [(0, False), (1, True)])
+def test_ramp_records_a_pod_that_restarted_in_it(tmp_path, monkeypatch, restarts, changed):
+    """Review of #1128 (reviewer 2): the ramp overloads the pod on purpose, and nothing recorded a restart in it."""
+    import gzip
+
+    import run
+
+    states = iter([{("cmapi", "api-a"): ["uid", 0]}, {("cmapi", "api-a"): ["uid", restarts]}])
+    monkeypatch.setattr(run, "pod_states", lambda: next(states))
+
+    def load(script, path, duration):
+        assert (script, duration) == ("reads.js", "ramp")
+        with gzip.open(path, "wt") as stream:
+            stream.write(ramp_point(0, "quotas", 100) + "\n")
+
+    monkeypatch.setattr(run, "load", load)
+    report = new_report("budget", None)
+    run.ramp(None, tmp_path, report)
+    assert report["ramp"]["podsChanged"] is changed and report["ramp"]["steps"][0]["statuses"] == {"200": 1}
+    write_report(tmp_path, report)
+    assert ("A pod restarted or was replaced during the ramp" in (tmp_path / "report.md").read_text()) == changed
+
+
 def test_report_shows_what_proves_one_pods_share(tmp_path):
     report = new_report("budget", None)
     refused = json.loads(point("quotas", 5))

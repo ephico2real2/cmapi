@@ -375,6 +375,8 @@ def write_report(directory, report):
                       "answers."]
         lines += [f"At {s['share']} shares there was no response at all from: {', '.join(s['noResponse'])}."
                   for s in ramp["steps"] if s["noResponse"]]
+        if ramp.get("podsChanged"):
+            lines += ["", "A pod restarted or was replaced during the ramp, so its later steps measured another process."]
     if "probes" in saved:
         probes = saved["probes"]
         lines += ["", "| Pod | Probe | Samples | p95 seconds | Max seconds | At or over timeout | Curl timeouts | Non-200 | Errors |",

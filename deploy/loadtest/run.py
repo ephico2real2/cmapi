@@ -459,9 +459,12 @@ def checked_thresholds(report):
 
 def ramp(client, directory, report):
     path = directory / "ramp.json.gz"
+    pods = pod_states()
     load("reads.js", path, "ramp")
     with gzip.open(path, "rt") as source:
         report["ramp"] = ramp_summary(source)
+    # The ramp overloads the pod on purpose. After a restart, the later steps measured another process.
+    report["ramp"]["podsChanged"] = pod_states() != pods
 
 
 def check_run(report):
