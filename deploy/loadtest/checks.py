@@ -377,6 +377,17 @@ def write_report(directory, report):
                   for s in ramp["steps"] if s["noResponse"]]
         if ramp.get("podsChanged"):
             lines += ["", "A pod restarted or was replaced during the ramp, so its later steps measured another process."]
+        evidence = ramp.get("evidence", {})
+        if "error" in evidence:
+            lines += ["", f"The pods' warning events and the portal's nginx errors could not be read: {evidence['error']}"]
+        elif evidence:
+            nginx = evidence["portalErrors"]
+            lines += ["", f"nginx in the portal logged {nginx['count']} lines at warn or above during the ramp, from "
+                          f"{nginx['first']} to {nginx['last']} (None: no line): {nginx['kinds']}."]
+            # Event times are whole seconds in UTC, written like ramp["since"], so they compare as text.
+            lines += [f"Warning event of {w['pod']}: {w['reason']}, {w['count']} times from {w['firstTimestamp']} to "
+                      f"{w['lastTimestamp']}: {w['message']}"
+                      for w in evidence["podWarnings"] if (w["lastTimestamp"] or "") >= ramp["since"]]
     if "probes" in saved:
         probes = saved["probes"]
         lines += ["", "| Pod | Probe | Samples | p95 seconds | Max seconds | At or over timeout | Curl timeouts | Non-200 | Errors |",

@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import signal
 import sys
 import time
@@ -457,14 +458,43 @@ def checked_thresholds(report):
     return result
 
 
+# A line of nginx's error log at warn or above, for example:
+# 2026/12/20 05:48:12 [error] 30#30: *7 no live upstreams while connecting to upstream, client: 10.244.0.9, server: ...
+NGINX_ERROR = re.compile(r"^(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d) \[(?:warn|error|crit|alert|emerg)\] \S+ (?:\*\d+ )?(.*)")
+
+
+def ramp_evidence(since):
+    """What explains an answer in the ramp that the API did not give, such as the portal's 502 (#1207): the warning events
+    of the cmapi pods, a failed readiness probe among them, and what nginx in the portal logged as wrong. It is read
+    before the cluster goes. It is evidence only, so a failure to read it is recorded and stops nothing."""
+    try:
+        events = json.loads(cm("get", "events", "-o", "json"))["items"]
+        warnings = [dict(pod=e["involvedObject"]["name"],
+                         **{key: e.get(key) for key in ("reason", "message", "count", "firstTimestamp", "lastTimestamp")})
+                    for e in events if e.get("type") == "Warning" and e["involvedObject"]["kind"] == "Pod"]
+        # With a label, kubectl logs gives the last 10 lines unless --tail says otherwise.
+        logs = cm("logs", "-l", "app.kubernetes.io/component=portal", f"--since-time={since}", "--tail=-1")
+        errors = [found.groups() for found in map(NGINX_ERROR.match, logs.splitlines()) if found]
+        times = [at for at, _ in errors]  # by nginx's own clock
+        # The text before ", client:" says what went wrong. The rest names the request, which differs on every line.
+        kinds = Counter(message.split(", client:")[0] for _, message in errors)
+        return dict(podWarnings=warnings, portalErrors=dict(
+            count=len(errors), first=min(times, default=None), last=max(times, default=None),
+            kinds=dict(kinds.most_common(20))))
+    except Exception as exc:
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
 def ramp(client, directory, report):
     path = directory / "ramp.json.gz"
     pods = pod_states()
+    since = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     load("reads.js", path, "ramp")
     with gzip.open(path, "rt") as source:
         report["ramp"] = ramp_summary(source)
     # The ramp overloads the pod on purpose. After a restart, the later steps measured another process.
     report["ramp"]["podsChanged"] = pod_states() != pods
+    report["ramp"].update(since=since, evidence=ramp_evidence(since))
 
 
 def check_run(report):

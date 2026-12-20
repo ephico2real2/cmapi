@@ -289,9 +289,12 @@ def test_ramp_records_a_pod_that_restarted_in_it(tmp_path, monkeypatch, restarts
             stream.write(ramp_point(0, "quotas", 100) + "\n")
 
     monkeypatch.setattr(run, "load", load)
+    monkeypatch.setattr(run, "ramp_evidence", lambda since: {"since": since})
     report = new_report("budget", None)
     run.ramp(None, tmp_path, report)
     assert report["ramp"]["podsChanged"] is changed and report["ramp"]["steps"][0]["statuses"] == {"200": 1}
+    assert report["ramp"]["evidence"] == {"since": report["ramp"]["since"]}
+    report["ramp"]["evidence"] = dict(podWarnings=[], portalErrors=dict(count=0, first=None, last=None, kinds={}))
     write_report(tmp_path, report)
     assert ("A pod restarted or was replaced during the ramp" in (tmp_path / "report.md").read_text()) == changed
 
@@ -706,6 +709,55 @@ def test_probe_window(tmp_path, status, rc, seconds, verdict):
     assert ("the image has no /livez; #1125 not deployed" in md) == (status == 404 or rc == 7)
     check_probes(report, path, 20, 30, ["api-a"])
     assert report["criteria"]["/livez"] != "pass"
+
+
+def test_ramp_records_what_explains_an_answer_the_api_did_not_give(tmp_path, monkeypatch):
+    """#1207: the trial run's last step held 240 answers of 502 in 6 seconds, each within 8 ms, and the cluster was gone
+    before anyone could ask the portal's nginx or the API pod's readiness probe why."""
+    import run
+
+    events = {"items": [
+        {"type": "Normal", "reason": "Started", "involvedObject": {"kind": "Pod", "name": "cmapi-api-a"}},
+        {"type": "Warning", "reason": "Unhealthy", "message": "Readiness probe failed: context deadline exceeded",
+         "count": 3, "firstTimestamp": "2026-12-20T05:47:50Z", "lastTimestamp": "2026-12-20T05:48:10Z",
+         "involvedObject": {"kind": "Pod", "name": "cmapi-api-a"}},
+        {"type": "Warning", "reason": "Unhealthy", "message": "Startup probe failed", "count": 1,
+         "firstTimestamp": "2026-12-20T05:16:58Z", "lastTimestamp": "2026-12-20T05:16:58Z",
+         "involvedObject": {"kind": "Pod", "name": "cmapi-api-a"}},
+    ]}
+    refused = ('2026/12/20 05:48:1%d [error] 30#30: *%d no live upstreams while connecting to upstream, client: 10.244.0.9, '
+               'server: portal, request: "GET /api/v1/quotas?limit=50 HTTP/1.1", upstream: "http://cmapi_api/api/v1/quotas"')
+    logs = "\n".join(['{"status":502,"request":"GET /api/v1/quotas [error] in a request line is not an error line"}',
+                      "2026/12/20 05:36:00 [notice] 1#1: start worker processes", refused % (2, 7), refused % (8, 9)])
+    calls = []
+
+    def cm(*args):
+        calls.append(args)
+        return json.dumps(events) if args[:2] == ("get", "events") else logs
+
+    monkeypatch.setattr(run, "cm", cm)
+    evidence = run.ramp_evidence("2026-12-20T05:35:31Z")
+    assert calls[1] == ("logs", "-l", "app.kubernetes.io/component=portal", "--since-time=2026-12-20T05:35:31Z", "--tail=-1")
+    assert [(w["pod"], w["count"], w["lastTimestamp"]) for w in evidence["podWarnings"]] == [
+        ("cmapi-api-a", 3, "2026-12-20T05:48:10Z"), ("cmapi-api-a", 1, "2026-12-20T05:16:58Z")]
+    assert evidence["portalErrors"] == dict(count=2, first="2026/12/20 05:48:12", last="2026/12/20 05:48:18",
+                                            kinds={"no live upstreams while connecting to upstream": 2})
+    report = new_report("budget", None)
+    report["ramp"] = dict(ramp_summary([ramp_point(0, "quotas", 100)]), since="2026-12-20T05:35:31Z", evidence=evidence)
+    write_report(tmp_path, report)
+    md = (tmp_path / "report.md").read_text()
+    assert "logged 2 lines at warn or above during the ramp" in md and "no live upstreams" in md
+    assert "cmapi-api-a: Unhealthy, 3 times" in md and "Startup probe failed" not in md
+
+    # The evidence is read before the cluster goes. A failure to read it is recorded and stops nothing.
+    def broken(*args):
+        raise RuntimeError("kubectl failed")
+
+    monkeypatch.setattr(run, "cm", broken)
+    assert run.ramp_evidence("2026-12-20T05:35:31Z") == {"error": "RuntimeError: kubectl failed"}
+    report["ramp"]["evidence"] = {"error": "RuntimeError: kubectl failed"}
+    write_report(tmp_path, report)
+    assert "could not be read: RuntimeError: kubectl failed" in (tmp_path / "report.md").read_text()
 
 
 def test_livez_needs_a_sample_for_every_two_seconds_of_the_window(tmp_path):
