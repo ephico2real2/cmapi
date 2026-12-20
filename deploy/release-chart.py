@@ -26,12 +26,20 @@ for key in list(os.environ):
 # What may be printed of a failed client: Helm's refusal of an object it does not own, a conflict (the object, the other field
 # manager, the fields' paths) and the reason oc was refused. Only the words that match, never their line: Helm joins the errors of
 # several objects in one line (pkg/kube/client.go, joinErrors), and an admission webhook's message can hold a Secret's value.
-NAME = r"[\w.:/-]+"
+NAME = r"[\w.:/-]+"  # cmapi/cmapi-api, apps/v1, kubectl-edit, 2026-12-19T01:02:03Z
 FIELD = r'\.(?:[\w./-]|\[\w+=[\w.,:/="-]+\])+'  # .spec.template.spec.containers[name="api"].image
+# conflict with "kubectl-edit" using apps/v1 at 2026-12-19T01:02:03Z:   (the API server, managedfields/internal/conflict.go)
+WITH_MANAGER = rf'conflicts? with "{NAME}"(?: with subresource "\w+")?(?: using {NAME})?(?: at {NAME})?:'
+# One conflict has its field on the manager's line. Several have one "- field" line each.
+FIELDS = rf"(?: {FIELD}|(?:\n- {FIELD})+)"
 SAFE = re.compile("|".join((
-    rf'\w+ "{NAME}" in namespace "[\w-]*" exists and cannot be imported into the current release',
-    rf'conflict occurred while applying object {NAME} {NAME}, Kind=\w+: Apply failed with \d+ conflicts?:'
-    rf'(?:\sconflicts? with "{NAME}"(?: with subresource "\w+")?(?: using {NAME})?(?: at {NAME})?:(?: {FIELD}|(?:\n- {FIELD})+))+',
+    # Helm, pkg/action/validate.go:  Secret "cmapi-keys" in namespace "cmapi" exists and cannot be imported into the current release
+    # \b: a kind starts at the start of a word. Without it a long run of letters is read once from each of its letters.
+    rf'\b\w+ "{NAME}" in namespace "[\w-]*" exists and cannot be imported into the current release',
+    # Helm 4, pkg/kube/client.go:  conflict occurred while applying object cmapi/cmapi-api apps/v1, Kind=Deployment: Apply failed
+    # with 2 conflicts: and then, for each manager, WITH_MANAGER and FIELDS.
+    rf"conflict occurred while applying object {NAME} {NAME}, Kind=\w+: Apply failed with \d+ conflicts?:(?:\s{WITH_MANAGER}{FIELDS})+",
+    # oc:  Error from server (Forbidden): ...   Only these reasons: an admission webhook writes its own reason.
     r"Error from server \((?:AlreadyExists|Conflict|Forbidden|Invalid|NotFound)\)",
 )))
 
@@ -41,7 +49,8 @@ def run(*args, body=None, conflict_ok=False):
     result = subprocess.run(args, input=json.dumps(body) if body else None, capture_output=True, text=True)
     if result.returncode and not (conflict_ok and "Error from server (Conflict)" in result.stderr):
         obj = " " + "/".join(target(body)) if body else ""
-        why = "".join("\n  " + words.replace("\n", "\n  ") for words in dict.fromkeys(SAFE.findall(result.stderr)))
+        told = dict.fromkeys(SAFE.findall(result.stderr))  # each once: Helm says an error again in its log lines
+        why = "".join("\n" + words for words in told).replace("\n", "\n  ")
         sys.exit(f"ERROR: {args[0]} {args[1]}{obj} failed (exit {result.returncode}). Other client output withheld to protect Secrets.{why}")
     return result.stdout
 
@@ -50,6 +59,15 @@ def receipt(*args):
     # receipts.sh has already said what it refused and the command for a person; stop without a traceback.
     if subprocess.run([receipts, *args]).returncode:
         sys.exit(f"ERROR: receipts.sh {' '.join(args)} failed. Nothing after it was run.")
+
+
+def receipt_uid(doc):
+    """The uid that our create of this object recorded, or "" when we hold no receipt of it. receipts.sh uid runs no client, so
+    what it says of a receipt it cannot read holds no Secret and is shown."""
+    result = subprocess.run([receipts, "uid", "crc", *target(doc)], stdout=subprocess.PIPE, text=True)
+    if result.returncode:
+        sys.exit(f"ERROR: cannot read the receipt of {'/'.join(target(doc))}. Helm was not run.")
+    return result.stdout.strip()
 
 
 def helm_read(*args):
@@ -111,14 +129,16 @@ def hand_over(doc):
     Only for the object our receipt names by its uid: one that someone else made, or made again, is left to Helm's own checks.
     The patch holds the names of fields and list items, never a Secret's value, and the version read. When the object changed since
     (OpenShift writes each new Namespace and ServiceAccount right after its create), the API server answers 409: it is read again."""
-    uid = run(receipts, "uid", "crc", *target(doc)).strip()
+    uid = receipt_uid(doc)
     if not uid:
         return
-    for patches in range(6):
+    for patches in range(6):  # five patches at most, and a sixth read to see whether the fifth was taken
         metadata = json.loads(run("oc", "get", "-f", "-", "--show-managed-fields", "-o", "jsonpath={.items[0].metadata}", body=doc))
+        if metadata["uid"] != uid:
+            return  # another object of this name: not ours
         patch = handover_patch(metadata, MANAGER)
-        if metadata["uid"] != uid or patch is None:
-            return
+        if patch is None:
+            return  # no Update entry of ours: handed over already, or never ours to hand
         if patches == 5:
             sys.exit(f"ERROR: {'/'.join(target(doc))} still has our create's Update entry after 5 patches: something keeps changing "
                      "the object. Helm was not run. Run this again.")

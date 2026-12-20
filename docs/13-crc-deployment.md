@@ -731,7 +731,7 @@ It first checks LDAP ownership and measurements without writing or deleting anyt
 1. It creates the namespace and the image streams when they are missing, and records them.
 2. It renders the chart with server lookup, so the credentials already on the cluster are kept.
 3. It creates each chart object that is missing and records its uid. An object that is already there gets no receipt.
-4. It makes its own create's field-manager entry Helm's entry, as `apply-in-order.sh` does (#1099). Without this, Helm 4's server-side apply conflicts with the create. It does this only for an object whose uid is the one in the receipt. A run that stopped half way is finished by the next one.
+4. It makes its own create's field-manager entry Helm's entry, as `apply-in-order.sh` does (#1099). Without this, Helm 4's server-side apply conflicts with the create when an upgrade adds the object. It does this only for an object whose uid is the one in the receipt. A run that stopped after a receipt and before this step is finished by the next one.
 5. It runs Helm, without hooks.
 6. It runs the two hook Jobs itself, one after the other, and deletes each by its receipt when it has succeeded.
 
@@ -741,7 +741,7 @@ It first checks LDAP ownership and measurements without writing or deleting anyt
 - **Automatic rollback** (`--atomic`) is used only when a revision is deployed and the set of objects is the same.
 - **A hook Job that fails** stops the script, but the new revision stays: the Jobs run after Helm has finished. The Job is kept for `oc logs`, and the next run deletes it by its receipt.
 - **A field that someone else changed** on the cluster: when the chart has another value for it, Helm 4 refuses to overwrite it. The script prints the object, the other field manager and the fields. Put the chart's value back, or set the wanted value in the values file, and run the script again. The automatic rollback meets the same conflict, so the release is `failed` until then (measured on kind with Helm v4.3.1). Helm 3 patches client-side and has no such check (read in its source, not run). When the other manager is `helm` itself, the most likely cause is an earlier run that stopped between a create and its receipt. Check that object, delete it by hand if it is that run's, and run the script again.
-- **Other errors** of Helm and `oc` are withheld, because they can hold a Secret's value. The script names the command, the object and, when the API server gave one, the reason, for example `Forbidden`.
+- **Other errors** of Helm and `oc` are withheld, because they can hold a Secret's value. The script names the command, the object when `oc` was given one, and the reason when it is `AlreadyExists`, `Conflict`, `Forbidden`, `Invalid` or `NotFound`.
 
 Helm keeps its last 10 revision records (Secrets `sh.helm.release.v1.cmapi.vN`, its default) and removes older ones itself. They are Helm's own records of this release, and each holds a copy of the rendered Secrets. On rollback, a `cmapi-git-bot` Secret that the chart made goes by its receipt. The owner's Secret below stays.
 

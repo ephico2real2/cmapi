@@ -1158,9 +1158,11 @@ EOF
   install|upgrade)
     # Helm 4's server-side apply, refused on a field that another manager changed on the cluster since the last release. Helm joins the
     # errors of several objects with " && " (pkg/kube/client.go, joinErrors), so a webhook's message, a value in it, is on the same line.
+    # The third field has a value right after it: only the field's name may be printed, whatever follows it.
     if [ "${STUB_SCENARIO:-}" = someone-changed-a-field ]; then
-      printf '%s\n' 'Error: UPGRADE FAILED: conflict occurred while applying object cmapi/cmapi-api apps/v1, Kind=Deployment: Apply failed with 2 conflicts: conflicts with "kubectl-edit" using apps/v1:' \
-        '- .spec.replicas' '- .spec.template.spec.containers[name="api"].image && server-side apply failed for object cmapi/cmapi-keys /v1, Kind=Secret: admission webhook "check" denied the request: the password conflicts with "'"$SECRETVAL"'"' \
+      printf '%s\n' 'Error: UPGRADE FAILED: conflict occurred while applying object cmapi/cmapi-api apps/v1, Kind=Deployment: Apply failed with 3 conflicts: conflicts with "kubectl-edit" using apps/v1:' \
+        '- .spec.replicas' '- .spec.template.spec.containers[name="api"].image' \
+        "- .data.password=$SECRETVAL"' && server-side apply failed for object cmapi/cmapi-keys /v1, Kind=Secret: admission webhook "check" denied the request: the password conflicts with "'"$SECRETVAL"'"' \
         "- .data.password=$SECRETVAL" >&2
       exit 1
     fi;;
@@ -1196,10 +1198,12 @@ grep -Eq '^helm (install|upgrade) .*--no-hooks' "$ARGV_LOG" && grep -qxF 'oc-del
 # (measured on kind: every install and upgrade failed). So each create carries Helm's manager, and its entry is made Helm's Apply
 # entry before Helm runs. Never handed over: a hook Job, which Helm does not apply, and the Deployment, which holds no receipt.
 chart_objects="namespace/cmapi-imports role/cmapi-imports-reader rolebinding/cmapi-imports-reader secret/cmapi-git-bot secret/cmapi-keys "
-handed_over() { # <label> <objects, sorted>: exactly these were handed over, each before Helm ran
-  local handed
+handed_over() { # <label> <objects, sorted>: exactly these were handed over, each before Helm ran, and nothing after it (a hook Job, say)
+  local handed after
   handed=$(awk '/^helm (install|upgrade) / { exit } /^oc-handed / { print $2 }' "$ARGV_LOG" | sort | tr '\n' ' ')
-  [ "$handed" = "$2" ] && grep -qE '^helm (install|upgrade) ' "$ARGV_LOG" && ok "$1: handed to Helm's Apply entry before Helm runs: $handed" || bad "$1: handed over before Helm: '$handed', not '$2'"
+  after=$(awk '/^helm (install|upgrade) / { helm = 1 } helm && /^oc-(patch|handed) / { print $2 }' "$ARGV_LOG" | sort -u | tr '\n' ' ')
+  [ "$handed" = "$2" ] && [ -z "$after" ] && grep -qE '^helm (install|upgrade) ' "$ARGV_LOG" && ok "$1: handed to Helm's Apply entry before Helm runs: $handed" \
+    || bad "$1: handed over before Helm: '$handed', not '$2'; patched after Helm: '$after'"
 }
 handed_over "a first install" "$chart_objects"
 want "and all 7 creates carry Helm's field manager" "7 0" "$(grep -c '^oc create --field-manager=helm -f - ' "$ARGV_LOG") $(grep -c '^oc create -f - ' "$ARGV_LOG")"
@@ -1250,6 +1254,24 @@ handed_over "a replaced object" "${chart_objects#namespace/cmapi-imports }"
 seed_receipts Namespace//cmapi-imports
 want "release after a run that stopped before a handover" 0 "$(STUB_SCENARIO=upgrade-same STUB_THERE=namespace/cmapi-imports release --deploy-only)"
 handed_over "an object of an interrupted run" "$chart_objects"
+# A receipt that cannot be read (its mode, here) stops the release before Helm, and the message names the object. Root reads any file.
+if [ "$(id -u)" != 0 ]; then
+  seed_receipts Namespace//cmapi-imports; chmod 000 "$CMAPI_RECEIPTS/crc/Namespace.-.cmapi-imports"
+  rc=$(STUB_SCENARIO=upgrade-same STUB_THERE=namespace/cmapi-imports release --deploy-only)
+  [ "$rc" != 0 ] && ! grep -qE '^(helm (install|upgrade)|oc-patch) ' "$ARGV_LOG" && grep -q 'cannot read the receipt of Namespace//cmapi-imports' "$W/out" \
+    && ok "a receipt that cannot be read stops the release before Helm, and the message names the object" || bad "an unreadable receipt: rc $rc, $(tail -1 "$W/out")"
+  no_secret "$W/out" "a receipt that cannot be read"
+  chmod 600 "$CMAPI_RECEIPTS/crc/Namespace.-.cmapi-imports"
+fi
+# The pattern of what may be printed is searched in a time that grows with the output, not with its square: the base64 of a text is
+# one long run of letters, and a client that prints a Secret prints such a run. 40000 letters took 11 s before the \b.
+python3 - "$D/release-chart.py" <<'PY' && ok "a long run of letters in a client's output is searched at once" || bad "the pattern takes over 2 s on 40000 letters"
+import re, sys, time
+source = open(sys.argv[1]).read()
+exec(source[source.index('NAME = r"'):source.index("def run(")])
+start = time.perf_counter(); SAFE.findall("A" * 40000)
+sys.exit(time.perf_counter() - start > 2)
+PY
 # A field someone changed on the cluster between two releases: Helm 4 refuses to overwrite it, and the release says which
 # object, whose change and which fields, and nothing else of Helm's output.
 seed_receipts
