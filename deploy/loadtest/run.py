@@ -117,6 +117,16 @@ def standin_logs(report):
     return logs
 
 
+def one_api_pod(items):
+    """The budget run measures one API pod of prod's size: 1 replica with limits of 2 CPUs and 1Gi (helm/values/loadtest.yaml,
+    decision 58). Its report says so, so it refuses to start on anything else."""
+    if len(items) != 1:
+        raise ValueError(f"The budget run needs exactly 1 running API pod, found {len(items)}")
+    limits = {c["name"]: c.get("resources", {}).get("limits", {}) for c in items[0]["spec"]["containers"]}.get("api", {})
+    if (limits.get("cpu"), limits.get("memory")) != ("2", "1Gi"):
+        raise ValueError(f"The budget run needs an API pod with limits of 2 CPUs and 1Gi, found {limits}")
+
+
 def budget(client, report, output, api_pods):
     # The measured window runs from the first measured request sent to the last one answered: the final iterations can
     # complete after the schedule ends. k6 stamps a request with the moment it ended (k6 lib/netext/httpext/tracer.go,
@@ -636,7 +646,10 @@ def execute(args, directory, state, report, stack):
             raw = directory / "reads.json.gz"
             api = cm("get", "pods", "-l", "app.kubernetes.io/component=api",
                      "--field-selector=status.phase=Running", "-o", "json")
-            api_pods = {p["metadata"]["name"]: p["status"]["podIP"] for p in json.loads(api)["items"]}
+            items = json.loads(api)["items"]
+            if args.profile == "budget":
+                one_api_pod(items)
+            api_pods = {p["metadata"]["name"]: p["status"]["podIP"] for p in items}
             standin = json.loads(cm("get", "pod", "standin", "-o", "json"))["spec"]
             sampling.enter_context(probe_sampler(directory / "probes.jsonl", standin["nodeName"],
                                                  standin["containers"][0]["image"], api_pods, report))

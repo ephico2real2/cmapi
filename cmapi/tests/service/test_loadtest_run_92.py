@@ -812,6 +812,28 @@ def test_a_livez_failure_while_the_first_measured_requests_wait_is_in_the_window
     assert report["budget"]["firstSample"] == pytest.approx(10.0) and report["budget"]["lastSample"] == 12
 
 
+def test_the_budget_run_refuses_anything_but_one_api_pod_of_the_stated_size():
+    """Review of #1128, finding 4: two API pods, or one with other limits, were measured and reported as "1 pod with 2 CPUs"."""
+    import copy
+
+    import run
+
+    pod = {"metadata": {"name": "api-a"}, "status": {"podIP": "10.0.0.1"}, "spec": {"containers": [
+        {"name": "sidecar"}, {"name": "api", "resources": {"limits": {"cpu": "2", "memory": "1Gi"}}}]}}
+    run.one_api_pod([pod])
+    for items in ([], [pod, pod]):
+        with pytest.raises(ValueError, match="exactly 1 running API pod"):
+            run.one_api_pod(items)
+    for key, value in (("cpu", "4"), ("memory", "2Gi"), ("memory", None)):
+        other = copy.deepcopy(pod)
+        other["spec"]["containers"][1]["resources"]["limits"][key] = value
+        with pytest.raises(ValueError, match="limits of 2 CPUs and 1Gi"):
+            run.one_api_pod([other])
+    del pod["spec"]["containers"][1]["resources"]
+    with pytest.raises(ValueError, match="limits of 2 CPUs and 1Gi"):
+        run.one_api_pod([pod])
+
+
 def test_availability_counts_the_requests_refused_before_routing(monkeypatch):
     """#1190: cmapi counts a 503 overloaded under the route "unmatched"; k6 counts it under the page it asked for."""
     import run
