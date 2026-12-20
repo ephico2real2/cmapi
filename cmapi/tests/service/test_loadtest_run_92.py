@@ -134,10 +134,51 @@ def point(route, value, metric="http_req_duration", phase="measure"):
     )
 
 
-def test_budget_raw_strict_and_saturation():
-    lines = [point("suggest", 149)] * 4000
+def request(route, ms, status="200"):
+    """The four points k6 writes for one measured request, as in the raw files of kpi4 and of #1146's run: the request's
+    time, the body check and the overload check of reads.js, and k6's own count of the iteration it finished."""
+    duration = json.loads(point(route, ms))
+    duration["data"]["tags"]["status"] = status
+    return [json.dumps(duration), point(route, 0, "invalid_body"), point(route, 0, "overloaded"), point(route, 1, "iterations")]
+
+
+def one_pods_share(ms=100):
+    lines = request("suggest", ms) * 4000
     for route in ("requests", "namespaces", "quotas", "expirations"):
-        lines += [point(route, 299)] * 500
+        lines += request(route, ms) * 500
+    return lines
+
+
+@pytest.mark.parametrize("metric", ["invalid_body", "overloaded", "iterations"])
+def test_budget_fails_a_route_whose_requests_were_not_all_checked(tmp_path, metric):
+    """Review of #1128, finding 2: a file with no body check for a request passed. A complete file holds as many body
+    checks, overload checks and finished iterations as requests, for each route."""
+    lines = one_pods_share()
+    assert {r["verdict"] for r in raw_budget(lines, 0, 0.5)["routes"].values()} == {"pass"}
+    lines.remove(point("quotas", 1 if metric == "iterations" else 0, metric))
+    budget = raw_budget(lines, 0, 0.5)
+    rows = budget["routes"]
+    assert rows["quotas"]["verdict"] == rows["pages"]["verdict"] == "fail"
+    assert rows["quotas"]["samples"] == 500 and rows["quotas"]["evidence"][metric] == 499
+    assert rows["suggest"]["verdict"] == rows["requests"]["verdict"] == "pass"
+    report = new_report("budget", None)
+    report["budget"] = dict(budget, apiThrottle=0)
+    write_report(tmp_path, report)
+    md = (tmp_path / "report.md").read_text()
+    assert "quotas is incomplete" in md and "suggest is incomplete" not in md
+
+
+def test_budget_fails_on_a_counted_503_overloaded():
+    lines = one_pods_share()
+    lines[lines.index(point("suggest", 0, "overloaded"))] = point("suggest", 1, "overloaded")
+    row = raw_budget(lines, 0, 0.5)["routes"]["suggest"]
+    assert (row["overloaded"], row["errors"], row["verdict"]) == (1, 0, "fail")
+
+
+def test_budget_raw_strict_and_saturation():
+    lines = request("suggest", 149) * 4000
+    for route in ("requests", "namespaces", "quotas", "expirations"):
+        lines += request(route, 299) * 500
     lines.append(point("quotas", 10000, phase="warmup"))
     dropped = {
         "type": "Point",
@@ -147,7 +188,7 @@ def test_budget_raw_strict_and_saturation():
     lines.append(json.dumps(dropped))
     assert all(r["verdict"] == "pass" for r in raw_budget(lines, 0, 0.5)["routes"].values())
     assert raw_budget(lines[1:], 0, 0.5)["routes"]["suggest"]["verdict"] == "fail"
-    assert raw_budget([point("suggest", 150)] * 4000, 0, 0.5)["routes"]["suggest"]["verdict"] == "fail"
+    assert raw_budget(request("suggest", 150) * 4000, 0, 0.5)["routes"]["suggest"]["verdict"] == "fail"
     dropped["data"]["tags"]["scenario"] = "quotas_measure"
     for g, n, extras in [
         (0.011, 0.3, []),
@@ -167,14 +208,14 @@ def test_budget_raw_strict_and_saturation():
 
 
 def test_budget_accepts_the_one_arrival_k6_sends_as_the_window_ends():
-    lines = [point("suggest", 100)] * 4001
+    lines = request("suggest", 100) * 4001
     for route in ("requests", "namespaces", "quotas", "expirations"):
-        lines += [point(route, 200)] * 501
+        lines += request(route, 200) * 501
     rows = raw_budget(lines, 0, 0.5)["routes"]
     assert rows["pages"]["samples"] == 2004
     assert {r["verdict"] for r in rows.values()} == {"pass"}
     # One sample more is a second run in the same file, not k6's last arrival.
-    rows = raw_budget([*lines, point("quotas", 200)], 0, 0.5)["routes"]
+    rows = raw_budget([*lines, *request("quotas", 200)], 0, 0.5)["routes"]
     assert rows["quotas"]["verdict"] == rows["pages"]["verdict"] == "fail"
 
 

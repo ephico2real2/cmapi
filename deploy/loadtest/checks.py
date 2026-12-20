@@ -19,6 +19,9 @@ DATABASE = {k for k, how in HOW.items() if how == "plan"} - {"managed-coverage"}
 PROBES = {"/livez": (9090, 5), "/readyz": (8080, 3)}
 ROUTES = ("quotas", "requests", "expirations", "namespaces", "suggest")
 RAMP_SHARES = (0.25, 0.5, 1, 2, 4)  # the steps of reads.js's ramp, in shares of one API pod
+# What a raw k6 file holds once for each measured request: k6's count of the iteration it finished, the request's time, and
+# the body check and the overload check that reads.js adds.
+EVIDENCE = ("iterations", "http_req_duration", "invalid_body", "overloaded")
 MUTANTS = {"M1": "lead-time-auto-p90", "M2": "managed-coverage", "M3": "cpu-saturation"}
 
 
@@ -152,6 +155,7 @@ def raw_budget(lines, generator, node):
     failed = Counter()
     overloaded = Counter()
     drops = Counter()
+    points = Counter()
     for line in lines:
         point = json.loads(line)
         if point["type"] != "Point":
@@ -162,6 +166,7 @@ def raw_budget(lines, generator, node):
         if route is None:
             continue
         value = data["value"]
+        points[route, point["metric"]] += 1
         if point["metric"] == "http_req_duration":
             times[route].append(value)
             failed[route] += tags.get("status") != "200"
@@ -189,12 +194,23 @@ def raw_budget(lines, generator, node):
         # k6 sends a scenario's first arrival at second 0 and can send one more at the moment the window ends: at 1500
         # expected, the raw files of kpi4 and of #1146's run hold 1501 for a route. Accept that one arrival a scenario.
         extra = len(values) - count
-        complete = 0 <= extra <= (4 if route == "pages" else 1)
+        if route == "pages":
+            complete = all(rows[r]["complete"] for r in ROUTES[:-1])
+            evidence = None
+        else:
+            # A request with no body check, no overload check or no finished iteration was not judged, so the four counts
+            # must be equal. k6 writes "iterations" only for an iteration that ran to its end (k6 internal/js/runner.go,
+            # runFn: "if isFullIteration && isDefault", read 2026-12-19).
+            evidence = {metric: points[route, metric] for metric in EVIDENCE}
+            complete = 0 <= extra <= 1 and len(set(evidence.values())) == 1
         latency = p95(values)
-        ok = complete and not drops[route] and not failed[route] and latency < limit
+        ok = (complete and not drops[route] and not failed[route] and not overloaded[route]
+              and latency is not None and latency < limit)
         rows[route] = dict(
             samples=len(values),
             expected=count,
+            complete=complete,
+            evidence=evidence,
             errors=failed[route],
             overloaded=overloaded[route],
             dropped=drops[route],
@@ -324,6 +340,10 @@ def write_report(directory, report):
         for k, v in budget["routes"].items():
             lines.append(f"| {k} | {v['samples']} | {v['expected']} | {v['errors']} | {v['overloaded']} | {v['dropped']} | "
                          f"{v['p95_ms']} | {v['limit_ms']} | {v['verdict']} |")
+        for k, v in budget["routes"].items():
+            if v.get("evidence") and not v["complete"]:
+                lines += ["", f"{k} is incomplete: {v['expected']} requests expected (one more is accepted), and the file "
+                              f"holds these points, which must be equal: {v['evidence']}."]
         lines += ["", "Share of CFS periods throttled in the measured window (None: not measured): "
                       f"API {budget['apiThrottle']}, k6 {budget['generatorThrottle']}. Node CPU {budget['nodeCpu']}."]
     if "ramp" in saved:
