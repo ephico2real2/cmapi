@@ -49,9 +49,11 @@ def cm(*args, **kwargs):
 def guard(state):
     os.environ.update(LOADTEST_STATE=str(state), LOADTEST_KUBECONFIG=str(state / "kubeconfig"))
     command("bash", "-c", 'source "$1/state.sh"; owned', "_", str(HERE))
-    running = command("podman", "ps", "--format", "{{.Names}}").splitlines()
-    if "cmapi-test-control-plane" in running:
-        raise RuntimeError("Pause cmapi-test before running (#92 decision 53)")
+    # kind puts this label on each node it creates. Any other running node takes CPU from the measured one (#1191).
+    nodes = command("podman", "ps", "--filter", "label=io.x-k8s.kind.cluster", "--format", "{{.Names}}").splitlines()
+    others = [name for name in nodes if name != "cmapi-load-control-plane"]
+    if others:
+        raise RuntimeError("Pause the other kind nodes before running (#92 decision 53): " + ", ".join(others))
 
 
 @contextmanager

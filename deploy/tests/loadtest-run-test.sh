@@ -26,7 +26,11 @@ set -eu
 case $1 in
   machine) printf '{"CPUs":%s,"Memory":%s}\n' "${CPUS:-4}" "${MEMORY:-8192}";;
   inspect) printf '%064d\n' "${NODE:-9}";;
-  ps) echo "${OTHER:-cmapi-load-control-plane}";;
+  ps)
+    echo cmapi-load-control-plane
+    [[ -z ${OTHER:-} ]] || echo "$OTHER"
+    # Not a kind node, so kind's label filter leaves it out.
+    [[ " $* " == *' --filter label=io.x-k8s.kind.cluster '* ]] || echo cmapi-test-pg;;
   *) touch "$FIXTURE/unexpected"; exit 99 ;;
 esac
 STUB
@@ -50,7 +54,8 @@ rmdir "$LOADTEST_STATE.lock"
 reject context 'outside kind-cmapi-load' CONTEXT=kind-cmapi-test
 reject node 'node does not match' NODE=8
 reject uid 'cluster UID changed' CLUSTER_UID=other
-reject paused 'Pause cmapi-test' OTHER=cmapi-test-control-plane
+reject paused 'Pause the other kind nodes' OTHER=cmapi-test-control-plane
+reject another-cluster 'decision 53): cmapi-helm-1173-control-plane' OTHER=cmapi-helm-1173-control-plane
 reject missing-seed 'seed.json'
 # Append one rendered workload to the normal manifests using a Helm stub.
 cat >"$work/bin/helm" <<'STUB'
