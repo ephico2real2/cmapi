@@ -777,6 +777,41 @@ def test_a_sample_without_metrics_fails_livez_and_keeps_the_run(tmp_path, monkey
     assert report["probes"]["samplerError"] == "Invalid curl metrics in 1 samples"
 
 
+def test_a_livez_failure_while_the_first_measured_requests_wait_is_in_the_window(tmp_path):
+    """Review of #1128, finding 3: the window began at the first measured answer, so a failed /livez sample taken while the
+    first requests were still waiting was left out. k6 stamps a request when it ends; it was sent its duration earlier."""
+    import gzip
+
+    import cluster
+    import run
+
+    logs = ("10.01 1 api /livez 28\n10.01 1 api /readyz 200 0.1 0 0\n"
+            "11 1 api /livez 200 0.1 0 0\n11 1 api /readyz 200 0.1 0 0\nstopped 2")
+    cluster.write_probe_rows(tmp_path / "probes.jsonl", logs, ["api"])
+    raw = tmp_path / "reads.json.gz"
+    with gzip.open(raw, "wt") as stream:
+        # Each route's first request is sent at second 10 and answered 100 ms later; its last answer comes at second 12.
+        for route in ("quotas", "requests", "expirations", "namespaces", "suggest"):
+            for ended in (10.1, 12):
+                row = json.loads(point(route, 100))
+                row["data"]["time"] = datetime.fromtimestamp(ended, timezone.utc).isoformat()
+                stream.write(json.dumps(row) + "\n")
+
+    class Prometheus:
+        def scalar(self, expr, at):
+            return 0
+
+        def query(self, expr, at):
+            return []
+
+    report = new_report("budget", None)
+    report["build"] = "fixture"
+    run.budget(Prometheus(), report, raw, ["api"])
+    assert report["criteria"]["/livez"] == "fail"
+    assert len(report["probes"]["livezFailures"]) == 1
+    assert report["budget"]["firstSample"] == pytest.approx(10.0) and report["budget"]["lastSample"] == 12
+
+
 def test_availability_counts_the_requests_refused_before_routing(monkeypatch):
     """#1190: cmapi counts a 503 overloaded under the route "unmatched"; k6 counts it under the page it asked for."""
     import run

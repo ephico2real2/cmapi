@@ -118,8 +118,10 @@ def standin_logs(report):
 
 
 def budget(client, report, output, api_pods):
-    # The final measured iterations can complete after the schedule ends.
-    # Use raw completion times for the independent machine and histogram diagnostics.
+    # The measured window runs from the first measured request sent to the last one answered: the final iterations can
+    # complete after the schedule ends. k6 stamps a request with the moment it ended (k6 lib/netext/httpext/tracer.go,
+    # "Time: tr.EndTime", read 2026-12-19), so it was sent its duration earlier. Starting at the first answer instead left
+    # out the /livez samples taken while the first requests waited: 0.6 s in #1146's run.
     first = last = None
     with gzip.open(output, "rt") as source:
         for line in source:
@@ -130,7 +132,8 @@ def budget(client, report, output, api_pods):
                 and measured_route(r["data"]["tags"]) is not None
             ):
                 t = instant(r["data"]["time"]).timestamp()
-                first = t if first is None else min(first, t)
+                sent = t - r["data"]["value"] / 1000 if r["metric"] == "http_req_duration" else t
+                first = sent if first is None else min(first, sent)
                 last = t if last is None else max(last, t)
     if first is None:
         raise ValueError("k6 produced no measured durations")
