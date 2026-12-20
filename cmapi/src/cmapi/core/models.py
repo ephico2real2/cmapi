@@ -2661,7 +2661,8 @@ class SweepRun(Api):
 class CapacityCheckRequest(RequestBody):
     cluster_id: str = Field(description="The cluster to check", examples=["CRC"])
     namespace: str | None = Field(default=None, description="An existing namespace whose quota would change: only the "
-                                                            "increase over its quota counts, and its own hold does not",
+                                                            "increase over what it commits now counts, and its own hold "
+                                                            "does not",
                                   examples=[None])
     tier: str | None = Field(default=None, description="A tier of the cluster's environment (GET /tiers); `small` when "
                                                        "neither tier nor quota is sent", examples=["medium"])
@@ -2684,8 +2685,9 @@ class CapacityCheck(Api):
                                                             "change", examples=[{"cpu": 0.3, "memory": 0.4}])
     reserved: dict[str, int] | None = Field(description="What open requests and placements hold: millicores and bytes",
                                             examples=[{"cpu": 0, "memory": 0}])
-    asked: dict[str, int] = Field(description="The increase checked: millicores and bytes", examples=[{"cpu": 4000,
-                                                                                                    "memory": 8589934592}])
+    asked: dict[str, int] = Field(description="The increase checked: millicores and bytes, rounded up. The whole size when "
+                                              "no `namespace` was sent, and while `status` is `unknown`",
+                                  examples=[{"cpu": 4000, "memory": 8589934592}])
     source: Literal["simulated", "allocatable"] | None = Field(description="The size's basis", examples=["allocatable"])
     reason: str | None = Field(description="Why the status is unknown", examples=[None])
 

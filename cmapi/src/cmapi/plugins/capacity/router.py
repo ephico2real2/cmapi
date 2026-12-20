@@ -18,10 +18,10 @@ are cut to the minute, since each watch event or bookmark moves the last good re
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -590,11 +590,15 @@ def capacity_check(body: CapacityCheckRequest, who: Identity = Depends(require("
                    c: AppContext = Depends(ctx)) -> dict[str, Any]:
     """The capacity check that every plan makes (docs/02, "The quota and namespace planners call capacity.check() through
     core"), asked on its own and changing nothing: no request, no hold. The size is the tier's quota of the cluster's
-    environment, or custom values with `tier: custom`, its binding `requests.cpu` and `requests.memory`. With `namespace`,
-    only the increase over that namespace's binding quota on the cluster counts, as a quota change's plan counts it, and its
-    own hold is left out. The check counts the cluster's committed quota and the holds of open requests and placements,
-    against its size × overcommit (`status` as a plan reads it: `exceeded` is what a plan answers 422 `capacity-exceeded` to).
-    The answer is 200 whatever the status.
+    environment, or custom values with `tier: custom`, its binding `requests.cpu` and `requests.memory`. The check counts the
+    cluster's committed quota and the holds of open requests and placements, against its size × overcommit (`status` as a plan
+    reads it: `exceeded` is what a plan answers 422 `capacity-exceeded` to). The answer is 200 whatever the status.
+
+    With `namespace`, only the increase over what that namespace commits on the cluster now counts, and its own hold is left
+    out. A namespace commits the smallest hard value of its managed, unscoped quotas, where `cpu` is the same resource as
+    `requests.cpu`, and `memory` as `requests.memory`. A quota that cmapi cannot read counts at the namespace's live requests.
+    A quota change's plan sizes its increase over the quota that Git holds, so its answer differs from this one while Git and
+    the cluster differ. While `status` is `unknown`, no increase was sized, and `asked` is the whole size.
 
     Needs capacity:read in the cluster's environment; another cluster answers 404 `cluster-not-found`. A size the tier
     catalog refuses is 422 `validation-failed`; a `namespace` that the cluster does not have is 404 `object-not-found`."""
@@ -605,14 +609,16 @@ def capacity_check(body: CapacityCheckRequest, who: Identity = Depends(require("
     except TierError as exc:
         raise Problem.unprocessable("validation-failed", str(exc)[:300]) from exc
     asked = {r: qty(hard.get(f"requests.{r}", "0")) for r in RESOURCES}
-    delta = dict(asked)
-    if body.namespace is not None:
-        if not is_label(body.namespace) or st.cache is None or st.cache.namespace(body.namespace) is None:
+    if body.namespace is None:
+        cap = c.pipeline.capacity.check(body.cluster_id, env, float(asked["cpu"]), float(asked["memory"]))
+    else:
+        cache = st.cache                    # once: the registry clears it when the cluster drops (#402)
+        if not is_label(body.namespace) or cache is None or cache.namespace(body.namespace) is None:
             raise Problem(404, "object-not-found", f"{body.namespace} is not on {body.cluster_id}")
-        requests_, quotas = quota_now(st.cache).get(body.namespace, ({}, {}))
-        delta = {r: max(asked[r] - Decimal(str(quotas.get(r) or 0)), Decimal(0)) for r in RESOURCES}
-    cap = c.pipeline.capacity.check(body.cluster_id, env, float(delta["cpu"]), float(delta["memory"]),
-                                   namespace=body.namespace)
+        # The check sizes the increase itself, over what the namespace commits in the ledger snapshot that it sums (#1180).
+        cap = c.pipeline.capacity.check(body.cluster_id, env, 0, 0, namespace=body.namespace, target=asked)
+    # A check that answers unknown sized no increase, and one without `namespace` has none to size: the whole size is shown.
+    increase = cap.increase if cap.increase is not None else asked
     detail = dict(cap.detail)
     ratios = {r: float(detail[r]) for r in RESOURCES if r in detail}
     reserved = detail.get("reserved")
@@ -620,7 +626,8 @@ def capacity_check(body: CapacityCheckRequest, who: Identity = Depends(require("
             "fresh": cap.fresh, "bindingResource": cap.binding_resource, "commitment": ratios or None,
             "reserved": {"cpu": int(round(float(reserved["cpu"]) * 1000)), "memory": int(reserved["memory"])}
             if reserved else None,
-            "asked": {"cpu": int(delta["cpu"] * 1000), "memory": int(delta["memory"])},
+            # Rounded up, as a hold is (capacity_backend._ceil): an increase under one millicore was counted, so it is not 0.
+            "asked": {"cpu": math.ceil(increase["cpu"] * 1000), "memory": math.ceil(increase["memory"])},
             "source": detail.get("source"), "reason": detail.get("reason") if cap.status == "unknown" else None}
 
 
