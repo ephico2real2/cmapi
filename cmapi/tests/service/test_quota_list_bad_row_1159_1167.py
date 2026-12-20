@@ -73,7 +73,8 @@ def test_a_quantity_that_cannot_be_read_marks_its_row_and_the_list_answers_200(g
     row = items["orders"]
     assert row["problems"] == [{"code": "quantity-unreadable",
                                 "detail": "cmapi cannot read requests.cpu of ResourceQuota q: a quantity does not parse, or "
-                                          "used over hard is out of range. `used` leaves it out"}]
+                                          "used over hard is out of range. `used` leaves it out. Capacity counts its cpu "
+                                          "at the namespace's live requests (status.used)"}]               # #1175
     assert row["used"] == 0.9                                       # the pods that it can read
     assert row["cpu"] == ["1", bad]                                 # as the cluster has it
 
@@ -121,7 +122,8 @@ def test_a_quantity_too_large_for_nano_units_does_not_fail_the_quota_cache(good,
     assert items["orders"]["used"] == 0.5
     _, ledger = ctx.registry.quota_watch("CRC")                     # the cache's ledger counts the other quotas as before
     assert {ns: ledger.namespace_committed(ns) for ns in before} == committed
-    assert ledger.namespace_committed("orders")["cpu"] == (0 if where == "hard" else 2)
+    # An unreadable hard counts at the namespace's live requests, its status.used of 1 (#1175); before, it counted 0.
+    assert ledger.namespace_committed("orders")["cpu"] == (1 if where == "hard" else 2)
 
 
 def test_the_export_answers_200_with_the_row_of_a_quantity_that_cannot_be_read(good):
