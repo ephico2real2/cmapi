@@ -44,7 +44,7 @@ NANO = 9                                    # qty() is exact to 1e-9 of the unit
 LARGEST_LIVE = Decimal(2**63 - 1)
 
 
-def _quantity(value: Any, *, nano: bool = True) -> Decimal | None:
+def read_quantity(value: Any, *, nano: bool = True) -> Decimal | None:
     """A quantity, or None for one that cmapi cannot read: not a quantity, past qty's range, or (with `nano`) too large to
     count in nano-units. 1e999991 and more pass qty and overflow Decimal's exponent in scaleb(NANO), which failed the whole
     ResourceQuota list of the cluster at admission (#1171). Pods are a count, never taken to nano-units, so they pass
@@ -61,7 +61,7 @@ def _quantity(value: Any, *, nano: bool = True) -> Decimal | None:
 def nano_units(value: Any) -> int | None:
     """A quantity in nano-units (nano-cores, nano-bytes), or None for a value that is not one (the API server validates `hard`,
     so only a malformed fake has one). Integers keep every sum exact: a Decimal sum is rounded past 28 digits."""
-    parsed = _quantity(value)
+    parsed = read_quantity(value)
     return int(parsed.scaleb(NANO)) if parsed is not None else None
 
 
@@ -171,8 +171,8 @@ def quota_facts(obj: Mapping[str, Any]) -> QuotaFacts | None:
     spec = obj.get("spec") or {}
     hard, used = spec.get("hard") or {}, (obj.get("status") or {}).get("used") or {}
     keys = ("requests.cpu", "cpu", "requests.memory", "memory", "pods")
-    parsed_hard = {k: _quantity(hard[k], nano=k != "pods") for k in keys if k in hard}
-    parsed_used = {k: _quantity(used[k], nano=k != "pods") for k in keys if k in used}
+    parsed_hard = {k: read_quantity(hard[k], nano=k != "pods") for k in keys if k in hard}
+    parsed_used = {k: read_quantity(used[k], nano=k != "pods") for k in keys if k in used}
     scoped = is_scoped(spec)
     bounds: list[Bound | None] = []
     at_requests: list[str] = []

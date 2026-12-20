@@ -16,19 +16,20 @@ never the sum"), scoped quotas left out ("It is reported separately and left out
 from __future__ import annotations
 
 import hashlib
+import math
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping, NamedTuple
 
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from cmapi.capacity.thanos import MetricsUnavailable
 from cmapi.capacity.usage import QUOTA_KEYS, NamespaceUsage, UsageSource
-from cmapi.capacity.verdicts import KINDS, AnalysisSettings, Headline, Verdict, headline, judge
+from cmapi.capacity.verdicts import KINDS, AnalysisSettings, Headline, Thresholds, Verdict, headline, judge
+from cmapi.core.capacity_ledger import read_quantity
 from cmapi.core.db.models import AnalysisSweepRow, NamespaceVerdictRow
 from cmapi.core.registry import ClusterState
-from cmapi.core.tiers import qty
 
 RETENTION_DAYS = 395                    # docs/03: namespace_verdicts "kept 13 months"
 STEP = "5m"                             # docs/03: analysis.sweepStep, "5 minutes by default"
@@ -40,27 +41,73 @@ def _unscoped(q: Mapping[str, Any]) -> bool:
     return not spec.get("scopes") and not spec.get("scopeSelector")
 
 
-def quota_now(cache: Any) -> dict[str, tuple[dict[str, float | None], dict[str, float | None]]]:
-    """Per managed namespace: (requests, quota) now, CPU in cores and memory in bytes, from the watch cache. A resource with
-    no unscoped hard limit is None in both."""
+class QuotaNow(NamedTuple):
+    """Requests and limits in cores and bytes, and the binding pods text a recommendation must keep."""
+    requests: dict[str, float | None]
+    quotas: dict[str, float | None]
+    pods: str | None = None
+    error: str | None = None
+
+    def verdicts(self, env: str, thresholds: Thresholds, usage: NamespaceUsage) -> list[Verdict]:
+        if self.error:
+            usage = NamespaceUsage("insufficient-data", self.error, usage.coverage)
+        return judge(env, thresholds, usage, self.requests, self.quotas)
+
+
+def _usage_amount(resource: str, value: Any) -> float | None:
+    """A readable Decimal can still overflow the API's millicores or bytes."""
+    parsed = read_quantity(value)
+    if parsed is None:
+        return None
+    amount = float(parsed)
+    return amount if math.isfinite(amount * 1000 if resource == "cpu" else amount) else None
+
+
+def _namespace_quota(quotas: Iterable[Mapping[str, Any]]) -> QuotaNow:
+    """One bad value can hide the smallest hard or the largest use. Never judge a partial quota (#1189)."""
+    requests: dict[str, float | None] = dict.fromkeys(QUOTA_KEYS)
+    limits: dict[str, float | None] = dict.fromkeys(QUOTA_KEYS)
+    pods = smallest = None
+    for q in quotas:
+        hard = (q.get("spec") or {}).get("hard") or {}
+        used = (q.get("status") or {}).get("used") or {}
+        for r, key in QUOTA_KEYS.items():
+            if key not in hard:
+                continue
+            limit = _usage_amount(r, hard[key])
+            if limit is None:
+                return QuotaNow({}, {}, error=f"cmapi cannot read the quota's spec.hard.{key}.")
+            if limits[r] is None or limit < limits[r]:
+                limits[r] = limit
+            if key in used:
+                request = _usage_amount(r, used[key])
+                if request is None:
+                    return QuotaNow({}, {}, error=f"cmapi cannot read the quota's status.used.{key}.")
+                if requests[r] is None or request > requests[r]:
+                    requests[r] = request
+        if "pods" in hard:
+            count = read_quantity(hard["pods"], nano=False)
+            if count is None:
+                return QuotaNow({}, {}, error="cmapi cannot read the quota's spec.hard.pods.")
+            if smallest is None or count < smallest:
+                smallest, pods = count, str(hard["pods"])
+    return QuotaNow(requests, limits, pods)
+
+
+def quota_now(cache: Any, namespace: str | None = None) -> dict[str, QuotaNow]:
+    """Read the watch cache for one managed namespace, or all of them for the daily sweep."""
     by_ns: dict[str, list[Mapping[str, Any]]] = {}
     for q in cache.all("ResourceQuota"):
         if _unscoped(q):
             by_ns.setdefault(q["metadata"]["namespace"], []).append(q)
-    out: dict[str, tuple[dict[str, float | None], dict[str, float | None]]] = {}
+    out = {}
     for ns in cache.all("Namespace"):
         name = ns["metadata"]["name"]
+        if namespace is not None and name != namespace:
+            continue
         if (ns["metadata"].get("labels") or {}).get("cmapi.net/managed") != "true":
             continue
-        requests: dict[str, float | None] = {}
-        quotas: dict[str, float | None] = {}
-        for r, key in QUOTA_KEYS.items():
-            hards = [qty(q["spec"]["hard"][key]) for q in by_ns.get(name, []) if key in (q.get("spec") or {}).get("hard", {})]
-            used = [qty(q["status"]["used"][key]) for q in by_ns.get(name, [])
-                    if key in (q.get("spec") or {}).get("hard", {}) and key in (q.get("status") or {}).get("used", {})]
-            quotas[r] = float(min(hards)) if hards else None
-            requests[r] = float(max(used)) if used else None
-        out[name] = (requests, quotas)
+        out[name] = _namespace_quota(by_ns.get(name, []))
     return out
 
 
@@ -75,7 +122,7 @@ class ClusterSweep:
     environment: str = ""
     # What the verdicts were judged from, kept for the recommendations that follow them (capacity/recommend.py).
     usage: dict[str, NamespaceUsage] = field(default_factory=dict)
-    inputs: dict[str, tuple[dict[str, float | None], dict[str, float | None]]] = field(default_factory=dict)
+    inputs: dict[str, QuotaNow] = field(default_factory=dict)
 
 
 def sweep_cluster(st: ClusterState, usage: UsageSource, analysis: AnalysisSettings, at: datetime) -> ClusterSweep | None:
@@ -96,9 +143,9 @@ def sweep_cluster(st: ClusterState, usage: UsageSource, analysis: AnalysisSettin
                                 evaluated_at=at)
         measured = {ns: failed for ns in namespaces}
     verdicts, used = {}, {}
-    for ns, (requests, quotas) in namespaces.items():
+    for ns, quota in namespaces.items():
         u = measured.get(ns) or NamespaceUsage("insufficient-data", NO_SAMPLE, None, evaluated_at=at)
-        verdicts[ns] = judge(env, t, u, requests, quotas)
+        verdicts[ns] = quota.verdicts(env, t, u)
         used[ns] = u
     return ClusterSweep(st.cluster_id, at.date(), at, status, detail, verdicts, env, used, namespaces)
 

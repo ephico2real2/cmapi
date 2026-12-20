@@ -27,8 +27,9 @@ from sqlalchemy.orm import Session
 
 from cmapi.capacity.recommend import (EXPIRES_AFTER_DAYS, QUIET_DAYS, QUOTA_KEYS, RESOURCES, TIER_TOLERANCE, Proposal,
                                       Skipped, propose, same_proposal)
-from cmapi.capacity.sweep import ClusterSweep, quota_now
+from cmapi.capacity.sweep import ClusterSweep
 from cmapi.capacity.verdicts import AnalysisSettings
+from cmapi.core.capacity_ledger import read_quantity
 from cmapi.core.db.models import OPEN_STATES, ChangeRequestRow, RecommendationRow
 from cmapi.core.registry import ClusterState
 from cmapi.core.render.manifests import objects_of
@@ -39,10 +40,16 @@ OPT_IN_VALUE = "auto"
 RETENTION_DAYS = 395                        # kept 13 months, as the verdicts
 
 
-def _quota_hard(files: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
-    """Each ResourceQuota of a folder's files with its hard values as numbers, so 8 and 8000m are the same quota."""
-    return {q["metadata"]["name"]: {k: qty(str(v)) for k, v in ((q.get("spec") or {}).get("hard") or {}).items()}
-            for q in objects_of(files or {}, "ResourceQuota")}
+def _quota_hard(files: Mapping[str, Any] | None) -> dict[str, dict[str, Any]] | None:
+    """Hard values as numbers so 8 equals 8000m. None if the comparison cannot be made."""
+    quotas = {}
+    for q in objects_of(files or {}, "ResourceQuota"):
+        hard = (q.get("spec") or {}).get("hard") or {}
+        values = {k: read_quantity(v, nano=False) for k, v in hard.items()}
+        if None in values.values():
+            return None
+        quotas[q["metadata"]["name"]] = values
+    return quotas
 
 
 def quota_changed(plan: Mapping[str, Any], action: str) -> bool:
@@ -53,20 +60,9 @@ def quota_changed(plan: Mapping[str, Any], action: str) -> bool:
     if action in ("create", "adopt"):
         return True
     plan = plan or {}
-    return _quota_hard(plan.get("files")) != _quota_hard(plan.get("prev"))
-
-
-def _pods_hard(cache: Any) -> dict[str, str]:
-    """Each namespace's smallest unscoped `pods` hard, as Kubernetes quantity text, which a recommendation keeps as it is."""
-    out: dict[str, str] = {}
-    for q in cache.all("ResourceQuota"):
-        spec = q.get("spec") or {}
-        if spec.get("scopes") or spec.get("scopeSelector") or "pods" not in (spec.get("hard") or {}):
-            continue
-        ns, value = q["metadata"]["namespace"], str(spec["hard"]["pods"])
-        if ns not in out or qty(value) < qty(out[ns]):
-            out[ns] = value
-    return out
+    # Unless we can establish that the quota stayed the same, let the quiet period stand.
+    before, after = _quota_hard(plan.get("prev")), _quota_hard(plan.get("files"))
+    return before is None or after is None or before != after
 
 
 def _opted_in(cache: Any) -> set[str]:
@@ -166,14 +162,14 @@ def recommend_cluster(session: Session, sweep: ClusterSweep, st: ClusterState, a
     held = repo.open_requests(sweep.cluster_id)
     dismissed = repo.dismissed_in_force(sweep.cluster_id, day)
     changed = repo.recently_changed(sweep.cluster_id, now - timedelta(days=QUIET_DAYS))
-    pods, opted = _pods_hard(cache), _opted_in(cache)
+    opted = _opted_in(cache)
     minimum, step = _custom_bounds(tiers, env)
     for ns, verdicts in sorted(sweep.verdicts.items()):
         if ns in held:
             continue                                # the open request decides first; its namespace's advice waits
-        requests, quotas = sweep.inputs.get(ns) or quota_now(cache).get(ns, ({}, {}))
+        quota = sweep.inputs.get(ns)
         usage = sweep.usage.get(ns)
-        if usage is None:
+        if usage is None or quota is None:
             continue
 
         def snap(e: str, hard: Mapping[str, str]) -> tuple[str, dict[str, str]] | None:
@@ -181,13 +177,13 @@ def recommend_cluster(session: Session, sweep: ClusterSweep, st: ClusterState, a
             name = tiers.match(e, hard, TIER_TOLERANCE)
             return (name, tiers.quota_for(e, name)) if name is not None else None
 
-        p = propose(env, sizing, verdicts, usage, requests, quotas, pods.get(ns), snap=snap,
+        p = propose(env, sizing, verdicts, usage, quota.requests, quota.quotas, quota.pods, snap=snap,
                     quota_changed_recently=ns in changed, minimum=minimum, step=step)
         if isinstance(p, Proposal) and p.proposed["tier"] is None:
             # A custom quota that the catalog would refuse (no pods value to keep, or past the custom maximum) could never
             # be applied, so it is not recommended. The pods value is the namespace's own, approved before.
             try:
-                tiers.quota_for(env, "custom", p.proposed["quota"], approved={"pods": pods[ns]} if ns in pods else None)
+                tiers.quota_for(env, "custom", p.proposed["quota"], approved={"pods": quota.pods} if quota.pods else None)
             except TierError as exc:
                 p = Skipped(f"the catalog refuses the custom quota: {exc}")
         old = opened.get(ns)
