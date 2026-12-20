@@ -9,9 +9,16 @@ for "there is no namespace". The service checks the label at its prune too (_man
 
 #1185: the worker applies nothing over a namespace without that label, as the service's apply (same file, watch_sync).
 
-kubectl is a script here, run by the app as it runs the real one. It answers as the API server does: a delete whose
-`preconditions.uid` is not the UID of the namespace is a 409 (kubernetes v1.38.0, pkg/registry/core/namespace/storage/
-storage.go, Delete), and a namespace with a finalizer stays after its delete. No cluster is reached.
+kubectl is a script here, run by the app as it runs the real one. It answers as kubectl and the API server do (kubernetes
+v1.31.4, the version of the app's kind cluster; v1.38.0 has the same text):
+
+- A delete whose `preconditions.uid` or `preconditions.resourceVersion` is not the namespace's is a 409
+  (pkg/registry/core/namespace/storage/storage.go:153-170, Delete).
+- `kubectl delete --raw` sends a body only with `-f -`. Without it the delete has no precondition and removes whatever has
+  the name (kubectl/pkg/cmd/delete/delete.go:323-326, kubectl/pkg/rawhttp/raw.go:54-58).
+- A namespace with a finalizer stays after its delete.
+
+No cluster is reached.
 """
 from __future__ import annotations
 
@@ -34,13 +41,17 @@ NAMESPACE_URL = f"/api/v1/clusters/OCP_LOCAL/namespaces/{NS}"
 PLANNED, REPLACEMENT = "uid-planned", "uid-replacement"
 MANAGED = {"cmapi.net/managed": "true"}
 
-# The state file: `uid` of the live namespace (null: none), `labels` of it, `finalizer` (a delete leaves it there), `down` (no
-# answer), `read_fails` (no answer to a read of one namespace), `before_delete` (the state that a delete finds, changed since
-# the read before it), `deletes` (each delete received) and `applies` (how many were received).
+# The state file: `uid` of the live namespace (null: none), `labels` and `rv` (resourceVersion) of it, `finalizer` (a delete
+# leaves it there), `down` (no answer), `read_fails` (no answer to a read of one namespace), `before_delete` (the state that a
+# delete finds, changed since the read before it), `deletes` (each delete received), `applies` (how many were received) and
+# `quota` (the ResourceQuota that an apply wrote).
 FAKE_KUBECTL = '''
 import json, pathlib, sys
+import yaml
 path = pathlib.Path(__file__).with_name("state.json")
 state, args = json.loads(path.read_text()), sys.argv[1:]
+# What kubectl sends: stdin with `-f -`, and nothing without it.
+sent = sys.stdin.read() if ("-f", "-") in zip(args, args[1:]) else ""
 
 def end(message=""):
     path.write_text(json.dumps(state))
@@ -50,28 +61,40 @@ if state.get("down") or (state.get("read_fails") and args[:2] == ["get", "namesp
     end("Unable to connect to the server")
 if args[0] == "apply":
     state["applies"] += 1
+    for doc in yaml.safe_load_all(sent):
+        if doc["kind"] == "Namespace":      # made when there is none; one that is there gets the labels, whoever made it
+            state.update(uid=state["uid"] or "uid-created", labels=doc["metadata"]["labels"])
+        if doc["kind"] == "ResourceQuota":
+            state["quota"] = doc
     end()
 if args[0] == "get" and "-l" in args:
     print(json.dumps({"items": []}))
     end()
 if args[:2] == ["get", "resourcequota"]:
-    print(json.dumps({"spec": {"hard": {"pods": "10"}}}))
+    if "quota" in state:
+        print(json.dumps(state["quota"]))
+    elif "--ignore-not-found" not in args:
+        end("Error from server (NotFound)")
     end()
 if args[0] == "get":
     if state["uid"]:
-        print(json.dumps({"metadata": {"name": args[2], "uid": state["uid"], "labels": state["labels"]}}))
+        print(json.dumps({"metadata": {"name": args[2], "uid": state["uid"], "resourceVersion": state.get("rv", "1"),
+                                       "labels": state["labels"]}}))
     elif "--ignore-not-found" not in args:
         end("Error from server (NotFound)")
     end()
 assert args[0] == "delete", args
 state.update(state.pop("before_delete", {}))
 by_uid = "--raw" in args
-body = json.loads(sys.stdin.read()) if by_uid else None
+body = json.loads(sent) if sent else {}
 state["deletes"].append({"path": args[args.index("--raw") + 1], "body": body} if by_uid else {"by_name": args[2]})
 if state["uid"] is None:
     end("" if "--ignore-not-found" in args else "Error from server (NotFound)")
-if by_uid and body.get("preconditions", {}).get("uid", state["uid"]) != state["uid"]:
+wanted = body.get("preconditions", {})
+if wanted.get("uid", state["uid"]) != state["uid"]:
     end("Error from server (Conflict): Precondition failed: UID in precondition")
+if wanted.get("resourceVersion", state.get("rv", "1")) != state.get("rv", "1"):
+    end("Error from server (Conflict): Precondition failed: ResourceVersion in precondition")
 if not state.get("finalizer"):
     state["uid"] = state.pop("made_again", None)
 end()
@@ -142,7 +165,7 @@ def test_the_prune_deletes_the_planned_namespace_by_its_uid(local, cluster):
     assert (answer.status_code, answer.json()["status"]) == (200, "synced"), answer.text
     assert cluster["uid"] is None
     assert cluster["deletes"] == [{"path": f"/api/v1/namespaces/{NS}", "body": {
-        "apiVersion": "v1", "kind": "DeleteOptions", "preconditions": {"uid": PLANNED}}}]
+        "apiVersion": "v1", "kind": "DeleteOptions", "preconditions": {"uid": PLANNED, "resourceVersion": "1"}}}]
     assert ("OCP_LOCAL", NS) not in local.LOCKS, request.id
 
 
@@ -157,7 +180,8 @@ def test_a_replaced_namespace_is_refused_and_stays(local, cluster, when):
     assert PLANNED in answer.json()["detail"] and REPLACEMENT in answer.json()["detail"]
     assert request.state == local.S.AWAITING_PRUNE
     assert request.events[-1]["note"] == answer.json()["detail"]
-    # The way out that the message names: the operator deletes it by hand and confirms again.
+    assert "only if it is yours" in answer.json()["detail"]
+    # The way out that the message names: once no namespace has the name, the next confirmation ends the request.
     cluster.set(uid=None)
     assert confirm(local).json()["status"] == "synced"
 
@@ -200,7 +224,7 @@ def test_a_plan_without_a_uid_is_refused(local, cluster):
     answer = confirm(local)
     assert (cluster["uid"], cluster["deletes"]) == (REPLACEMENT, []), "deleted by name"
     assert (answer.status_code, answer.json()["code"]) == (412, "precondition-failed"), answer.text
-    assert "holds no UID" in answer.json()["detail"] and "plan the delete again" in answer.json()["detail"]
+    assert "holds no UID" in answer.json()["detail"] and "was left alone" in answer.json()["detail"]
     assert request.state == local.S.AWAITING_PRUNE
 
 
@@ -236,6 +260,81 @@ def test_a_namespace_whose_managed_label_was_removed_since_the_plan_is_left_alon
     assert request.state == local.S.AWAITING_PRUNE and request.events[-1]["note"] == answer.json()["detail"]
 
 
+def test_a_label_removed_between_the_last_read_and_the_delete_keeps_the_namespace(local, cluster):
+    """Review F1: the read saw the label, and it went before the delete arrived. The UID is the same, so only the
+    resourceVersion of that read can refuse the delete."""
+    request = planned_delete(local)
+    cluster.set(before_delete={"labels": {}, "rv": "2"})
+    answer = confirm(local)
+    assert cluster["uid"] == PLANNED, "a namespace that cmapi no longer manages was deleted"
+    assert (answer.status_code, answer.json()["code"]) == (412, "precondition-failed"), answer.text
+    assert "cmapi.net/managed=true" in answer.json()["detail"]
+    assert request.state == local.S.AWAITING_PRUNE
+
+
+def test_a_namespace_that_changed_between_the_last_read_and_the_delete_is_deleted_by_the_next_confirmation(local, cluster):
+    """Review F1: any change moves the resourceVersion, a status update too. The delete is refused, the namespace is still
+    the planned and managed one, and the next confirmation reads it again."""
+    request = planned_delete(local)
+    cluster.set(before_delete={"rv": "2"})
+    answer = confirm(local)
+    assert (answer.status_code, answer.json()["code"]) == (503, "cluster-unreachable"), answer.text
+    assert "ResourceVersion" in answer.json()["detail"] and "Confirm the prune again" in answer.json()["detail"]
+    assert (cluster["uid"], request.state) == (PLANNED, local.S.AWAITING_PRUNE)
+    answer = confirm(local)
+    assert (answer.status_code, answer.json()["status"]) == (200, "synced"), answer.text
+    assert cluster["deletes"][-1]["body"]["preconditions"] == {"uid": PLANNED, "resourceVersion": "2"}
+
+
+@pytest.mark.parametrize("answer", ["not JSON", "null", "[]", "{}", '{"metadata": {"uid": null, "resourceVersion": "1"}}',
+                                    '{"metadata": {"uid": "", "resourceVersion": "1"}}', '{"metadata": {"uid": "u"}}'])
+def test_an_answer_that_is_not_a_namespace_is_a_failed_read(local, monkeypatch, answer):
+    """Review F2: none of these is "there is no namespace", and none has the UID that says which namespace it is."""
+    monkeypatch.setattr(local.CLUSTER, "kubectl", lambda *args, **kwargs: answer)
+    with pytest.raises(local.KubectlFailed):
+        local.CLUSTER.namespace(NS)
+
+
+def test_no_answer_means_that_there_is_no_namespace(local, monkeypatch):
+    """What `kubectl get --ignore-not-found` prints for a namespace that is not there, with exit code 0."""
+    monkeypatch.setattr(local.CLUSTER, "kubectl", lambda *args, **kwargs: "")
+    assert local.CLUSTER.namespace(NS) is None
+
+
+def test_a_kubectl_that_cannot_be_run_is_a_failed_read(local):
+    """Review F2: no such program is an OSError, which the 503 handler did not take."""
+    local.CLUSTER.cmd = ["/no/such/kubectl"]
+    answer = TestClient(local.app).delete(NAMESPACE_URL)
+    assert (answer.status_code, answer.json()["code"]) == (503, "cluster-unreachable"), answer.text
+    assert (local.REQS, local.LOCKS) == ({}, {})
+
+
+def test_a_second_confirmation_waits_for_the_first(local, monkeypatch):
+    """Review F6: the wait runs without the app's lock. A second confirmation ran beside the first, saw the namespace gone
+    and ended the request; the first one then wrote its `prune_waiting` on a request that was `synced`, and answered 202."""
+    request = planned_delete(local)
+    answers, second_deleted = {}, threading.Event()
+    second = threading.Thread(target=lambda: answers.update(second=confirm(local)))
+    calls = []
+
+    def delete(name, uid):
+        calls.append(name)
+        if len(calls) > 1:              # the second confirmation finds the namespace gone
+            second_deleted.set()
+            return
+        second.start()                  # the first one is still waiting when the second arrives
+        second_deleted.wait(0.5)
+        raise TimeoutError("still there")
+
+    monkeypatch.setattr(local.CLUSTER, "delete_namespace", delete)
+    first = confirm(local)
+    second.join(5)
+    assert (first.status_code, first.json()["status"]) == (202, "awaiting_prune"), first.text
+    assert (answers["second"].status_code, answers["second"].json()["status"]) == (200, "synced")
+    assert [(e["event"], e["status"]) for e in request.events[-2:]] == [("prune_waiting", "awaiting_prune"),
+                                                                         ("prune_confirmed", "synced")]
+
+
 def test_a_create_is_refused_while_the_cluster_cannot_be_read(local, cluster, monkeypatch):
     """#1183: a read that failed counted as "no namespace", so the check for an unmanaged one passed."""
     cluster.set(read_fails=True, labels={})
@@ -249,14 +348,35 @@ def test_a_create_is_refused_while_the_cluster_cannot_be_read(local, cluster, mo
 
 
 def merged_create(local):
-    """A create that was approved and merged: the worker's next step applies it."""
-    quota = f"clusters/OCP_LOCAL/namespaces/{NS}/resourcequota.yaml"
+    """A create that was approved and merged, with the files that the app's renderer writes: the worker's next step applies
+    them. Review F4: the worker looked for resourcequota.yaml, a name that the renderer has not written since #253."""
+    spec = local.NamespaceSpec(namespace=NS, cluster_id="OCP_LOCAL", instance=local.CFG.name, env="dev", tier="small",
+                               request_id="req-1", requested_by_user="opal", requested_by_email="opal@ephico2real.com")
+    files = local.RENDER.render(spec)
     request = local.Req(id="req-1", cluster_id="OCP_LOCAL", namespace=NS, env="dev", action="create", plugin="namespaces",
-                        state=local.S.MERGED, spec=None, files={quota: 'spec: {hard: {pods: "10"}}'}, hash="h",
+                        state=local.S.MERGED, spec=spec, files=files, hash=local.plan_hash(files),
                         requirement=None, ledger=None, requester={}, team=None)
     local.REQS[request.id], local.GIT_PREV[request.id] = request, {}
     local.LOCKS[("OCP_LOCAL", NS)] = request.id
     return request
+
+
+@pytest.mark.parametrize("uid", [PLANNED, None], ids=["over a managed namespace", "with no namespace yet"])
+def test_the_worker_ends_a_create_that_the_renderer_wrote(local, cluster, uid):
+    """Review F4: an ordinary create reaches `synced` in one round, and lets go of the name."""
+    request = merged_create(local)
+    assert f"clusters/OCP_LOCAL/namespaces/{NS}/resourcequota-{NS}-quota.yaml" in request.files
+    cluster.set(uid=uid)
+    local.step(request)
+    assert (request.state, cluster["applies"], local.LOCKS) == (local.S.SYNCED, 1, {})
+    assert cluster["labels"]["cmapi.net/managed"] == "true"
+
+
+def test_a_quota_read_that_fails_is_not_taken_for_no_quota(local, cluster):
+    """The worker's confirming read: a failure raises, so the request shows it, as a failed read of the namespace does."""
+    cluster.set(down=True)
+    with pytest.raises(local.KubectlFailed):
+        local.CLUSTER.quota("OCP_LOCAL", NS)
 
 
 def test_the_worker_keeps_a_request_whose_namespace_it_cannot_read(local, cluster, monkeypatch):
@@ -287,15 +407,7 @@ def test_the_worker_does_not_apply_over_a_namespace_that_cmapi_does_not_manage(l
     request = merged_create(local)
     cluster.set(uid="uid-strangers", labels={})
     local.step(request)
-    assert cluster["applies"] == 0
+    assert (cluster["applies"], cluster["labels"]) == (0, {})
     assert request.state == local.S.SYNC_FAILED
     why = request.events[-1]["note"]
-    assert NS in why and "nothing applied" in why and "cmapi.net/managed=true" in why
-
-
-@pytest.mark.parametrize("uid", [PLANNED, None], ids=["managed", "none yet"])
-def test_the_worker_applies_to_a_managed_namespace_or_to_none(local, cluster, uid):
-    request = merged_create(local)
-    cluster.set(uid=uid)
-    local.step(request)
-    assert cluster["applies"] == 1 and request.state != local.S.SYNC_FAILED
+    assert NS in why and "this round applied nothing" in why and "cmapi.net/managed=true" in why

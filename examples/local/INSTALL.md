@@ -539,14 +539,15 @@ curl -s -X POST $API/admin/prune:confirm -H "Authorization: Bearer $OPAL" "${H[@
   -d '{"namespace":"payments-sandbox"}' | jq .status
 ```
 
-The confirmation deletes the namespace that the delete was planned for, by its UID, and waits up to a minute for it to go:
+The confirmation deletes the namespace that the delete was planned for, by its UID, and waits up to a minute for it to go.
+One confirmation runs at a time, and a second one waits for it.
 
 | Answer | Meaning |
 | --- | --- |
-| 200, `synced` | The namespace is gone |
+| 200, `synced` | The planned namespace is gone. A namespace that someone made under the name since then is left alone |
 | 202, `awaiting_prune` | It is still there, for example held by a finalizer. The last event says so. Confirm again to look again |
-| 412 `precondition-failed` | The namespace on the cluster is another one, made under the same name since the plan, or the plan holds no UID because there was no namespace then, or its label `cmapi.net/managed=true` was removed. It was left alone, and `detail` says what to do |
-| 503 `cluster-unreachable` | `kubectl` failed, so nothing says that the namespace is gone. Confirm again |
+| 412 `precondition-failed` | The namespace on the cluster is another one, made under the same name since the plan, or the plan holds no UID because there was no namespace then, or its label `cmapi.net/managed=true` was removed. It was left alone, and the request waits. `detail` says when to confirm again |
+| 503 `cluster-unreachable` | `kubectl` failed, or the namespace changed between the read and the delete, so nothing says that the namespace is gone. Confirm again |
 
 Tokens last 5 minutes; run `tok` again when a call returns 401. Errors are
 `application/problem+json`, with a `code` from the API guide (`docs/04-api-examples.md`). One
@@ -618,7 +619,7 @@ docker rm -f cmapi-keycloak
 | `403 environment-forbidden` | Your role is limited to other environments (`environments:` in `config/authz-roles.yaml`) |
 | `422 reserved-namespace` / `409 namespace-exists-unmanaged` | The name is reserved (built-in, or `namespaces.reservedPatterns` in `config/instance.yaml`), or already exists on the cluster outside cmapi. Pick another name, or ask for adoption |
 | `503 cluster-unreachable` | `kubectl` failed, and `detail` holds its message. A create, a change or a delete files nothing then. Check that the cluster answers: `kubectl get namespaces` |
-| A request ends `sync_failed` | The namespace on the cluster has no label `cmapi.net/managed=true`, for example because someone made it by hand after the plan. cmapi applies nothing over it. The last event says what to do |
+| A request ends `sync_failed` | The worker reads the namespace before each apply, and the one on the cluster has no label `cmapi.net/managed=true`, for example because someone made it by hand after the plan. That round applies nothing. This app has no retry: the last event says what to do, and it takes a restart, which drops every request the app holds |
 | `422 identity-incomplete` | A person's token has no `employee_id`. Check the `cmapi-identity` client scope; automation accounts are exempt only if they hold a role in `identity.automationRoles` |
 | The demo fails on a second run without a reset | `./run.sh demo` expects a fresh repository and cluster; run `./run.sh` (full) instead |
 | Apple Silicon | Everything is arm64-native: the script picks `darwin_arm64` / `linux-arm64` downloads and kind's multi-arch node image |
