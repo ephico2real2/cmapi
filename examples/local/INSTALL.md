@@ -618,6 +618,7 @@ docker rm -f cmapi-keycloak
 | `403 environment-forbidden` | Your role is limited to other environments (`environments:` in `config/authz-roles.yaml`) |
 | `422 reserved-namespace` / `409 namespace-exists-unmanaged` | The name is reserved (built-in, or `namespaces.reservedPatterns` in `config/instance.yaml`), or already exists on the cluster outside cmapi. Pick another name, or ask for adoption |
 | `503 cluster-unreachable` | `kubectl` failed, and `detail` holds its message. A create, a change or a delete files nothing then. Check that the cluster answers: `kubectl get namespaces` |
+| A request ends `sync_failed` | The namespace on the cluster has no label `cmapi.net/managed=true`, for example because someone made it by hand after the plan. cmapi applies nothing over it. The last event says what to do |
 | `422 identity-incomplete` | A person's token has no `employee_id`. Check the `cmapi-identity` client scope; automation accounts are exempt only if they hold a role in `identity.automationRoles` |
 | The demo fails on a second run without a reset | `./run.sh demo` expects a fresh repository and cluster; run `./run.sh` (full) instead |
 | Apple Silicon | Everything is arm64-native: the script picks `darwin_arm64` / `linux-arm64` downloads and kind's multi-arch node image |

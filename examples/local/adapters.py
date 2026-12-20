@@ -153,6 +153,11 @@ class NotThePlannedNamespace(RuntimeError):
     """The namespace on the cluster is not one that this delete may remove, so nothing was deleted."""
 
 
+def is_managed(namespace: Mapping[str, Any]) -> bool:
+    """cmapi manages a namespace that has its label, and touches no other."""
+    return namespace["metadata"].get("labels", {}).get("cmapi.net/managed") == "true"
+
+
 class KubeCluster:
     """KubeReader plus the Argo CD stand-in for this local run.
 
@@ -222,7 +227,7 @@ class KubeCluster:
         if found != uid:
             raise NotThePlannedNamespace(f"{name} was deleted and made again since this delete was planned: the plan is for "
                                          f"UID {uid}, and the cluster has UID {found}")
-        if live["metadata"].get("labels", {}).get("cmapi.net/managed") != "true":
+        if not is_managed(live):
             raise NotThePlannedNamespace(f"{name} (UID {uid}) no longer has the label cmapi.net/managed=true, so cmapi does not "
                                          "manage it")
         return False

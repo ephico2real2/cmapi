@@ -7,6 +7,8 @@ service has the same rule since #1051 (jobs/watch_sync.py, prune).
 #1183: it deletes no namespace without the label `cmapi.net/managed=true`, and a read of the cluster that fails is never taken
 for "there is no namespace". The service checks the label at its prune too (_managed, in the same file).
 
+#1185: the worker applies nothing over a namespace without that label, as the service's apply (same file, watch_sync).
+
 kubectl is a script here, run by the app as it runs the real one. It answers as the API server does: a delete whose
 `preconditions.uid` is not the UID of the namespace is a 409 (kubernetes v1.38.0, pkg/registry/core/namespace/storage/
 storage.go, Delete), and a namespace with a finalizer stays after its delete. No cluster is reached.
@@ -246,14 +248,20 @@ def test_a_create_is_refused_while_the_cluster_cannot_be_read(local, cluster, mo
     assert (local.REQS, local.LOCKS) == ({}, {})
 
 
-def test_the_worker_keeps_a_request_whose_namespace_it_cannot_read(local, cluster, monkeypatch):
-    """#1183: the read after the apply now raises. The request stays `merged` with the reason, and the next round ends it."""
+def merged_create(local):
+    """A create that was approved and merged: the worker's next step applies it."""
     quota = f"clusters/OCP_LOCAL/namespaces/{NS}/resourcequota.yaml"
     request = local.Req(id="req-1", cluster_id="OCP_LOCAL", namespace=NS, env="dev", action="create", plugin="namespaces",
                         state=local.S.MERGED, spec=None, files={quota: 'spec: {hard: {pods: "10"}}'}, hash="h",
                         requirement=None, ledger=None, requester={}, team=None)
     local.REQS[request.id], local.GIT_PREV[request.id] = request, {}
     local.LOCKS[("OCP_LOCAL", NS)] = request.id
+    return request
+
+
+def test_the_worker_keeps_a_request_whose_namespace_it_cannot_read(local, cluster, monkeypatch):
+    """#1183: a read that fails raises. The request stays `merged` with the reason, and the next round ends it."""
+    request = merged_create(local)
     cluster.set(read_fails=True)
     rounds = []
 
@@ -271,4 +279,23 @@ def test_the_worker_keeps_a_request_whose_namespace_it_cannot_read(local, cluste
     with pytest.raises(Stop):
         local.worker()
     assert rounds == [(local.S.MERGED, [], 1), (local.S.MERGED, ["error"], 1), (local.S.SYNCED, ["error", "synced"], 0)]
-    assert "Unable to connect" in request.events[0]["note"] and cluster["applies"] == 2
+    assert "Unable to connect" in request.events[0]["note"] and cluster["applies"] == 1
+
+
+def test_the_worker_does_not_apply_over_a_namespace_that_cmapi_does_not_manage(local, cluster):
+    """#1185: someone made the namespace by hand after the plan's check. The apply would have taken it over."""
+    request = merged_create(local)
+    cluster.set(uid="uid-strangers", labels={})
+    local.step(request)
+    assert cluster["applies"] == 0
+    assert request.state == local.S.SYNC_FAILED
+    why = request.events[-1]["note"]
+    assert NS in why and "nothing applied" in why and "cmapi.net/managed=true" in why
+
+
+@pytest.mark.parametrize("uid", [PLANNED, None], ids=["managed", "none yet"])
+def test_the_worker_applies_to_a_managed_namespace_or_to_none(local, cluster, uid):
+    request = merged_create(local)
+    cluster.set(uid=uid)
+    local.step(request)
+    assert cluster["applies"] == 1 and request.state != local.S.SYNC_FAILED

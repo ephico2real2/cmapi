@@ -35,7 +35,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 
-from adapters import KubeCluster, KubectlFailed, LocalGit, LocalValidator, NotThePlannedNamespace, SimulatedCapacity
+from adapters import KubeCluster, KubectlFailed, LocalGit, LocalValidator, NotThePlannedNamespace, SimulatedCapacity, is_managed
 from cmapi.core.approvals import ApprovalLedger
 from cmapi.core.config import load_instance
 from cmapi.core.configfile import read_config
@@ -618,6 +618,16 @@ def step(r: Req) -> None:
         if r.action == "delete":
             with LOCK:
                 move(r, E.PRUNE_PENDING, "argocd-standin", "Prune=confirm: waiting for an operator")
+            return
+        ns = CLUSTER.namespace(r.namespace)
+        if ns and not is_managed(ns):
+            # Someone made it since the plan. The apply would take it over (#1185).
+            with LOCK:
+                move(r, E.SYNC_TIMEOUT, "worker",
+                     f"{r.namespace} is on the cluster without the label cmapi.net/managed=true, so cmapi does not manage it; "
+                     "nothing applied. Delete it by hand, or add the label to let cmapi manage it. "
+                     "Then restart this app (its requests are in memory) and send a change: Git already holds the folder, and "
+                     "the change applies all of it")
             return
         live = {p: t for p, t in r.files.items() if t is not None}
         removed = [p for p, t in r.files.items() if t is None]
