@@ -536,16 +536,23 @@ class KubeClient:
     def apply(self, doc: Mapping[str, Any], field_manager: str = APPLY_FIELD_MANAGER) -> dict[str, Any]:
         return self.prepare_apply(doc, field_manager)()
 
-    def prepare_delete(self, kind: str, namespace: str | None, name: str, *, uid: str | None = None) -> Callable[[], None]:
+    def prepare_delete(self, kind: str, namespace: str | None, name: str, *, uid: str | None = None,
+                       resource_version: str | None = None) -> Callable[[], None]:
         """The delete of one object, built and not sent, as prepare_apply.
 
         `uid`: delete only the object with that UID. DeleteOptions.preconditions "Must be fulfilled before a deletion is
         carried out. If not possible, a 409 Conflict status will be returned" (k8s.io/apimachinery, meta/v1 types.go), so an
-        object made under the same name since the caller read it is never the one deleted (#765)."""
+        object made under the same name since the caller read it is never the one deleted (#765).
+        `resource_version` also guards against a change to the same object since that read (#1202)."""
         path = resource_path(kind, namespace)
         options: dict[str, Any] = {}
+        preconditions = {}
         if uid is not None:
-            options = {"content": json.dumps({"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": {"uid": uid}}),
+            preconditions["uid"] = uid
+        if resource_version is not None:
+            preconditions["resourceVersion"] = resource_version
+        if preconditions:
+            options = {"content": json.dumps({"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": preconditions}),
                        "headers": {"Content-Type": "application/json"}}
         # Quoted: httpx reads "#" and "?" in a name as the start of a fragment or a query, and would delete another object.
         return partial(self._deleted, self._built("DELETE", f"{path}/{quote(name, safe='')}", **options), path)
@@ -555,8 +562,9 @@ class KubeClient:
         if r.status_code not in (200, 202, 404):
             raise self._error(r.status_code, path, r.text)
 
-    def delete(self, kind: str, namespace: str | None, name: str, *, uid: str | None = None) -> None:
-        self.prepare_delete(kind, namespace, name, uid=uid)()
+    def delete(self, kind: str, namespace: str | None, name: str, *, uid: str | None = None,
+               resource_version: str | None = None) -> None:
+        self.prepare_delete(kind, namespace, name, uid=uid, resource_version=resource_version)()
 
 
 class KubeError(RuntimeError):

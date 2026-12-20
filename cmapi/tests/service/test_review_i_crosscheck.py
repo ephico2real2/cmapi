@@ -96,7 +96,7 @@ def test_terminating_is_not_terminal_and_makes_no_event_per_poll(world):
     key = ("Namespace", "", "payments-dev")
     deletes = []
 
-    def stuck(kind, ns, name, *, uid=None):
+    def stuck(kind, ns, name, *, uid=None, resource_version=None):
         deletes.append(name)
         kube.objects[key]["status"] = {"phase": "Terminating"}
     real = kube.delete

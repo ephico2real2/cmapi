@@ -491,6 +491,7 @@ class FakeKube(FakeWrites, KubeClient):
             held = (self.objects.get(key) or {}).get("metadata", {})
             uid = doc["metadata"].get("uid") or held.get("uid") or str(uuid.uuid4())
             obj["metadata"] = {**doc["metadata"], "creationTimestamp": datetime.now(timezone.utc).isoformat(), "uid": uid}
+            obj["metadata"]["resourceVersion"] = str(self.rv + 1)
         existed = key in self.objects
         self.objects[key] = obj
         self.rv += 1
@@ -505,12 +506,14 @@ class FakeKube(FakeWrites, KubeClient):
             raise KubeError(409, f"create {doc['kind']} {meta['name']}", "AlreadyExists")
         return self.apply(doc)
 
-    def delete(self, kind, namespace, name, *, uid=None):
+    def delete(self, kind, namespace, name, *, uid=None, resource_version=None):
         held = self.objects.get(self._k(kind, namespace, name))
         if uid is not None and held is not None and held.get("metadata", {}).get("uid") != uid:
             # DeleteOptions.preconditions: "If not possible, a 409 Conflict status will be returned."
             raise KubeError(409, f"delete {kind} {name}", f"Precondition failed: UID in precondition: {uid}, "
                                                           f"UID in object meta: {held.get('metadata', {}).get('uid')}")
+        if resource_version is not None and held is not None and held["metadata"].get("resourceVersion") != resource_version:
+            raise KubeError(409, f"delete {kind} {name}", "Conflict")
         obj = self.objects.pop(self._k(kind, namespace, name), None)
         gone = [] if obj is None else [(kind, obj)]
         if kind == "Namespace":

@@ -162,7 +162,8 @@ def test_real_409_preserves_the_conflicting_uid_even_if_the_name_changes_again(p
         case.run()
     finally:
         client.close()
-    assert sent == [{"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": {"uid": OLD}}]
+    assert sent == [{"apiVersion": "v1", "kind": "DeleteOptions",
+                     "preconditions": {"uid": OLD, "resourceVersion": case.live["metadata"]["resourceVersion"]}}]
     case.jobs.done.assert_called_once_with(case.job)
     assert case.row.status == "sync_failed"
     note = case.events[-1].note
@@ -225,7 +226,8 @@ def test_stable_delete_stores_the_uid_and_keeps_it_out_of_the_view_and_rules(pla
 def test_confirmed_matching_delete_passes_the_uid_to_the_client(pruning, smoke):
     case = pruning(smoke)
     case.run()
-    case.deliverer.delete.assert_called_once_with("Namespace", None, case.name, uid=OLD)
+    case.deliverer.delete.assert_called_once_with("Namespace", None, case.name, uid=OLD,
+                                                  resource_version=case.live["metadata"]["resourceVersion"])
     assert case.row.status == "synced"
 
 
@@ -302,15 +304,16 @@ def test_revert_plans_the_inverse_without_deleting_the_live_namespace(planner, m
     assert kube.get_object("Namespace", None, NAME)["metadata"]["uid"] == OLD
 
 
-def test_a_409_without_the_servers_uid_says_unknown_and_reads_nothing_more(pruning):
+def test_a_409_without_the_servers_uid_says_unknown_when_the_name_is_now_gone(pruning):
     """Kubernetes names the UID it found in its 409; a refusal without it says "unknown" and invents none."""
     case = pruning()
     case.deliverer.delete.side_effect = KubeError(409, "namespaces", "conflict")
+    case.deliverer.get_object.side_effect = [case.live, None]
     case.run()
     assert case.row.status == "sync_failed"
     note = case.events[-1].note
     assert note.startswith("409, nothing deleted") and OLD in note and "UID unknown" in note, note
-    assert case.deliverer.get_object.call_count == 1
+    assert case.deliverer.get_object.call_count == 2
     case.jobs.done.assert_called_once_with(case.job)
 
 
@@ -349,6 +352,7 @@ def test_a_409_note_keeps_both_uids_in_a_smoke_steps_quote_whatever_the_name(pru
     """A smoke step quotes the first 200 characters of the note (ops._smoke_wait), and a name can be 63 characters long: both
     UIDs come before the name."""
     case = pruning(smoke=True, name="cmapi-smoke-0123456789abcdef-" + "x" * 34)
+    case.deliverer.get_object.side_effect = [case.live, namespace(case.name, NEW)]
     case.deliverer.delete.side_effect = KubeError(409, "namespaces", f"Precondition failed: UID in precondition: {OLD}, "
                                                                      f"UID in object meta: {NEW}")
     case.run()

@@ -55,9 +55,12 @@ class RecordingDeliverer(FakeWrites):
             self.calls.add(("create", RESOURCE[doc["kind"]]))
         return self.kube.apply(doc, field_manager)
 
-    def delete(self, kind, namespace, name, *, uid=None):
+    def delete(self, kind, namespace, name, **options):
         self.calls.add(("delete", RESOURCE[kind]))
-        return self.kube.delete(kind, namespace, name, uid=uid)
+        return self.kube.delete(kind, namespace, name, **options)
+
+    def close(self):
+        self.kube.close()
 
 
 def granted_verbs() -> set[tuple[str, str]]:
