@@ -24,6 +24,7 @@ import yaml
 from cmapi.core.capacity import CapacitySettings
 from cmapi.core.configfile import read_config
 from cmapi.core.ports import CapacityResult, Finding, PrRef
+from cmapi.core.render.manifests import WRITTEN_KINDS
 from cmapi.core.tiers import qty
 
 ENV = {**os.environ,
@@ -189,9 +190,11 @@ class KubeCluster:
         self.kubectl("apply", "--server-side", "--field-manager=argocd-standin", "-f", "-", stdin=docs)
 
     def prune_objects(self, namespace: str, removed: list[str], previous: Mapping[str, str]) -> None:
+        """Deletes the objects of the files that a change removed. Only the kinds that cmapi writes inside a namespace: any
+        other kind stays, and a Namespace under any spelling of its kind most of all (delete_namespace is its one delete)."""
         for path in removed:
             for d in yaml.safe_load_all(previous[path]):
-                if d and d["kind"] != "Namespace":
+                if d and d["kind"] in WRITTEN_KINDS - {"Namespace"}:
                     self.kubectl("delete", d["kind"].lower(), d["metadata"]["name"], "-n", namespace,
                                  "--ignore-not-found")
 

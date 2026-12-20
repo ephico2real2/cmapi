@@ -44,7 +44,8 @@ MANAGED = {"cmapi.net/managed": "true"}
 # The state file: `uid` of the live namespace (null: none), `labels` and `rv` (resourceVersion) of it, `finalizer` (a delete
 # leaves it there), `down` (no answer), `read_fails` (no answer to a read of one namespace), `before_delete` (the state that a
 # delete finds, changed since the read before it), `deletes` (each delete received), `applies` (how many were received) and
-# `quota` (the ResourceQuota that an apply wrote).
+# `quota` (the ResourceQuota that an apply wrote). A delete of another kind than a namespace is kept in `deletes` and changes
+# nothing.
 FAKE_KUBECTL = '''
 import json, pathlib, sys
 import yaml
@@ -84,6 +85,9 @@ if args[0] == "get":
         end("Error from server (NotFound)")
     end()
 assert args[0] == "delete", args
+if "--raw" not in args and args[1].lower() not in ("namespace", "namespaces", "ns"):
+    state["deletes"].append({"object": args[1] + "/" + args[2]})
+    end()
 state.update(state.pop("before_delete", {}))
 by_uid = "--raw" in args
 body = json.loads(sent) if sent else {}
@@ -411,3 +415,19 @@ def test_the_worker_does_not_apply_over_a_namespace_that_cmapi_does_not_manage(l
     assert request.state == local.S.SYNC_FAILED
     why = request.events[-1]["note"]
     assert NS in why and "this round applied nothing" in why and "cmapi.net/managed=true" in why
+
+
+@pytest.mark.parametrize("kind", ["namespace", "Namespaces", "ns"])
+def test_the_prune_of_a_removed_file_deletes_no_namespace(local, cluster, kind):
+    """Review F5: a change deletes the objects of the files it removes, each by `kubectl delete KIND NAME`. Only the kind
+    "Namespace", spelled so, was left out, and kubectl takes the other spellings for the same resource: a folder edited by
+    hand deleted a namespace by its name, with no UID and no label check."""
+    previous = {"old.yaml": f"apiVersion: v1\nkind: {kind}\nmetadata:\n  name: {NS}\n"}
+    local.CLUSTER.prune_objects(NS, ["old.yaml"], previous)
+    assert (cluster["uid"], cluster["deletes"]) == (PLANNED, [])
+
+
+def test_the_prune_of_a_removed_file_deletes_the_object_that_cmapi_wrote(local, cluster):
+    previous = {"limitrange.yaml": f"apiVersion: v1\nkind: LimitRange\nmetadata:\n  name: {NS}-limits\n  namespace: {NS}\n"}
+    local.CLUSTER.prune_objects(NS, ["limitrange.yaml"], previous)
+    assert (cluster["uid"], cluster["deletes"]) == (PLANNED, [{"object": f"limitrange/{NS}-limits"}])
