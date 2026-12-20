@@ -113,7 +113,7 @@ from the file. The file also creates the Namespace `cmapi-system` and the Servic
 
 | Rule | API group and resources | Verbs | Why cmapi needs it |
 |---|---|---|---|
-| 1 (`examples/baseline/cmapi-reader-rbac.yaml:31-33`) | core: `namespaces`, `resourcequotas`, `limitranges` | get, list, watch | Namespaces, ResourceQuotas and LimitRanges are the kinds `WatchCache` watches (`cmapi/src/cmapi/core/clients/kube.py:618`), and check 6 lists Namespaces (`cmapi/src/cmapi/core/registry.py:764-766`) |
+| 1 (`examples/baseline/cmapi-reader-rbac.yaml:31-33`) | core: `namespaces`, `resourcequotas`, `limitranges` | get, list, watch | Namespaces, ResourceQuotas and LimitRanges are the kinds `WatchCache` watches (`cmapi/src/cmapi/core/clients/kube.py:626`), and check 6 lists Namespaces (`cmapi/src/cmapi/core/registry.py:764-766`) |
 | 2 (`examples/baseline/cmapi-reader-rbac.yaml:34-36`) | core: `nodes` | get, list, watch | `NodeCache` watches Nodes (`cmapi/src/cmapi/core/clients/nodes.py:33`, `:114`) |
 | 3 (`examples/baseline/cmapi-reader-rbac.yaml:37-39`) | core: `pods`, `persistentvolumeclaims` | list | The delete thresholds count a namespace's pods and PVCs: `Pipeline.workload_counts` (`cmapi/src/cmapi/core/pipeline.py:337-344`) |
 | 4 (`examples/baseline/cmapi-reader-rbac.yaml:40-42`) | core: `serviceaccounts` | list | The adoption plan lists a namespace's ServiceAccounts to count what stays unmanaged: `Pipeline._unadopted_counts` (`cmapi/src/cmapi/core/pipeline.py:912-922`), over `UNADOPTED_KINDS` (`cmapi/src/cmapi/core/adoption.py:43`) |
@@ -133,7 +133,7 @@ four `policies.kyverno.io` kinds and the `kyverno.io` kinds.
 the configured Argo CD namespace, as `docs/24-cluster-onboarding.md`, section 2, "Grants for enabled features", describes (the
 shipped one is `deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml`). The reader gets the configured
 Application by name: the root one, or each namespace's under a per-namespace template (`cmapi/src/cmapi/core/sync.py:477-480`,
-`cmapi/src/cmapi/jobs/watch_sync.py:311-312`). The per-namespace sync view also lists Applications in that namespace
+`cmapi/src/cmapi/jobs/watch_sync.py:312-313`). The per-namespace sync view also lists Applications in that namespace
 (`cmapi/src/cmapi/plugins/sync/__init__.py:101-106`). Without it, the preflight and `GET .../sync` say
 to check that Role and RoleBinding; applying this file again cannot fix it.
 
