@@ -354,7 +354,8 @@ export interface paths {
          *     With `namespace`, only the increase over what that namespace commits on the cluster now counts, and its own hold is left
          *     out. A namespace commits the smallest hard value of its managed, unscoped quotas, where `cpu` is the same resource as
          *     `requests.cpu`, and `memory` as `requests.memory`. A quota that cmapi cannot read counts at the namespace's live requests.
-         *     While the cluster's commitment is not known, `status` is `unknown` and `asked` can be the whole size.
+         *     A quota change's plan sizes its increase over the quota that Git holds, so its answer differs from this one while Git and
+         *     the cluster differ. While `status` is `unknown`, no increase was sized, and `asked` is the whole size.
          *
          *     Needs capacity:read in the cluster's environment; another cluster answers 404 `cluster-not-found`. A size the tier
          *     catalog refuses is 422 `validation-failed`; a `namespace` that the cluster does not have is 404 `object-not-found`.
@@ -3957,7 +3958,7 @@ export interface components {
         CapacityCheck: {
             /**
              * Asked
-             * @description The increase checked: millicores and bytes
+             * @description The increase checked: millicores and bytes, rounded up. The whole size when no `namespace` was sent, and while `status` is `unknown`
              * @example {
              *       "cpu": 4000,
              *       "memory": 8589934592

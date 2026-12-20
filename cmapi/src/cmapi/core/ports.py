@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any, Literal, Mapping, Protocol, runtime_checkable
 
 from cmapi.core.identity.claims import Identity
@@ -41,6 +42,9 @@ class CapacityResult:
     fresh: bool
     binding_resource: str | None = None          # cpu or memory, whichever binds
     detail: Mapping[str, Any] = field(default_factory=dict)
+    # The increase that a check with `target` sized and counted, in cores and bytes. None for a check without `target`, and
+    # while the status is unknown: no increase was sized then.
+    increase: Mapping[str, Decimal] | None = None
 
 
 @dataclass(frozen=True)
@@ -149,7 +153,7 @@ class CapacityBackend(Protocol):
     or reservations" (docs/01). The hold is core/capacity_backend.py's CapacityHold."""
     def check(self, cluster_id: str, environment: str, cpu_delta: float, memory_delta: float, *, session: Any = None,
               exclude: str | None = None, exclude_placement: str | None = None,
-              namespace: str | None = None) -> CapacityResult: ...
+              namespace: str | None = None, target: Mapping[str, Decimal] | None = None) -> CapacityResult: ...
     def placement(self, placement_id: str) -> Any: ...
     def reserve_check(self, session: Any, cluster_id: str, environment: str, hold: Any, *,
                       placement_id: str | None = None) -> CapacityResult: ...

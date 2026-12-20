@@ -162,7 +162,8 @@ class SimulatedCapacity:
 
     def check(self, cluster_id: str, environment: str, cpu_delta: float, memory_delta: float, *,
               session: Session | None = None, exclude: str | None = None,
-              exclude_placement: str | None = None, namespace: str | None = None) -> CapacityResult:
+              exclude_placement: str | None = None, namespace: str | None = None,
+              target: Mapping[str, Decimal] | None = None) -> CapacityResult:
         """Whether `cpu_delta` cores and `memory_delta` bytes more fit the cluster, after its committed quota and the active
         holds of open requests and placements. `session`: read the holds in the caller's transaction (submit, a job that holds
         a row lock), never a second pooled session there (#695, #696). `exclude`: leave out this request's own hold;
@@ -174,7 +175,14 @@ class SimulatedCapacity:
         never both. A submit for the namespace is refused 409 change-pending until that request ends, and its hold with it.
         Counted together, a plan of payments-dev to medium beside its open change to large weighed 40 cores where either
         outcome is 32 or 16 (#725, CI's recorded plan). A placement's hold has no namespace until a create claims it, so it
-        always counts here."""
+        always counts here.
+
+        `target`: the cores and bytes that `namespace` would commit after the change, from a caller that has no delta of its
+        own (POST /capacity:check). The check adds the increase from what the namespace commits now to `target`, and returns
+        it as `increase`. It reads what the namespace commits in the ledger snapshot that it sums: read by the caller
+        beforehand, a quota event in between left an increase that did not match the total it was added to (#1180)."""
+        if target is not None and namespace is None:
+            raise ValueError("target is the size of `namespace`: a check with target needs the namespace")
         st = self.registry.get(cluster_id)
         size, basis = cluster_size(st)
         if not size:
@@ -188,7 +196,10 @@ class SimulatedCapacity:
         # then either committed or held, never neither (#725 review).
         rows = [r for r in self._holds(cluster_id, session, exclude, exclude_placement)
                 if namespace is None or r.namespace != namespace]
-        totals, live = read.ledger.snapshot({r.namespace for r in rows if r.namespace})
+        names = {r.namespace for r in rows if r.namespace}
+        if target is not None:
+            names.add(namespace)
+        totals, live = read.ledger.snapshot(names)
         if totals.uncounted:
             # These totals are the ones summed below, read after `read_quotas` looked: a watch event in between can leave a
             # quota uncounted, and the sum would then show headroom that is not there (review of PR #1177, F1).
@@ -197,6 +208,10 @@ class SimulatedCapacity:
         reserved = held(rows, live)
         env = self.settings.for_cluster(environment, st.policy.placement if st.policy else None)
         deltas = {"cpu": Decimal(str(cpu_delta)), "memory": Decimal(str(memory_delta))}
+        increase = None
+        if target is not None:
+            increase = {r: max(target[r] - live[namespace][r], Decimal(0)) for r in RESOURCES}
+            deltas = {r: deltas[r] + increase[r] for r in RESOURCES}
         ratios = {r: (totals.committed[r] + reserved[r] + deltas[r]) / limit_of(size[r], env.overcommit[r])
                   for r in deltas}
         worst = max(ratios, key=ratios.get)
@@ -204,7 +219,7 @@ class SimulatedCapacity:
         status = "exceeded" if r > 1 else "warn" if r >= float(env.warn) else "fits"
         return CapacityResult(status, True, worst, {k: round(float(v), 3) for k, v in ratios.items()} |
                               {"reserved": {"cpu": float(reserved["cpu"]), "memory": int(reserved["memory"])},
-                               "source": basis, "clusterId": cluster_id})
+                               "source": basis, "clusterId": cluster_id}, increase)
 
     def _holds(self, cluster_id: str, session: Session | None, exclude: str | None,
                exclude_placement: str | None = None) -> list[CapacityReservationRow]:

@@ -8,9 +8,14 @@ Every check here asks for the dev tier `small` (8 cores, 16 GiB) on CRC. Its lim
 """
 from __future__ import annotations
 
+from decimal import Decimal
+from types import SimpleNamespace
+
 import pytest
 
+from cmapi.core import capacity_backend
 from cmapi.core.db.models import CapacityReservationRow, ChangeRequestRow, JobRow
+from cmapi.plugins.capacity import router as capacity_router
 from test_flow import OLA, auth
 
 GiB = 2**30
@@ -148,6 +153,101 @@ def test_with_no_ledger_the_answer_is_unknown_and_shows_the_whole_size(check, mo
     assert (data["status"], data["fresh"], data["commitment"]) == ("unknown", False, None)
     assert data["asked"] == {"cpu": 8000, "memory": 16 * GiB}        # before: 6000
     assert "ledger has not started" in data["reason"]
+
+
+# ---- review of PR #1193: the increase is sized in the check's own snapshot
+
+@pytest.mark.parametrize("before,after,other,status,asked,ratio", [
+    ("8", "1", "121", "exceeded", 7000, 1.008),      # sized over the earlier 8 cores it was `warn`, 0 asked, 0.953
+    ("1", "8", "120", "warn", 0, 1.0),               # sized over the earlier 1 core it was `exceeded`, 7000 asked, 1.055
+])
+def test_the_increase_is_sized_in_the_snapshot_that_is_summed(check, monkeypatch, before, after, other, status, asked, ratio):
+    """The namespace's quota changes after the route has started and before the check sums the ledger (F1)."""
+    quota(check.kube, "orders", "q", {"cpu": before})
+    namespace(check.kube, "large")
+    quota(check.kube, "large", "q", {"cpu": other})
+    ledger = check.ctx.registry.clusters["CRC"].ledger
+    snapshot = ledger.snapshot
+
+    def changed_just_before(names):
+        quota(check.kube, "orders", "q", {"cpu": after})
+        check.ctx.registry.cache("CRC")._list("ResourceQuota")
+        return snapshot(names)
+
+    monkeypatch.setattr(ledger, "snapshot", changed_just_before)
+    data = check()
+    assert (data["status"], data["fresh"], data["asked"]["cpu"], data["commitment"]["cpu"]) == (status, True, asked, ratio)
+
+
+def test_a_check_without_target_sizes_no_increase(check):
+    """The plan, reservation and approval paths pass no target: their deltas are the caller's, and nothing else is read."""
+    quota(check.kube, "orders", "q", {"cpu": "2"})
+    check()                                                         # lists the quota
+    backend = check.ctx.pipeline.capacity
+    plain = backend.check("CRC", "dev", 6, 0, namespace="orders")
+    sized = backend.check("CRC", "dev", 0, 0, namespace="orders", target={"cpu": Decimal(8), "memory": Decimal(0)})
+    assert plain.increase is None and sized.increase == {"cpu": 6, "memory": 0}
+    assert (plain.status, plain.fresh, plain.binding_resource, plain.detail) == \
+           (sized.status, sized.fresh, sized.binding_resource, sized.detail)
+    with pytest.raises(ValueError, match="needs the namespace"):
+        backend.check("CRC", "dev", 0, 0, target={"cpu": Decimal(8), "memory": Decimal(0)})
+
+
+def test_the_namespaces_own_hold_is_left_out_and_every_other_hold_counts(check, monkeypatch):
+    def hold(ns: str | None, cpu: int) -> SimpleNamespace:
+        return SimpleNamespace(namespace=ns, cpu=Decimal(cpu), memory=0, target_cpu=None, target_memory=None)
+
+    quota(check.kube, "orders", "q", {"cpu": "2"})
+    rows = [hold("orders", 80), hold("other", 3), hold(None, 4)]    # its own, another namespace's, a placement's
+    monkeypatch.setattr(check.ctx.pipeline.capacity, "_holds", lambda *args: rows)
+    data = check()
+    assert data["asked"]["cpu"] == 6000 and data["reserved"] == {"cpu": 7000, "memory": 0}
+    assert data["commitment"]["cpu"] == round((2 + 7 + 6) / CPU_LIMIT, 3)
+
+
+def test_a_cluster_that_drops_during_the_namespace_lookup_answers_unknown(check, monkeypatch):
+    """The registry clears the cache of a cluster that drops (#402). Read twice, the second read was None: 500 (F2)."""
+    st = check.ctx.registry.clusters["CRC"]
+
+    class Dropping:
+        environment = st.environment
+
+        @property
+        def cache(self):
+            cache = st.cache
+            monkeypatch.setattr(st, "cache", None)
+            monkeypatch.setattr(st, "ledger", None)
+            return cache
+
+    monkeypatch.setattr(capacity_router, "_scoped_cluster", lambda *args: Dropping())
+    data = check()
+    assert (data["status"], data["fresh"], data["commitment"]) == ("unknown", False, None)
+    assert data["asked"] == {"cpu": 8000, "memory": 16 * GiB}
+
+
+def test_a_quota_past_what_cmapi_writes_out_is_not_read_before_the_cluster_has_a_size(check, monkeypatch):
+    """1e5000 cores passes the ledger and fails where its figure is written out (#1174). With no size the check answers
+    unknown before it reads the ledger, as it did before #1180; the route's own earlier read answered 500 (F3)."""
+    quota(check.kube, "orders", "q", {"cpu": "1e5000"})
+    monkeypatch.setattr(capacity_backend, "cluster_size", lambda st: (None, None))
+    data = check()
+    assert (data["status"], data["fresh"], data["commitment"]) == ("unknown", False, None)
+
+
+def test_unknown_shows_the_whole_size_never_part_of_an_increase(check):
+    """One quota of the namespace cannot be counted, the other bounds 4 cores: 4000 was the increase over the part that
+    cmapi reads, which is not the increase (F4)."""
+    quota(check.kube, "orders", "broken", {"cpu": "12x"})
+    quota(check.kube, "orders", "other", {"requests.cpu": "4"})
+    data = check()
+    assert (data["status"], data["fresh"], data["commitment"]) == ("unknown", False, None)
+    assert data["asked"] == {"cpu": 8000, "memory": 16 * GiB}
+
+
+def test_an_increase_under_one_millicore_or_one_byte_is_rounded_up(check):
+    """The check counted it, so `asked` does not say 0 (F5)."""
+    quota(check.kube, "orders", "q", {"cpu": "7.9995", "memory": "17179869183.5"})
+    assert check()["asked"] == {"cpu": 1, "memory": 1}
 
 
 # ---- the route only reads
