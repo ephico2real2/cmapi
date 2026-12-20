@@ -1392,7 +1392,7 @@
   "        seconds.append(math.inf if v == 0 else v)",
   "    return min(seconds)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/sweep.py|92-92": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/sweep.py|140-140": [
   "        measured = usage.cluster(st.cluster_id, idle_days=t.idle_days, ceiling=t.quota_tight_at, at=at)"
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/thanos.py|101-109": [

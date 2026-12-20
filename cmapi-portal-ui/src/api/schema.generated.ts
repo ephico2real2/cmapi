@@ -977,7 +977,8 @@ export interface paths {
          * @description docs/03: "Verdicts with evidence, the latest recommendation, the top workloads; ?live=true re-reads the namespace from
          *     Thanos". Each verdict carries the numbers and the threshold that produced it. The recommendation is the open one, else
          *     the newest of any state. The workloads holding the most slack, and five of docs/03's verdicts, are not measured by this
-         *     build: `notMeasured` names them.
+         *     build: `notMeasured` names them. A resource whose quota cmapi cannot read is `insufficient-data`, its reason names the
+         *     quantity, and the namespace gets no new recommendation.
          *
          *     **Shadow period.** For analysis.yaml `shadowDays` (30) after a cluster's first sweep, its verdicts and recommendations
          *     reach platform leads only (`reports:read` in its environment): anyone else gets `state: shadow` with `shadowUntil`, no
@@ -1739,7 +1740,8 @@ export interface paths {
          *     in 5-minute steps, the live pods' requests and limits, and the quota from the API's watch. Read from the cluster's Thanos
          *     Querier at one instant, partial_response=false and deduplication on, with a 10-second timeout, and cached 10 minutes
          *     (docs/02). Missing is never zero: `state` is `insufficient-data` with no usage source or under 80% of the window's steps,
-         *     and `unavailable` when Thanos did not answer; the usage figures are then null.
+         *     and `unavailable` when Thanos did not answer; the usage figures are then null. A quota that cmapi cannot read is named in
+         *     `problems`, and the usage figures stand.
          *
          *     Needs capacity:read in the cluster's environment; another cluster answers 404 `cluster-not-found`, and a namespace that
          *     the cluster's watch does not hold as managed 404 `object-not-found`.
@@ -8243,6 +8245,17 @@ export interface components {
              */
             namespace: string;
             /**
+             * Problems
+             * @description The quantities of the namespace's quota that cmapi cannot read, each `quantity-unreadable`. `quota` and `quotaUsed` of that resource are then null, which is not the same as no quota; `state` and the usage figures stand. Present only when there is one (#1189)
+             * @example [
+             *       {
+             *         "code": "quantity-unreadable",
+             *         "detail": "cmapi cannot read the quantity of requests.cpu in ResourceQuota payments-dev-quota."
+             *       }
+             *     ]
+             */
+            problems?: components["schemas"]["QuotaRowProblem"][];
+            /**
              * Reason
              * @description Why the state is not ok, in a sentence
              * @example No usage source is configured on this instance (capacity.yaml usage.source is none), so there is no 14-day usage.
@@ -12630,13 +12643,13 @@ export interface components {
             peak: number | null;
             /**
              * Quota
-             * @description The binding hard of the unscoped ResourceQuotas, from the API's watch; null with none
+             * @description The binding hard of the unscoped ResourceQuotas, from the API's watch; null with none, and when cmapi cannot read it: `problems` then names it
              * @example 8000
              */
             quota: number | null;
             /**
              * Quotaused
-             * @description Their `status.used`, from the API's watch
+             * @description Their `status.used`, from the API's watch; null as `quota` is
              * @example 2000
              */
             quotaUsed: number | null;

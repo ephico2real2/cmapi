@@ -1,125 +1,174 @@
-"""#1189: an unreadable quota belongs to one namespace. Its neighbours still get verdicts and advice."""
+"""#1189: a quota quantity that cmapi cannot read belongs to one resource of one namespace. The other resource and the other
+namespaces are judged as before, and the unread one is never taken for "no quota"."""
 from contextlib import nullcontext
+from datetime import date
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 import pytest
 
 from cmapi.capacity.advice import quota_changed, recommend_cluster
-from cmapi.capacity.sweep import run_sweep
+from cmapi.capacity.recommend import Proposal, propose
+from cmapi.capacity.sweep import quota_now, run_sweep
 from cmapi.capacity.usage import PromUsage
-from cmapi.capacity.verdicts import AnalysisSettings
+from cmapi.capacity.verdicts import MAX_FACTOR, AnalysisSettings, Sizing
 from cmapi.core.db.models import RecommendationRow
-from cmapi.core.models import CapacityCheckRequest
-from cmapi.plugins.capacity.router import capacity_check, namespace_analysis, namespace_usage
+from cmapi.core.reports import quota_efficiency
+from cmapi.plugins.capacity.router import namespace_analysis, namespace_usage
 from conftest import FakeKube
 from test_capacity_analysis_27_29 import NAME, WASTEFUL, headers, judged, open_reco, sweep_now
-from test_usage_verdicts_310 import NOW, ONE, managed, relist
+from test_usage_verdicts_310 import FLEET, NOW, ONE, managed, relist
 from usage_fake import FakeMetrics, GiB
 
+KEYS = {"cpu": "requests.cpu", "memory": "requests.memory"}
+ANALYSIS = AnalysisSettings({}, {"dev"})
 
-def assert_unreadable(reason, key):
-    assert "cannot read" in reason and "quota" in reason and key in reason
+
+def second_quota(kube, ns: str, hard: dict, used: dict | None = None, **spec) -> None:
+    kube.objects["ResourceQuota", ns, "second"] = {
+        "kind": "ResourceQuota", "metadata": {"name": "second", "namespace": ns}, "spec": {"hard": hard, **spec},
+        "status": {"used": used or {}}}
 
 
-class TestWithoutDatabase:
-    @pytest.fixture
-    def cluster(self):
-        kube = FakeKube()
-        for ns in (NAME, "orders"):
-            managed(kube, ns, ("4", "8"), ("6Gi", "16Gi"))
-        cache = SimpleNamespace(all=lambda kind: kube.list(kind)["items"],
-                                namespace=lambda ns: kube.objects["Namespace", "", ns])
-        return SimpleNamespace(cluster_id="CRC", environment="dev", cache=cache, kube=kube)
+def sentence(key: str, quotas: str = "orders-quota") -> str:
+    return f"cmapi cannot read the quantity of {key} in ResourceQuota {quotas}."
 
-    def test_a_plan_with_unreadable_quota_history_cannot_clear_the_quiet_period(self):
-        files = {"quota.yaml": "kind: ResourceQuota\nmetadata: {name: q}\nspec: {hard: {pods: '12x'}}"}
-        assert quota_changed({"prev": files, "files": files}, "update")
 
-    @pytest.mark.parametrize("section,key,value", [
-        ("hard", "requests.cpu", "12x"),
-        ("hard", "requests.cpu", "1e999999"),
-        ("hard", "requests.cpu", "1e306"),      # finite cores, infinite millicores
-        ("hard", "requests.memory", "1e400"),   # Decimal, but not a finite float
-        ("used", "requests.memory", "1e2147483647"),
-        ("used", "requests.cpu", "12x"),
-        ("hard", "pods", "12x"),
-    ])
-    def test_bad_value_beside_a_good_one(self, cluster, section, key, value):
-        # Dropping the bad value would leave a plausible quota and a waste verdict for orders.
-        extra = {"metadata": {"namespace": "orders"}, "spec": {"hard": {key: "9"}}, "status": {"used": {}}}
-        extra["spec" if section == "hard" else "status"][section][key] = value
-        cluster.kube.objects["ResourceQuota", "orders", "other"] = extra
-        usage = PromUsage(FakeMetrics({NAME: WASTEFUL, "orders": WASTEFUL}))
-        sweep, = run_sweep([cluster], usage, AnalysisSettings({}, {"dev"}), Mock(), now=NOW)
-        assert sweep.status == "complete"
-        assert {v.verdict for v in sweep.verdicts[NAME]} == {"requests-oversized"}
-        assert {v.verdict for v in sweep.verdicts["orders"]} == {"insufficient-data"}
-        for v in sweep.verdicts["orders"]:
-            assert_unreadable(v.reason, key)
+# ---- no database
 
-    def test_live_reads_report_overflow_even_with_good_metrics(self, cluster):
-        cluster.kube.objects["ResourceQuota", "orders", "orders-quota"]["status"]["used"]["requests.cpu"] = "1e400"
-        ctx = Mock(usage=PromUsage(FakeMetrics({"orders": WASTEFUL})), analysis=AnalysisSettings({}, {"dev"}))
-        ctx.registry.clusters = {"CRC": cluster}
-        ctx.cfg.allowed_environments = {"dev"}
-        session = MagicMock()
-        session.scalars.return_value.first.return_value = None   # no stored sweep
-        ctx.db.session.return_value = nullcontext(session)
-        data = namespace_usage("CRC", "orders", c=ctx)
-        assert data["state"] == "insufficient-data"
-        assert_unreadable(data["reason"], "requests.cpu")
-        assert data["cpu"]["quotaUsed"] is None
-        live = namespace_analysis("CRC", "orders", live=True, c=ctx)
-        assert live["headline"]["verdict"] == "insufficient-data"
-        assert_unreadable(live["headline"]["reason"], "requests.cpu")
+@pytest.fixture
+def cluster():
+    """One cluster with two namespaces of 8 cores and 16 GiB, half of it requested and little of it used."""
+    kube = FakeKube()
+    for ns in (NAME, "orders"):
+        managed(kube, ns, ("4", "8"), ("6Gi", "16Gi"))
+    cache = SimpleNamespace(all=lambda kind: kube.list(kind)["items"], namespace=lambda ns: kube.objects["Namespace", "", ns])
+    return SimpleNamespace(cluster_id="CRC", environment="dev", cache=cache, kube=kube)
 
-    @pytest.mark.parametrize("key,value", [("requests.cpu", "1.7e305"), ("requests.memory", "1.7e308"),
-                                           ("requests.cpu", "12x")])
-    def test_unreadable_requests_and_buffer_overflow_do_not_stop_advice(self, cluster, key, value):
-        objects = cluster.kube.objects
-        objects["ResourceQuota", "orders", "orders-quota"]["status"]["used"][key] = value
-        objects["ResourceQuota", NAME, "other"] = {"metadata": {"namespace": NAME}, "spec": {"hard": {"pods": "2e1"}}}
-        usage = PromUsage(FakeMetrics({NAME: WASTEFUL, "orders": WASTEFUL}))
-        analysis = AnalysisSettings({}, {"dev"})
-        tiers = Mock()
-        tiers.match.return_value = None
-        tiers.bounds.return_value = SimpleNamespace(min={}, step={})
-        created = []
 
-        def advise(session, sweep, st):
-            created.append(recommend_cluster(session, sweep, st, analysis, tiers, now=NOW)["created"])
+def usage_source():
+    return PromUsage(FakeMetrics({NAME: WASTEFUL, "orders": WASTEFUL}))
 
-        later = SimpleNamespace(cluster_id="Z1", environment="dev", cache=cluster.cache)
-        session = MagicMock()
-        run_sweep([cluster, later], usage, analysis, session, now=NOW, after=advise)
-        assert created == [1, 1]
-        proposals = [call.args[0] for call in session.add.call_args_list if isinstance(call.args[0], RecommendationRow)]
-        assert [(r.namespace, r.proposed_size["quota"]["pods"]) for r in proposals] == [(NAME, "2e1"), (NAME, "2e1")]
 
-    def test_the_capacity_check_cannot_count_an_unreadable_limit_as_zero(self, cluster):
-        cluster.kube.objects["ResourceQuota", "orders", "orders-quota"]["spec"]["hard"]["requests.cpu"] = "12x"
-        ctx = Mock()
-        ctx.registry.clusters = {"CRC": cluster}
-        ctx.cfg.allowed_environments = {"dev"}
-        ctx.cfg.tiers.quota_for.return_value = {"requests.cpu": "8", "requests.memory": "16Gi"}
-        data = capacity_check(CapacityCheckRequest(clusterId="CRC", namespace="orders"), c=ctx)
-        assert data["status"] == "unknown" and not data["fresh"]
-        assert_unreadable(data["reason"], "requests.cpu")
-        ctx.pipeline.capacity.check.assert_not_called()
+def context(cluster):
+    """The app context of a direct call of a route, with no stored sweep."""
+    ctx = Mock(usage=usage_source(), analysis=ANALYSIS)
+    ctx.registry.clusters = {"CRC": cluster}
+    ctx.cfg.allowed_environments = {"dev"}
+    session = MagicMock()
+    session.scalars.return_value.first.return_value = None
+    ctx.db.session.return_value = nullcontext(session)
+    return ctx
 
-    def test_readable_quotas_keep_the_smallest_hard_and_largest_use(self, cluster):
-        objects = cluster.kube.objects
-        objects["ResourceQuota", NAME, "other"] = {
-            "metadata": {"namespace": NAME}, "spec": {"hard": {"requests.cpu": "7500m", "requests.memory": "32Gi"}},
-            "status": {"used": {"requests.cpu": "3", "requests.memory": "7Gi"}}}
-        objects["ResourceQuota", NAME, "scoped"] = {
-            "metadata": {"namespace": NAME}, "spec": {"scopes": ["Terminating"], "hard": {"requests.cpu": "12x"}}}
-        usage = PromUsage(FakeMetrics({NAME: WASTEFUL}))
-        sweep, = run_sweep([cluster], usage, AnalysisSettings({}, {"dev"}), Mock(), now=NOW)
-        evidence = {v.resource: (v.evidence["requested"], v.evidence["quota"]) for v in sweep.verdicts[NAME]}
-        assert evidence == {"cpu": (4, 7.5), "memory": (7 * GiB, 16 * GiB)}
 
+@pytest.mark.parametrize("section,resource,value", [
+    ("hard", "cpu", "12x"),
+    ("hard", "cpu", "1e999999"),                # past the nano-units that the ledger counts in
+    ("hard", "cpu", "1e306"),                   # a finite number of cores, and no float holds its millicores
+    ("hard", "memory", "1e400"),                # a Decimal holds it, and no float does
+    ("used", "memory", "1e2147483647"),
+    ("used", "cpu", "12x"),
+])
+def test_an_unread_resource_is_not_judged_and_the_other_one_is(cluster, section, resource, value):
+    # The readable quota beside it would give orders a plausible figure and a verdict.
+    key, other = KEYS[resource], "memory" if resource == "cpu" else "cpu"
+    second_quota(cluster.kube, "orders", {key: value if section == "hard" else "9"}, {key: value} if section == "used" else {})
+    sweep, = run_sweep([cluster], usage_source(), ANALYSIS, Mock(), now=NOW)
+    verdicts = {ns: {v.resource: v for v in vs} for ns, vs in sweep.verdicts.items()}
+    assert sweep.status == "complete"
+    assert verdicts["orders"][resource].verdict == "insufficient-data"
+    assert verdicts["orders"][resource].reason == sentence(key, "orders-quota or second")
+    assert verdicts["orders"][other] == verdicts[NAME][other]
+    assert {v.verdict for v in verdicts[NAME].values()} == {"requests-oversized"}
+
+
+def test_an_unread_memory_quota_hides_no_cpu_risk(cluster):
+    objects = cluster.kube.objects
+    objects["ResourceQuota", "orders", "orders-quota"]["spec"]["hard"]["requests.memory"] = "12x"
+    sweep, = run_sweep([cluster], PromUsage(FakeMetrics({"orders": FLEET["alpha-tight"]})), ANALYSIS, Mock(), now=NOW)
+    assert [(v.resource, v.verdict) for v in sweep.verdicts["orders"]] == [("cpu", "quota-tight"),
+                                                                           ("memory", "insufficient-data")]
+
+
+def test_an_unread_pods_value_changes_no_verdict(cluster):
+    second_quota(cluster.kube, "orders", {"pods": "12x"})
+    sweep, = run_sweep([cluster], usage_source(), ANALYSIS, Mock(), now=NOW)
+    assert sweep.verdicts["orders"] == sweep.verdicts[NAME]
+
+
+@pytest.mark.parametrize("key,value", [("requests.cpu", "12x"), ("requests.cpu", "1.7e305"), ("requests.memory", "1.7e308"),
+                                       ("pods", "12x")])
+def test_a_namespace_with_an_unread_quantity_gets_no_advice_and_the_others_do(cluster, key, value):
+    second_quota(cluster.kube, "orders", {key: value})
+    second_quota(cluster.kube, NAME, {"pods": "2e1"})                # the smallest pods value, kept as its text
+    tiers = Mock()
+    tiers.match.return_value = None
+    tiers.bounds.return_value = SimpleNamespace(min={}, step={})
+    later = SimpleNamespace(cluster_id="Z1", environment="dev", cache=cluster.cache)
+    session = MagicMock()
+    done = run_sweep([cluster, later], usage_source(), ANALYSIS, session, now=NOW,
+                     after=lambda s, sweep, st: recommend_cluster(s, sweep, st, ANALYSIS, tiers, now=NOW))
+    assert [d.cluster_id for d in done] == ["CRC", "Z1"]
+    made = [c.args[0] for c in session.add.call_args_list if isinstance(c.args[0], RecommendationRow)]
+    assert [(r.cluster_id, r.namespace, r.proposed_size["quota"]["pods"]) for r in made] == [("CRC", NAME, "2e1"),
+                                                                                              ("Z1", NAME, "2e1")]
+
+
+def test_the_largest_quantity_that_is_read_overflows_nowhere(cluster):
+    for key in KEYS.values():
+        cluster.kube.objects["ResourceQuota", "orders", "orders-quota"]["status"]["used"][key] = "1e300"
+    sweep, = run_sweep([cluster], usage_source(), ANALYSIS, Mock(), now=NOW)
+    quota = sweep.inputs["orders"]
+    assert quota.unread == {} and quota.requests == {"cpu": 1e300, "memory": 1e300}
+    p = propose("dev", Sizing(MAX_FACTOR, MAX_FACTOR), sweep.verdicts["orders"], sweep.usage["orders"], quota.requests,
+                quota.quotas, quota.pods, quota_changed_recently=False)
+    assert isinstance(p, Proposal) and p.direction == "increase"
+
+
+def test_the_live_reads_keep_what_was_measured_and_name_the_unread_quantity(cluster):
+    cluster.kube.objects["ResourceQuota", "orders", "orders-quota"]["status"]["used"]["requests.cpu"] = "1e400"
+    ctx = context(cluster)
+    good, data = namespace_usage("CRC", NAME, c=ctx), namespace_usage("CRC", "orders", c=ctx)
+    assert good["problems"] == []
+    assert data["problems"] == [{"code": "quantity-unreadable", "detail": sentence("requests.cpu")}]
+    assert (data["state"], data["reason"], data["memory"]) == ("ok", None, good["memory"])
+    assert data["cpu"] == {**good["cpu"], "quota": None, "quotaUsed": None}
+    live = namespace_analysis("CRC", "orders", live=True, c=ctx)
+    cpu, memory = (v["reason"] for v in live["verdicts"])
+    assert cpu == sentence("requests.cpu")
+    assert "kube_resourcequota history of requests.memory" in memory         # a live read has no quota history
+
+
+def test_quota_efficiency_is_not_measured_on_one_resource_of_two(monkeypatch):
+    """The report takes the higher of CPU and memory: with one unread, the other may not be the higher one."""
+    cpu = {"environment": "dev", "peak": 2.0, "quota": 8.0}
+    figures = {("CRC", "no-memory-quota"): (date(2026, 12, 19), {"cpu": cpu, "memory": {"peak": 1.0, "quota": None}}),
+               ("CRC", "unread"): (date(2026, 12, 19), {"cpu": cpu, "memory": {"quotaUnread": True}})}
+    monkeypatch.setattr("cmapi.core.reports.latest_sweep_figures", lambda *args: figures)
+    found = quota_efficiency(None, {"CRC": "dev"}, ["dev"])
+    assert [(r["namespace"], r["efficiency"]) for r in found.rows] == [("no-memory-quota", 0.25), ("unread", None)]
+    assert found.measured == [0.25]
+
+
+def test_the_smallest_hard_and_the_largest_use_count_and_a_scoped_quota_does_not(cluster):
+    second_quota(cluster.kube, NAME, {"requests.cpu": "7500m", "requests.memory": "32Gi"},
+                 {"requests.cpu": "3", "requests.memory": "7Gi"})
+    second_quota(cluster.kube, "orders", {"requests.cpu": "12x"}, scopes=["Terminating"])
+    now = quota_now(cluster.cache)
+    assert now[NAME] == ({"cpu": 4.0, "memory": 7.0 * GiB}, {"cpu": 7.5, "memory": 16.0 * GiB}, "50", {})
+    assert now["orders"] == ({"cpu": 4.0, "memory": 6.0 * GiB}, {"cpu": 8.0, "memory": 16.0 * GiB}, "50", {})
+
+
+@pytest.mark.parametrize("before,after,changed", [("12x", "12x", False), ("12x", "8", True), ("8", "12x", True),
+                                                  ("12x", "13x", True), ("8", "8000m", False), ("8", "9", True)])
+def test_a_plan_whose_quota_cannot_be_compared_counts_as_a_change(before, after, changed):
+    """A change starts the quiet period, in which nothing is recommended: the cautious answer when cmapi cannot tell."""
+    def files(cpu):
+        return {"quota.yaml": f"kind: ResourceQuota\nmetadata: {{name: q}}\nspec: {{hard: {{requests.cpu: '{cpu}'}}}}"}
+    assert quota_changed({"prev": files(before), "files": files(after)}, "update") is changed
+
+
+# ---- through the API, with the database
 
 @pytest.fixture
 def one_bad(world, request):
@@ -138,21 +187,20 @@ def test_the_reads_of_another_namespace_answer(one_bad, path):
     data = res.json()
     if path == "/usage":
         assert data["state"] == "ok" and data["cpu"]["quota"] == 8000 and data["cpu"]["quotaUsed"] == 4000
+        assert "problems" not in data                           # left out when empty, so a readable quota answers as before
     else:
-        assert data["state"] == "live" and "Thanos" in data["headline"]["reason"]
+        assert data["state"] == "live" and data["headline"]["verdict"] == "insufficient-data"
+        assert "Thanos" in data["headline"]["reason"]           # a live read has no quota history
 
 
-@pytest.mark.parametrize("one_bad,expected", [("2", 2000), ("1e999999", None)], indirect=["one_bad"])
-def test_the_usage_of_the_namespace_itself_answers(one_bad, expected):
+@pytest.mark.parametrize("one_bad,quota", [("2", 2000), ("1e999999", None)], indirect=["one_bad"])
+def test_the_usage_of_the_namespace_itself_answers(one_bad, quota):
     res = one_bad[0].get(ONE.replace(NAME, "orders") + "/usage", headers=headers(one_bad))
     assert res.status_code == 200, res.text
     data = res.json()
-    assert data["cpu"]["quota"] == expected
-    if expected is None:
-        assert data["state"] == "insufficient-data"
-        assert_unreadable(data["reason"], "requests.cpu")
-    else:
-        assert data["state"] == "ok"
+    assert data["state"] == "ok" and data["cpu"]["p95"] is not None
+    assert data["cpu"]["quota"] == quota and data["memory"]["quota"] == 16 * GiB
+    assert data.get("problems") == (None if quota else [{"code": "quantity-unreadable", "detail": sentence("requests.cpu")}])
 
 
 @pytest.mark.parametrize("one_bad", ["2", "12x"], indirect=True)
@@ -165,22 +213,19 @@ def test_the_usage_sweep_job_judges_the_other_namespaces(one_bad):
 @pytest.mark.parametrize("one_bad", ["2", "12x"], indirect=True)
 def test_one_bad_cluster_does_not_stop_the_sweep_of_the_next(one_bad):
     ctx = one_bad[1]
-    bad = ctx.registry.clusters["CRC"]
     healthy = SimpleNamespace(cluster_id="Z1", environment="dev", cache=SimpleNamespace(all=lambda kind: []))
     with ctx.db.session() as s:
-        done = run_sweep([bad, healthy], ctx.usage, ctx.analysis, s)
+        done = run_sweep([ctx.registry.clusters["CRC"], healthy], ctx.usage, ctx.analysis, s)
         assert [d.cluster_id for d in done] == ["CRC", "Z1"]
         s.rollback()
 
 
-@pytest.mark.parametrize("key", ["requests.cpu", "requests.memory", "pods"])
-def test_live_and_stored_analysis_explain_why_there_is_no_advice(world, key):
+@pytest.mark.parametrize("key,unread", [("requests.cpu", {"cpu"}), ("requests.memory", {"memory"}), ("pods", set())])
+def test_the_stored_and_the_live_analysis_name_the_unread_quantity(world, key, unread):
     metrics = judged(world)
     metrics.namespaces["orders"] = WASTEFUL
     managed(world[3], "orders", ("4", "8"), ("6Gi", "16Gi"))
-    world[3].objects["ResourceQuota", "orders", "other"] = {
-        "kind": "ResourceQuota", "metadata": {"name": "other", "namespace": "orders"},
-        "spec": {"hard": {key: "12x"}}}
+    second_quota(world[3], "orders", {key: "12x"})
     relist(world[1])
     assert sweep_now(world) == ["usage_sweep"]
     assert open_reco(world)["namespace"] == NAME
@@ -189,5 +234,5 @@ def test_live_and_stored_analysis_explain_why_there_is_no_advice(world, key):
         assert res.status_code == 200, res.text
         data = res.json()
         assert data["recommendation"] is None
-        assert {v["verdict"] for v in data["verdicts"]} == {"insufficient-data"}
-        assert_unreadable(data["headline"]["reason"], key)
+        named = {v["resource"] for v in data["verdicts"] if v["reason"] == sentence(key, "orders-quota or second")}
+        assert named == unread

@@ -131,12 +131,14 @@ function Analysis({ where }: { where: Where }) {
   const reason = a ? a.headline?.reason ?? a.reason ?? "" : "";
   const live = usage.state === "error" || usage.state === "forbidden" ? `Live usage: ${usage.state === "error" ? usage.cause : usage.detail}`
     : u && u.state !== "ok" ? `Live usage ${u.state}: ${u.reason ?? ""}` : null;
+  // A quota that cmapi cannot read shows "—" like no quota, so the card says which quantity it is (#1189), once.
+  const unread = (u?.problems ?? []).map((p) => p.detail).filter((detail) => !reason.includes(detail));
   const view = ns.state === "ok" ? ns.data : null;
   const lock = view?.openRequest ?? row.openRequest ?? null;
   const rec = a?.recommendation ?? null;
   return (
     <AnalysisCard v={{
-      ns: row.name, tone: head.tone, head: head.text, reason: live ? `${reason}${reason ? " " : ""}${live}` : reason, usage: usageRows(u), day: a ? dayLine(a, u) : "",
+      ns: row.name, tone: head.tone, head: head.text, reason: [reason, live, ...unread].filter(Boolean).join(" "), usage: usageRows(u), day: a ? dayLine(a, u) : "",
       rec: rec ? recommendationOf(rec, where, lock, rounds, view?.etag ?? null, () => { analysis.reload(); return ns.readAgain(); }) : null,
       gate: gate ?? undefined
     }} />

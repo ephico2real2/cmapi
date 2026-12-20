@@ -2480,10 +2480,9 @@ class UsageWindowFigures(Api):
     peak: int | None = Field(description="The highest 5-minute sample of the window", examples=[900])
     requested: int | None = Field(description="The live pods' requests now (Thanos)", examples=[2000])
     limits: int | None = Field(description="The live pods' limits now (Thanos)", examples=[4000])
-    quota: int | None = Field(description="The binding hard of the unscoped ResourceQuotas from the API's watch. Null if "
-                                          "absent or if cmapi cannot read the namespace's quota (see `reason`)", examples=[8000])
-    quota_used: int | None = Field(description="Their `status.used` from the API's watch. Null if absent or if cmapi cannot "
-                                               "read the namespace's quota", examples=[2000])
+    quota: int | None = Field(description="The binding hard of the unscoped ResourceQuotas, from the API's watch; null with "
+                                          "none, and when cmapi cannot read it: `problems` then names it", examples=[8000])
+    quota_used: int | None = Field(description="Their `status.used`, from the API's watch; null as `quota` is", examples=[2000])
 
 
 class NamespaceUsageWindow(Api):
@@ -2492,9 +2491,8 @@ class NamespaceUsageWindow(Api):
     environment: str = Field(description="The cluster's environment", examples=["dev"])
     window: Literal["1d", "7d", "14d"] = Field(description="The window read", examples=["14d"])
     state: Literal["ok", "insufficient-data", "unavailable"] = Field(
-        description="`insufficient-data` when cmapi cannot read the quota, has no usage source or sample, or has under 80% "
-                    "of the window's steps. `unavailable` when Thanos did not answer in 10 seconds. Usage figures are null "
-                    "unless `ok`",
+        description="`ok`; `insufficient-data` (no usage source, or under 80% of the window's steps, or no sample); "
+                    "`unavailable` (Thanos did not answer in 10 seconds). The usage figures are null unless ok, never 0",
         examples=["insufficient-data"])
     reason: str | None = Field(description="Why the state is not ok, in a sentence", examples=[
         "No usage source is configured on this instance (capacity.yaml usage.source is none), so there is no 14-day usage."])
@@ -2502,6 +2500,13 @@ class NamespaceUsageWindow(Api):
     evaluated_at: datetime | None = Field(description="The one instant every query was evaluated at", examples=[None])
     cpu: UsageWindowFigures = Field(description="CPU, in millicores")
     memory: UsageWindowFigures = Field(description="Memory, in bytes")
+    problems: list[QuotaRowProblem] = Field(
+        default_factory=list, exclude_if=lambda v: not v,
+        description="The quantities of the namespace's quota that cmapi cannot read, each `quantity-unreadable`. `quota` and "
+                    "`quotaUsed` of that resource are then null, which is not the same as no quota; `state` and the usage "
+                    "figures stand. Present only when there is one (#1189)",
+        examples=[[{"code": "quantity-unreadable",
+                    "detail": "cmapi cannot read the quantity of requests.cpu in ResourceQuota payments-dev-quota."}]])
 
 
 class AnalysisVerdict(Api):
@@ -2604,8 +2609,7 @@ class NamespaceAnalysis(Api):
     shadow_until: date | None = Field(description="The end of the cluster's shadow period, while it lasts", examples=[None])
     headline: VerdictHeadline | None = Field(description="Its worst risk, else its largest waste")
     verdicts: list[AnalysisVerdict] = Field(description="Every verdict, by resource")
-    recommendation: Recommendation | None = Field(description="The open recommendation, else the newest of any state. "
-                                                             "Null on a live read when cmapi cannot read the quota")
+    recommendation: Recommendation | None = Field(description="The open recommendation, else the newest of any state")
     not_measured: list[str] = Field(description="What docs/03 names that this build does not measure", examples=[["workloads"]])
 
 

@@ -244,9 +244,10 @@ def _amount(resource: str, value: float) -> str:
 
 
 def judge(env: str, t: Thresholds, usage: NamespaceUsage, requests: Mapping[str, float | None],
-          quotas: Mapping[str, float | None]) -> list[Verdict]:
+          quotas: Mapping[str, float | None], unread: Mapping[str, str] | None = None) -> list[Verdict]:
     """The verdicts of one namespace, one or more per resource. `requests` and `quotas` are the ResourceQuota's used and
-    hard now, from the API (docs/03: "Quota comes from the API, not Thanos"): CPU in cores, memory in bytes."""
+    hard now, from the API (docs/03: "Quota comes from the API, not Thanos"): CPU in cores, memory in bytes. `unread` says why,
+    for each resource whose quota cmapi cannot read (sweep.py, QuotaNow): it is not judged, and the other one is."""
     base = {"environment": env, "window": "14d", "coverage": usage.coverage}
     if usage.state != "ok":
         return [Verdict(r, "insufficient-data", "info", usage.reason or "Not enough usage data.", base) for r in RESOURCES]
@@ -256,6 +257,9 @@ def judge(env: str, t: Thresholds, usage: NamespaceUsage, requests: Mapping[str,
             and figs["cpu"].idle_p95 < IDLE_CPU_CORES and figs["memory"].idle_p95 < IDLE_MEMORY_BYTES)
     for r in RESOURCES:
         f = figs[r]
+        if unread and r in unread:
+            out.append(Verdict(r, "insufficient-data", "info", unread[r], {**base, "quotaUnread": True}))
+            continue
         req, quota = requests.get(r), quotas.get(r)
         history = usage.quota.get(r) or QuotaHistory(None, None, None)
         ev = {**base, "p95": f.p95, "peak": f.peak, "mean": f.avg7d, "requested": req, "quota": quota}

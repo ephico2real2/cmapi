@@ -16,7 +16,6 @@ never the sum"), scoped quotas left out ("It is reported separately and left out
 from __future__ import annotations
 
 import hashlib
-import math
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Mapping, NamedTuple
@@ -26,13 +25,15 @@ from sqlalchemy.orm import Session
 
 from cmapi.capacity.thanos import MetricsUnavailable
 from cmapi.capacity.usage import QUOTA_KEYS, NamespaceUsage, UsageSource
-from cmapi.capacity.verdicts import KINDS, AnalysisSettings, Headline, Thresholds, Verdict, headline, judge
+from cmapi.capacity.verdicts import KINDS, AnalysisSettings, Headline, Verdict, headline, judge
 from cmapi.core.capacity_ledger import read_quantity
 from cmapi.core.db.models import AnalysisSweepRow, NamespaceVerdictRow
 from cmapi.core.registry import ClusterState
+from cmapi.core.tiers import qty
 
 RETENTION_DAYS = 395                    # docs/03: namespace_verdicts "kept 13 months"
 STEP = "5m"                             # docs/03: analysis.sweepStep, "5 minutes by default"
+LARGEST = 1e300                         # past it a float overflows in millicores with a recommendation's buffer on top
 NO_SAMPLE = "Thanos has no running-pod sample of this namespace in the last 14 days."
 
 
@@ -42,69 +43,69 @@ def _unscoped(q: Mapping[str, Any]) -> bool:
 
 
 class QuotaNow(NamedTuple):
-    """Requests and limits in cores and bytes, and the binding pods text a recommendation must keep."""
-    requests: dict[str, float | None]
-    quotas: dict[str, float | None]
-    pods: str | None = None
-    error: str | None = None
-
-    def verdicts(self, env: str, thresholds: Thresholds, usage: NamespaceUsage) -> list[Verdict]:
-        if self.error:
-            usage = NamespaceUsage("insufficient-data", self.error, usage.coverage)
-        return judge(env, thresholds, usage, self.requests, self.quotas)
+    """One namespace's quota now, over its unscoped ResourceQuotas: CPU in cores, memory in bytes, and `pods` as the text that
+    a recommendation keeps. A figure is None when no quota sets it, and also when cmapi cannot read it. `unread` tells the two
+    apart, so a reader that judges by a figure looks there first (#1189)."""
+    requests: dict[str, float | None]       # the largest status.used, by resource
+    quotas: dict[str, float | None]         # the smallest spec.hard, by resource
+    pods: str | None
+    unread: dict[str, str]                  # cpu, memory or pods -> a sentence that names what cmapi cannot read
 
 
-def _usage_amount(resource: str, value: Any) -> float | None:
-    """A readable Decimal can still overflow the API's millicores or bytes."""
+NO_QUOTA = QuotaNow({}, {}, None, {})
+
+
+def _number(value: Any) -> float | None:
+    """A quantity as a float, or None for one that cmapi cannot read or that is too large to calculate with."""
     parsed = read_quantity(value)
-    if parsed is None:
-        return None
-    amount = float(parsed)
-    return amount if math.isfinite(amount * 1000 if resource == "cpu" else amount) else None
+    return float(parsed) if parsed is not None and parsed <= LARGEST else None
 
 
-def _namespace_quota(quotas: Iterable[Mapping[str, Any]]) -> QuotaNow:
-    """One bad value can hide the smallest hard or the largest use. Never judge a partial quota (#1189)."""
-    requests: dict[str, float | None] = dict.fromkeys(QUOTA_KEYS)
-    limits: dict[str, float | None] = dict.fromkeys(QUOTA_KEYS)
-    pods = smallest = None
-    for q in quotas:
-        hard = (q.get("spec") or {}).get("hard") or {}
-        used = (q.get("status") or {}).get("used") or {}
-        for r, key in QUOTA_KEYS.items():
-            if key not in hard:
-                continue
-            limit = _usage_amount(r, hard[key])
-            if limit is None:
-                return QuotaNow({}, {}, error=f"cmapi cannot read the quota's spec.hard.{key}.")
-            if limits[r] is None or limit < limits[r]:
-                limits[r] = limit
-            if key in used:
-                request = _usage_amount(r, used[key])
-                if request is None:
-                    return QuotaNow({}, {}, error=f"cmapi cannot read the quota's status.used.{key}.")
-                if requests[r] is None or request > requests[r]:
-                    requests[r] = request
-        if "pods" in hard:
-            count = read_quantity(hard["pods"], nano=False)
-            if count is None:
-                return QuotaNow({}, {}, error="cmapi cannot read the quota's spec.hard.pods.")
-            if smallest is None or count < smallest:
-                smallest, pods = count, str(hard["pods"])
-    return QuotaNow(requests, limits, pods)
+def _hard(q: Mapping[str, Any]) -> Mapping[str, Any]:
+    return (q.get("spec") or {}).get("hard") or {}
 
 
-def quota_now(cache: Any, namespace: str | None = None) -> dict[str, QuotaNow]:
-    """Read the watch cache for one managed namespace, or all of them for the daily sweep."""
+def _used(q: Mapping[str, Any]) -> Mapping[str, Any]:
+    return (q.get("status") or {}).get("used") or {}
+
+
+def _unread(key: str, quotas: list[Mapping[str, Any]]) -> str:
+    names = " or ".join(sorted(q["metadata"]["name"] for q in quotas))
+    return f"cmapi cannot read the quantity of {key} in ResourceQuota {names}."
+
+
+def _namespace_quota(quotas: list[Mapping[str, Any]]) -> QuotaNow:
+    """The figures of one namespace's unscoped quotas. One value that cmapi cannot read may be the smallest hard or the
+    largest use, so the values beside it decide nothing: the whole resource is unread, and the other resource is not."""
+    requests: dict[str, float | None] = {}
+    hards: dict[str, float | None] = {}
+    unread: dict[str, str] = {}
+    for r, key in QUOTA_KEYS.items():
+        setting = [q for q in quotas if key in _hard(q)]
+        hard = [_number(_hard(q)[key]) for q in setting]
+        used = [_number(_used(q)[key]) for q in setting if key in _used(q)]
+        if None in hard or None in used:
+            unread[r] = _unread(key, setting)
+            hard, used = [], []
+        hards[r], requests[r] = min(hard, default=None), max(used, default=None)
+    setting = [q for q in quotas if "pods" in _hard(q)]
+    pods = [str(_hard(q)["pods"]) for q in setting]
+    if any(read_quantity(p, nano=False) is None for p in pods):
+        unread["pods"] = _unread("pods", setting)
+        pods = []
+    return QuotaNow(requests, hards, min(pods, key=qty, default=None), unread)
+
+
+def quota_now(cache: Any) -> dict[str, QuotaNow]:
+    """The quota of each managed namespace, from the watch cache. Each namespace is read on its own, so a quantity that cmapi
+    cannot read never touches another one (#1189)."""
     by_ns: dict[str, list[Mapping[str, Any]]] = {}
     for q in cache.all("ResourceQuota"):
         if _unscoped(q):
             by_ns.setdefault(q["metadata"]["namespace"], []).append(q)
-    out = {}
+    out: dict[str, QuotaNow] = {}
     for ns in cache.all("Namespace"):
         name = ns["metadata"]["name"]
-        if namespace is not None and name != namespace:
-            continue
         if (ns["metadata"].get("labels") or {}).get("cmapi.net/managed") != "true":
             continue
         out[name] = _namespace_quota(by_ns.get(name, []))
@@ -145,7 +146,7 @@ def sweep_cluster(st: ClusterState, usage: UsageSource, analysis: AnalysisSettin
     verdicts, used = {}, {}
     for ns, quota in namespaces.items():
         u = measured.get(ns) or NamespaceUsage("insufficient-data", NO_SAMPLE, None, evaluated_at=at)
-        verdicts[ns] = quota.verdicts(env, t, u)
+        verdicts[ns] = judge(env, t, u, quota.requests, quota.quotas, quota.unread)
         used[ns] = u
     return ClusterSweep(st.cluster_id, at.date(), at, status, detail, verdicts, env, used, namespaces)
 

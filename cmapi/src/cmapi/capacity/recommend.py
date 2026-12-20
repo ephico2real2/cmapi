@@ -126,9 +126,6 @@ def propose(env: str, sizing: Sizing, verdicts: list[Verdict], usage: NamespaceU
         request_step = CPU_STEP if r == "cpu" else MEMORY_STEP
         recommended[r] = ceil_to(basis * sizing.headroom_factor, request_step)
         target = max(recommended[r], req) * sizing.quota_buffer
-        # A finite request can overflow after buffering or conversion to millicores (#1189).
-        if not math.isfinite(target * 1000 if r == "cpu" else target):
-            return Skipped(f"the buffered {r} quota is too large to recommend")
         whole = max(1.0 if r == "cpu" else float(GIB), (step or {}).get(r) or 0.0)
         target = ceil_to(target, whole)
         floor = (minimum or {}).get(r)

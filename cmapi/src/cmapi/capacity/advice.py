@@ -19,6 +19,7 @@ A failed sweep changes nothing: its namespaces are insufficient-data for the day
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any, Iterable, Mapping
 from uuid import UUID
 
@@ -40,16 +41,17 @@ OPT_IN_VALUE = "auto"
 RETENTION_DAYS = 395                        # kept 13 months, as the verdicts
 
 
-def _quota_hard(files: Mapping[str, Any] | None) -> dict[str, dict[str, Any]] | None:
-    """Hard values as numbers so 8 equals 8000m. None if the comparison cannot be made."""
-    quotas = {}
-    for q in objects_of(files or {}, "ResourceQuota"):
-        hard = (q.get("spec") or {}).get("hard") or {}
-        values = {k: read_quantity(v, nano=False) for k, v in hard.items()}
-        if None in values.values():
-            return None
-        quotas[q["metadata"]["name"]] = values
-    return quotas
+def _comparable(value: Any) -> Decimal | str:
+    """A quantity as a number, so 8 and 8000m are the same. One that cmapi cannot read stays text, the same only as itself:
+    any other text counts as a change, so the quiet period stands when cmapi cannot tell (#1189)."""
+    parsed = read_quantity(value, nano=False)
+    return str(value) if parsed is None else parsed
+
+
+def _quota_hard(files: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """Each ResourceQuota of a folder's files with its hard values to compare."""
+    return {q["metadata"]["name"]: {k: _comparable(v) for k, v in ((q.get("spec") or {}).get("hard") or {}).items()}
+            for q in objects_of(files or {}, "ResourceQuota")}
 
 
 def quota_changed(plan: Mapping[str, Any], action: str) -> bool:
@@ -60,9 +62,7 @@ def quota_changed(plan: Mapping[str, Any], action: str) -> bool:
     if action in ("create", "adopt"):
         return True
     plan = plan or {}
-    # Unless we can establish that the quota stayed the same, let the quiet period stand.
-    before, after = _quota_hard(plan.get("prev")), _quota_hard(plan.get("files"))
-    return before is None or after is None or before != after
+    return _quota_hard(plan.get("files")) != _quota_hard(plan.get("prev"))
 
 
 def _opted_in(cache: Any) -> set[str]:
@@ -167,9 +167,9 @@ def recommend_cluster(session: Session, sweep: ClusterSweep, st: ClusterState, a
     for ns, verdicts in sorted(sweep.verdicts.items()):
         if ns in held:
             continue                                # the open request decides first; its namespace's advice waits
-        quota = sweep.inputs.get(ns)
+        quota = sweep.inputs[ns]
         usage = sweep.usage.get(ns)
-        if usage is None or quota is None:
+        if usage is None:
             continue
 
         def snap(e: str, hard: Mapping[str, str]) -> tuple[str, dict[str, str]] | None:
@@ -177,8 +177,12 @@ def recommend_cluster(session: Session, sweep: ClusterSweep, st: ClusterState, a
             name = tiers.match(e, hard, TIER_TOLERANCE)
             return (name, tiers.quota_for(e, name)) if name is not None else None
 
-        p = propose(env, sizing, verdicts, usage, quota.requests, quota.quotas, quota.pods, snap=snap,
-                    quota_changed_recently=ns in changed, minimum=minimum, step=step)
+        p: Proposal | Skipped
+        if quota.unread:                            # pods too: a recommendation keeps the namespace's pods value (#1189)
+            p = Skipped(" ".join(quota.unread.values()))
+        else:
+            p = propose(env, sizing, verdicts, usage, quota.requests, quota.quotas, quota.pods, snap=snap,
+                        quota_changed_recently=ns in changed, minimum=minimum, step=step)
         if isinstance(p, Proposal) and p.proposed["tier"] is None:
             # A custom quota that the catalog would refuse (no pods value to keep, or past the custom maximum) could never
             # be applied, so it is not recommended. The pods value is the namespace's own, approved before.

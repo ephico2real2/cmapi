@@ -34,9 +34,9 @@ from cmapi.capacity.advice import RecommendationRepo, freed_cores, recommendatio
 from cmapi.capacity.reports import ReportRepo, scoped
 from cmapi.capacity.rightsizing import body_of, expired, justification as justification_of, stale_reason
 from cmapi.capacity.snapshots import Latest, SnapshotRepo
-from cmapi.capacity.sweep import LEAD_PERMISSION, QuotaNow, VerdictRepo, quota_now, shadow_reason, shadow_until
+from cmapi.capacity.sweep import LEAD_PERMISSION, NO_QUOTA, QuotaNow, VerdictRepo, quota_now, shadow_reason, shadow_until
 from cmapi.capacity.usage import NOT_CONFIGURED
-from cmapi.capacity.verdicts import VERDICTS, Verdict, headline
+from cmapi.capacity.verdicts import VERDICTS, Verdict, headline, judge
 from cmapi.core.capacity import NOT_MEASURED, RESOURCES, bound_by, group_figures, resource_figures, worst
 from cmapi.core.capacity_backend import read_snapshot_quotas
 from cmapi.core.db.repo import AuditRepo, JobRepo, RequestRepo, fingerprint
@@ -53,7 +53,6 @@ from cmapi.core.models import (AnalysisPage, ApplyBody, CapacityCheck, CapacityC
                                PlacementResult, PlanView, Recommendation, RecommendationList, SnapshotRun, SweepRun)
 from cmapi.core.naming import is_label
 from cmapi.core.pipeline import check_if_match, folder_etag, namespace_doc, require_if_match
-from cmapi.core.ports import CapacityResult
 from cmapi.core.rejections import record_warned, refusals
 from cmapi.core.views import request_view
 from cmapi.plugins.capacity import placement as placing
@@ -582,13 +581,6 @@ def capacity_forecast(group_by: GroupBy = "environment", env: EnvFilter = None, 
 
 # --------------------------------------------------------------------------- the capacity check (#27)
 
-def _current_quota(st: ClusterState, ns: str) -> QuotaNow:
-    cache = st.cache
-    if cache is None:
-        return QuotaNow({}, {})
-    return quota_now(cache, ns).get(ns, QuotaNow({}, {}))
-
-
 @router.read("/capacity:check", method="POST", summary="Check whether a size fits a cluster",
              returns="The plan's own capacity check for the size on the cluster: fits, warn, exceeded or unknown, with the "
                      "commitment after it.",
@@ -602,7 +594,6 @@ def capacity_check(body: CapacityCheckRequest, who: Identity = Depends(require("
     only the increase over that namespace's binding quota on the cluster counts, as a quota change's plan counts it, and its
     own hold is left out. The check counts the cluster's committed quota and the holds of open requests and placements,
     against its size × overcommit (`status` as a plan reads it: `exceeded` is what a plan answers 422 `capacity-exceeded` to).
-    If cmapi cannot read the namespace's quota, the status is `unknown` and `asked` shows the whole size.
     The answer is 200 whatever the status.
 
     Needs capacity:read in the cluster's environment; another cluster answers 404 `cluster-not-found`. A size the tier
@@ -615,17 +606,13 @@ def capacity_check(body: CapacityCheckRequest, who: Identity = Depends(require("
         raise Problem.unprocessable("validation-failed", str(exc)[:300]) from exc
     asked = {r: qty(hard.get(f"requests.{r}", "0")) for r in RESOURCES}
     delta = dict(asked)
-    current = QuotaNow({}, {})
     if body.namespace is not None:
         if not is_label(body.namespace) or st.cache is None or st.cache.namespace(body.namespace) is None:
             raise Problem(404, "object-not-found", f"{body.namespace} is not on {body.cluster_id}")
-        current = _current_quota(st, body.namespace)
-        delta = {r: max(asked[r] - Decimal(str(current.quotas.get(r) or 0)), Decimal(0)) for r in RESOURCES}
-    if current.error:
-        cap = CapacityResult("unknown", False, detail={"reason": current.error})
-    else:
-        cap = c.pipeline.capacity.check(body.cluster_id, env, float(delta["cpu"]), float(delta["memory"]),
-                                        namespace=body.namespace)
+        requests_, quotas, *_ = quota_now(st.cache).get(body.namespace, NO_QUOTA)
+        delta = {r: max(asked[r] - Decimal(str(quotas.get(r) or 0)), Decimal(0)) for r in RESOURCES}
+    cap = c.pipeline.capacity.check(body.cluster_id, env, float(delta["cpu"]), float(delta["memory"]),
+                                   namespace=body.namespace)
     detail = dict(cap.detail)
     ratios = {r: float(detail[r]) for r in RESOURCES if r in detail}
     reserved = detail.get("reserved")
@@ -649,6 +636,11 @@ def _namespace_known(c: AppContext, st: ClusterState, ns: str, stored: bool = Fa
     return obj if managed else None
 
 
+def _quota_of(st: ClusterState, ns: str) -> QuotaNow:
+    cache = st.cache                    # once: the registry clears it when the cluster drops (#402)
+    return quota_now(cache).get(ns, NO_QUOTA) if cache is not None else NO_QUOTA
+
+
 def _shadow(c: AppContext, who: Identity, st: ClusterState, first: date | None) -> tuple[date | None, bool]:
     """The end of the cluster's shadow period while it lasts, and whether this caller must not see its verdicts (docs/03:
     "verdicts and recommendations run for 30 days before teams see them, and platform leads review the top 20")."""
@@ -669,17 +661,15 @@ def namespace_usage(cluster_id: ClusterId, ns: NamespaceName,
     in 5-minute steps, the live pods' requests and limits, and the quota from the API's watch. Read from the cluster's Thanos
     Querier at one instant, partial_response=false and deduplication on, with a 10-second timeout, and cached 10 minutes
     (docs/02). Missing is never zero: `state` is `insufficient-data` with no usage source or under 80% of the window's steps,
-    and `unavailable` when Thanos did not answer. The usage figures are then null. If cmapi cannot read the namespace's
-    quota, `state` is `insufficient-data`, `reason` names the field and both usage and quota figures are null.
+    and `unavailable` when Thanos did not answer; the usage figures are then null. A quota that cmapi cannot read is named in
+    `problems`, and the usage figures stand.
 
     Needs capacity:read in the cluster's environment; another cluster answers 404 `cluster-not-found`, and a namespace that
     the cluster's watch does not hold as managed 404 `object-not-found`."""
     st = _scoped_cluster(c, who, cluster_id)
     _namespace_known(c, st, ns)
     u = c.usage.window(cluster_id, ns, window)
-    current = _current_quota(st, ns)
-    if current.error:
-        u = replace(u, state="insufficient-data", reason=current.error)
+    quota = _quota_of(st, ns)
     figures = {}
     for r in RESOURCES:
         f = u.cpu if r == "cpu" else u.memory
@@ -687,9 +677,10 @@ def namespace_usage(cluster_id: ClusterId, ns: NamespaceName,
         figures[r] = {"now": _amount(r, f.now) if ok else None, "mean": _amount(r, f.mean) if ok else None,
                       "p95": _amount(r, f.p95) if ok else None, "peak": _amount(r, f.peak) if ok else None,
                       "requested": _amount(r, f.requested) if ok else None, "limits": _amount(r, f.limits) if ok else None,
-                      "quota": _amount(r, current.quotas.get(r)), "quotaUsed": _amount(r, current.requests.get(r))}
+                      "quota": _amount(r, quota.quotas.get(r)), "quotaUsed": _amount(r, quota.requests.get(r))}
     return {"clusterId": cluster_id, "namespace": ns, "environment": st.environment, "window": window, "state": u.state,
-            "reason": u.reason, "coverage": u.coverage, "evaluatedAt": u.evaluated_at, **figures}
+            "reason": u.reason, "coverage": u.coverage, "evaluatedAt": u.evaluated_at, **figures,
+            "problems": [{"code": "quantity-unreadable", "detail": why} for why in quota.unread.values()]}
 
 
 def _verdict_views(verdicts: list[Verdict]) -> list[dict[str, Any]]:
@@ -721,9 +712,8 @@ def namespace_analysis(cluster_id: ClusterId, ns: NamespaceName,
     """docs/03: "Verdicts with evidence, the latest recommendation, the top workloads; ?live=true re-reads the namespace from
     Thanos". Each verdict carries the numbers and the threshold that produced it. The recommendation is the open one, else
     the newest of any state. The workloads holding the most slack, and five of docs/03's verdicts, are not measured by this
-    build: `notMeasured` names them. When cmapi cannot read the namespace's quota, the live and daily verdicts are
-    `insufficient-data` with the unreadable field in their reason. The sweep makes no recommendation and the live read
-    omits any earlier recommendation.
+    build: `notMeasured` names them. A resource whose quota cmapi cannot read is `insufficient-data`, its reason names the
+    quantity, and the namespace gets no new recommendation.
 
     **Shadow period.** For analysis.yaml `shadowDays` (30) after a cluster's first sweep, its verdicts and recommendations
     reach platform leads only (`reports:read` in its environment): anyone else gets `state: shadow` with `shadowUntil`, no
@@ -754,11 +744,11 @@ def namespace_analysis(cluster_id: ClusterId, ns: NamespaceName,
     if hidden:
         return {**base, "state": "shadow", "reason": shadow_reason(until)}
     if live:
-        current = _current_quota(st, ns)
-        env = st.environment or ""
-        verdicts = current.verdicts(env, c.analysis.of(env), c.usage.namespace(cluster_id, ns))
+        quota = _quota_of(st, ns)
+        verdicts = judge(st.environment or "", c.analysis.of(st.environment or ""), c.usage.namespace(cluster_id, ns),
+                         quota.requests, quota.quotas, quota.unread)
         return {**base, "state": "live", "headline": _headline_view(verdicts), "verdicts": _verdict_views(verdicts),
-                "recommendation": None if current.error else reco_view}
+                "recommendation": reco_view}
     if not stored:
         return {**base, "state": "not-swept", "reason": "No usage sweep has judged this namespace yet; the sweep runs once a "
                                                          "day, off-peak in the cluster's region."}
