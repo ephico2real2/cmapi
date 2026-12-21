@@ -7,8 +7,9 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { AxeBuilder } from "@axe-core/playwright";
 import { chromium, errors as playwrightErrors } from "playwright";
-import { animationsEnded, axeAtRest, running } from "../axe-at-rest.mjs";
+import { animationsEnded, axeAtRest, readAtRest, running } from "../axe-at-rest.mjs";
 import { checkComboBoxLifecycle } from "../combobox.mjs";
 import { withoutProposed } from "../proposed.mjs";
 import { capacityFleet, capacityGroups, COMPANY_KEYS, expirationsFrom, KEYS_479, heldPageRows, namespaceRecord, namespacesOfMockup, policyCluster, policyFleet, policyFleetWith, policyRowsFrom, quotaCsv, quotaQueryOf, quotasFrom, quotaSuggest,
@@ -5734,33 +5735,62 @@ try {
       await context.close();
   });
 
-  // #1059: main's CI failed on a tooltip that axe read while it faded. The fade is made 4 s long here, so the scan starts inside it.
-  await check("1059 axe reads a tooltip at rest: one that fades in is no finding, and one with poor contrast still is", async () => {
+  // #1059: main's CI failed on a tooltip that axe read while it faded. Plain axe reads a fade held at 10% as a finding; axeAtRest
+  // reads the same tooltip at rest, keeps the pointer and the focus as they were, and still reports a tooltip with poor contrast.
+  await check("1059 axe measures the hovered and the focused tooltip at rest", async () => {
     const { context, page } = await quotaFresh({ width: 390 });
-    await saOpen(page);
-    await page.evaluate(() => document.documentElement.classList.add("pf-v6-theme-dark"));
-    await page.addStyleTag({ content: ".pf-v6-c-tooltip { transition: opacity 4s linear !important; }" });
-    const label = saCard(page).getByText("system:image-builder · ClusterRole", { exact: true });
-    const contrast = (found) => found.filter((v) => v.id === "color-contrast").flatMap((v) => v.nodes.map((n) => n.html)).filter((html) => html.includes("pf-v6-c-tooltip__content"));
-    /** Opens the label's tooltip and returns while it is still fading in. */
-    const fadeIn = async () => {
-      await label.hover();
-      await page.waitForFunction(() => {
-        const tooltip = document.querySelector(".pf-v6-c-tooltip");
-        const opacity = tooltip ? Number(getComputedStyle(tooltip).opacity) : 0;
-        return opacity > 0 && opacity < 1; // at 0 axe skips the tooltip, so the fade must have begun
+    try {
+      await saOpen(page);
+      await page.evaluate(() => document.documentElement.classList.add("pf-v6-theme-dark"));
+      await settle(page);
+      const text = "system:image-builder · ClusterRole";
+      const trigger = saCard(page).locator(".pf-v6-c-label__content").filter({ hasText: new RegExp(`^${text}$`) });
+      const tip = page.locator(".pf-v6-c-tooltip").filter({ hasText: new RegExp(`^${text}$`) });
+      const hits = (results) => results.filter((v) => v.id === "color-contrast").flatMap((v) => v.nodes).filter((n) => n.html.includes("pf-v6-c-tooltip__content") && n.html.includes(text));
+      const opacity = () => tip.evaluate((t) => Number(getComputedStyle(t).opacity));
+
+      await trigger.hover();
+      await page.waitForFunction((value) => [...document.querySelectorAll(".pf-v6-c-tooltip")].some((t) => t.textContent === value && t.style.opacity === "1"), text);
+      await animationsEnded(page);
+      // A real opacity transition, held at 10%: the plain scan cannot miss it.
+      await tip.evaluate((t) => {
+        t.style.transition = "none";
+        t.style.opacity = "0";
+        void getComputedStyle(t).opacity;
+        t.style.transition = "opacity 4s linear";
+        t.style.opacity = "1";
+        const fade = t.getAnimations().find((a) => a.transitionProperty === "opacity");
+        if (!fade) throw new Error("the tooltip has no opacity transition");
+        fade.pause();
+        fade.currentTime = 400;
       });
-    };
-    await fadeIn();
-    const shown = await axeAtRest(page, { keepHover: true });
-    assert.deepEqual(contrast(shown.violations), [], "the tooltip at rest has enough contrast");
-    assert.equal(contrast(shown.passes).length, 1, "axe measured the tooltip");
-    await axeAtRest(page);
-    assert.equal(await page.locator(".pf-v6-c-tooltip").count(), 0, "with the pointer away, no tooltip is in the scan");
-    await page.addStyleTag({ content: ".pf-v6-c-tooltip__content { color: rgb(150, 150, 150) !important; }" });
-    await fadeIn();
-    assert.equal(contrast((await axeAtRest(page, { keepHover: true })).violations).length, 1, "poor contrast at rest is still a finding");
-    await context.close();
+      assert.ok(Math.abs(await opacity() - 0.1) < 0.001, "the fade is held at 10%");
+      const plain = await new AxeBuilder({ page }).analyze();
+      assert.equal(hits(plain.violations).length, 1, "plain axe reads the held fade");
+
+      const shown = await axeAtRest(page);
+      assert.equal(hits(shown.violations).length, 0, "the tooltip at rest has enough contrast");
+      assert.equal(hits(shown.passes).length, 1, "axe measured the tooltip");
+      assert.ok(await trigger.evaluate((el) => el.matches(":hover")), "the scan kept the hover");
+      assert.equal(await opacity(), 1);
+
+      // A tooltip that opens during the read has no transition either, and the style goes when the read ends.
+      await page.mouse.move(0, 0);
+      await tip.waitFor({ state: "detached" });
+      await readAtRest(page, async () => {
+        await trigger.focus();
+        await tip.waitFor({ state: "attached" });
+        assert.equal(await tip.evaluate((t) => getComputedStyle(t).transitionProperty), "none", "no transition during the read");
+      });
+      assert.equal(await tip.evaluate((t) => getComputedStyle(t).transitionProperty), "opacity", "the transition is back after the read");
+
+      await page.addStyleTag({ content: ".pf-v6-c-tooltip__content { color: rgb(150, 150, 150) !important; }" });
+      const bad = await axeAtRest(page);
+      assert.equal(hits(bad.violations).length, 1, "poor contrast under keyboard focus is a finding");
+      assert.ok(await trigger.evaluate((el) => el === document.activeElement), "the scan kept the keyboard focus");
+    } finally {
+      await context.close();
+    }
   });
 
   // One check for each view, as the Quotas views (#508): the card's states at 390, 820 and 1440 px in each theme, with axe.
@@ -8567,7 +8597,7 @@ try {
     assert.equal(fit.text, `Adopt ${LONG}`, "the whole text is in the page, cut only by CSS");
     await button.hover();
     await page.getByRole("tooltip").getByText(`Adopt ${LONG}`, { exact: true }).waitFor();
-    const scan = await axeAtRest(page, { keepHover: true });
+    const scan = await axeAtRest(page);
     assert.deepEqual(scan.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`), [], "axe at 390");
     await button.click();
     await page.getByLabel("Justification (required)").fill("Bring cmapi-adopt-demo under cmapi");
