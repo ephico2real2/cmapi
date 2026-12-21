@@ -34,7 +34,7 @@ clusters:
     gitopsPath: clusters/KIND
     labels: {region: us-central}
     writes: true
-    simulatedCapacity: {cpu: 64, memory: 256Gi}
+    simulatedCapacity: {cpu: 4096, memory: 8192Gi}
   SEED: {environment: dev, gitopsPath: clusters/SEED, writes: false}
 delivery:
   mode: apply

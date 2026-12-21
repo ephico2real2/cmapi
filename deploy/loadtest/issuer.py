@@ -22,6 +22,7 @@ def mint(directory):
     (directory / "jwks.json").write_text(json.dumps({"keys": [public]}))
     now = int(time.time())
     users = {f"viewer-{i}": "viewer" for i in range(20)}
+    users.update({f"requester-{i}": "requester" for i in range(20)})
     users.update(requester="requester", approver="approver", operator="operator", admin="admin")
     directory = directory / "users"
     directory.mkdir(mode=0o700)

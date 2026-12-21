@@ -2,12 +2,9 @@
 set -euo pipefail
 # shellcheck source=SCRIPTDIR/state.sh
 source "$(dirname "$0")/state.sh"
+python3 "$HERE/memory_budget.py"
+[[ ${1:-} != --preflight ]] || exit 0
 owned
-# Podman's configured memory is exact; Linux's node capacity excludes kernel reserves.
-podman machine inspect --format '{{json .Resources}}' | python3 -c 'import json,sys
-r=json.load(sys.stdin)
-print("Podman machine:",r["CPUs"],"CPUs,",r["Memory"],"MiB")
-if (r["CPUs"],r["Memory"]) != (4,5120): sys.exit("expected the design machine: 4 CPUs and 5120 MiB")'
 k describe node "$node" | sed -n '/Allocated resources:/,/Events:/p'
 podman stats --no-stream --format '{{.Name}} {{.CPU}} {{.MemUsage}}' "$node"
 k -n cmapi exec -i deploy/cmapi-worker -- python3 - <"$HERE/snapshots.py"

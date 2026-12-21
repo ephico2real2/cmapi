@@ -237,6 +237,9 @@ def limited(test_config, fresh_db, keys, monkeypatch):
 def test_past_the_limit_the_next_request_is_503_overloaded_with_retry_after_and_under_it_a_normal_answer(limited):
     client, headers, inside, release = limited
     refusals = REGISTRY.get_sample_value("cmapi_overloaded_total") or 0
+    # The load test reads the refusals of a burst under these labels (deploy/loadtest/run.py, route_counts, #1190).
+    unmatched = {"method": "GET", "route": "unmatched", "status": "503"}
+    counted = REGISTRY.get_sample_value("cmapi_http_requests_total", unmatched) or 0
     with ThreadPoolExecutor(2) as pool:
         waiting = [pool.submit(client.get, SUGGEST, params={"q": "pay"}, headers=headers) for _ in range(2)]
         assert inside.acquire(timeout=30) and inside.acquire(timeout=30), "the two requests did not reach their handler"
@@ -249,6 +252,7 @@ def test_past_the_limit_the_next_request_is_503_overloaded_with_retry_after_and_
         # A refusal takes no token and no handler: a call with no token is refused for load too, before the sign-in.
         assert client.get(QUOTAS).status_code == 503
         assert REGISTRY.get_sample_value("cmapi_overloaded_total") == refusals + 2
+        assert REGISTRY.get_sample_value("cmapi_http_requests_total", unmatched) == counted + 2
         # The kubelet's probe and the pages outside /api/ are not counted and not refused.
         assert client.get("/readyz").status_code == 200
         assert client.get("/problems/overloaded").status_code == 200

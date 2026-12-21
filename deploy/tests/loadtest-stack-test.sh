@@ -7,8 +7,8 @@ W=$(mktemp -d)
 export W LOADTEST_STATE=$W/run CMAPI_RECEIPTS=$W/receipts CNPG_MANIFEST=$W/operator
 cleanup() {
   # The fixture owns these exact files. Leave any unexpected entry for diagnosis.
-  rm -f "$W"/{args,out,operator,marker,context,uid,cluster,node,ca,deleted,helm,label,mount,services,repo-created,bot-secret} "$W"/bin/{kubectl,kind,podman,helm,shasum,su,gitea}
-  rm -f "$W/run"/{creation.nonce,kubeconfig,node.id,cluster.uid,kubeconfig.sha256,retired-node.id,images.tsv}
+  rm -f "$W"/{args,out,operator,marker,context,uid,cluster,node,ca,deleted,helm,label,mount,services,repo-created,bot-secret,volumes} "$W"/bin/{kubectl,kind,podman,helm,shasum,su,gitea}
+  rm -f "$W/run"/{creation.nonce,kubeconfig,node.id,cluster.uid,kubeconfig.sha256,retired-node.id,node-volume.name,images.tsv}
   [[ ! -d $W/run ]] || rmdir "$W/run"
   rmdir "$W/bin" "$W"
 }
@@ -20,6 +20,10 @@ export PATH="$W/bin:$PATH"
 digest=$(printf '%064d' 0)
 portal_digest=$(printf '%064d' 1)
 id=$(printf '%064d' 7)
+export NODE_VOLUME
+NODE_VOLUME=$(printf '%064d' 5)
+other_volume=$(printf '%064d' 6)
+printf '%s\n' "$NODE_VOLUME" "$other_volume" >"$W/volumes"
 printf '%s\n' "$id" >"$W/node"
 echo uid-original >"$W/uid"
 echo kind-cmapi-load >"$W/context"
@@ -35,7 +39,7 @@ case "$1" in
     config=$(cat)
     sed -n 's/.*containerPath: //p' <<<"$config" >"$W/mount"
     sed -n 's/.*load-run: "\([^"]*\)".*/\1/p' <<<"$config" >"$W/label"
-    [[ ${FAIL_CREATE:-0} == 0 ]] || exit 1
+    [[ ${FAIL_CREATE:-0} == 0 ]] || exit 17
     touch "$W/run/kubeconfig";;
   load) echo "loaded $(cat "$3")" >>"$W/args";;
   *) exit 13 ;;
@@ -132,10 +136,22 @@ cat >"$W/bin/podman" <<'STUB'
 set -euo pipefail
 echo "podman $*" >>"$W/args"
 case "$1" in
- exec) cat "$W/ca";;
+ machine) echo '{"CPUs":4,"Memory":8192}';;
+ exec)
+   if [[ ${FAIL_CREATE:-0} == 0 ]]; then cat "$W/ca"; exit; fi
+   case "${*:3}" in
+     "crictl ps -a --name "*)
+       printf '%s\n' aabb ccdd;;
+     "cat /etc/kubernetes/manifests/"*.yaml)
+       printf '%s\n' 'kind: Pod' 'spec:' '  containers:' '  - env:' '    - name: API_TOKEN' '      value: fixture-token-marker' '    - name: PEM' '      value: |' '        -----BEGIN PRIVATE KEY-----' '        fixture-pki-marker' '        -----END PRIVATE KEY-----';;
+     "journalctl -u containerd"*) echo partial-journal; exit 23;;
+     *) echo "${*:3}";;
+   esac;;
  ps) cat "$W/node";;
  inspect)
-   if [[ $5 == *Mounts* && $6 == "$(cat "$W/node")" ]]; then cat "$W/mount"
+   if [[ $5 == *'.Id'*Mounts* ]]; then echo "$(cat "$W/node") $(cat "$W/mount")"
+   elif [[ $5 == *'eq .Type "volume"'*'eq .Destination "/var"'* && $6 == "$(cat "$W/node")" ]]; then echo "$NODE_VOLUME"
+   elif [[ $5 == *Mounts* && $6 == "$(cat "$W/node")" ]]; then cat "$W/mount"
    else cat "$W/node"; fi;;
  image)
    case "$2" in
@@ -150,6 +166,14 @@ case "$1" in
  pull|tag) ;;
  save) [[ $# == 4 && $2 == -o ]]; printf '%s\n' "$4" >"$3";;
  rm) echo "$*" >"$W/deleted";;
+ volume)
+   if [[ "${*:2}" == "ls --format {{.Name}}" ]]; then cat "$W/volumes"; exit; fi
+   # As Podman does, refuse a volume whose container is still there, or that another container uses (VOLUME_BUSY). Take
+   # one exact name and no flag.
+   [[ $# == 3 && $2 == rm && -e $W/deleted && ${VOLUME_BUSY:-0} == 0 ]]
+   grep -Fxq -- "$3" "$W/volumes"
+   left=$(grep -Fxv -- "$3" "$W/volumes" || true)
+   echo "$left" >"$W/volumes";;
  *) exit 12;;
 esac
 STUB
@@ -160,6 +184,10 @@ for key in HELM_KUBEAPISERVER HELM_KUBETOKEN HELM_KUBECAFILE HELM_KUBEINSECURE_S
   HELM_KUBETLS_SERVER_NAME HELM_KUBEASUSER HELM_KUBEASGROUPS HELM_KUBECONTEXT; do
   ! printenv "$key" >/dev/null || exit 18
 done
+if [[ $1 == template ]]; then
+  if [[ -n $LOADTEST_REAL_HELM ]]; then exec "$LOADTEST_REAL_HELM" "$@"; fi
+  exit 0
+fi
 echo "helm $*" >>"$W/args"
 if [[ -n $LOADTEST_REAL_HELM ]]; then
   chart=$3
@@ -202,16 +230,53 @@ echo cmapi-load >"$W/cluster"
 refused "$here/up.sh"
 [[ ! -d $LOADTEST_STATE ]]
 rm "$W/cluster"
-refused env FAIL_CREATE=1 "$here/up.sh"
+create_rc=0
+FAIL_CREATE=1 "$here/up.sh" >"$W/out" 2>&1 || create_rc=$?
+[[ $create_rc == 17 ]]
 [[ -f $W/run/creation.nonce && ! -e $W/run/node.id && ! -e $W/run/kubeconfig ]]
+evidence=$W/run/kind-failure
+for file in crictl-ps.log kubelet.log containerd.log loadavg free df kernel.log \
+  {kube-apiserver,etcd}-{aabb,ccdd}.log manifests/{kube-apiserver,etcd,kube-controller-manager,kube-scheduler}.yaml; do
+  [[ -s $evidence/$file ]] || { echo "missing evidence: $file" >&2; exit 1; }
+done
+grep -Fxq 'crictl logs ccdd' "$evidence/etcd-ccdd.log"
+grep -q 'containerd.log.*23' "$evidence/errors.log"
+grep -q 'kind: Pod' "$evidence/manifests/kube-apiserver.yaml"
+if grep -rE 'fixture-(pki|token)-marker' "$W/run"; then exit 1; fi
+grep -Eq '^kind create .* --retain( |$)' "$W/args"
+grep -Eq '^podman machine ssh sudo journalctl -k --since @[0-9]+' "$W/args"
+[[ $(cat "$W/run/retired-node.id") == "$id" && $(cat "$W/deleted") == "rm --force --volumes $id" ]]
+# down.sh deletes the volume that the node mounts at /var, and no other (#1148).
+[[ $(cat "$W/volumes") == "$other_volume" && $(cat "$W/run/node-volume.name") == "$NODE_VOLUME" ]]
+# Nothing is left, so a second down.sh does nothing. Then the fixture gets its volume back for the next case.
+"$here/down.sh"
+[[ $(cat "$W/volumes") == "$other_volume" ]]
+echo "$NODE_VOLUME" >>"$W/volumes"
+# Model an interrupted up, before retirement, for the ownership mismatch check.
+rm "$W/deleted" "$W/run/retired-node.id"
+rm -r "$evidence"
 mount=$(cat "$W/mount")
 echo /run/different >"$W/mount"
 refused "$here/down.sh"
 [[ ! -e $W/deleted ]]
 echo "$mount" >"$W/mount"
+# A name that is not a whole generated one could match another volume: nothing is deleted.
+for name in '' 0005; do
+  refused env NODE_VOLUME="$name" "$here/down.sh"
+  [[ ! -e $W/deleted && $(wc -l <"$W/volumes") -eq 2 ]]
+done
+# Another container uses the volume when the node goes: down.sh fails, and fails again on each retry until Podman lets the
+# volume go. The retry used to report success and leave the volume (review of #1128, finding 6).
+refused env VOLUME_BUSY=1 "$here/down.sh"
+[[ $(cat "$W/run/retired-node.id") == "$id" && $(cat "$W/deleted") == "rm --force --volumes $id" ]]
+refused env VOLUME_BUSY=1 "$here/down.sh"
+grep -Fq "its volume is not" "$W/out"
+grep -Fxq "$NODE_VOLUME" "$W/volumes"
 "$here/down.sh"
 [[ $(cat "$W/deleted") == "rm --force --volumes $id" ]]
-rm "$W/deleted" "$W/run/creation.nonce" "$W/run/retired-node.id"
+[[ $(cat "$W/volumes") == "$other_volume" ]]
+echo "$NODE_VOLUME" >>"$W/volumes"
+rm "$W/deleted" "$W/run/creation.nonce" "$W/run/retired-node.id" "$W/run/node-volume.name"
 rmdir "$W/run"
 refused env WRONG_IMAGE=1 "$here/up.sh"
 grep -Fxq "ERROR: RepoDigests lacks $CMAPI_IMAGE" "$W/out"
@@ -266,8 +331,9 @@ echo changed >>"$W/run/kubeconfig"
 refused env LOADTEST_KUBECONFIG="$W/run/kubeconfig" "$here/kubectl.sh" create namespace changed-config
 ! grep -F 'create namespace changed-config' "$W/args" >/dev/null || exit 1
 refused "$here/down.sh"
-[[ ! -e $W/deleted ]]
+[[ ! -e $W/deleted && $(wc -l <"$W/volumes") -eq 2 ]]
 : >"$W/run/kubeconfig"
 "$here/down.sh"
 [[ $(cat "$W/deleted") == "rm --force --volumes $id" ]]
-echo "PASS: digests, existing cluster, context guards, secret arguments and receipts"
+[[ $(cat "$W/volumes") == "$other_volume" ]]
+echo "PASS: digests, existing cluster, context guards, secret arguments, receipts and the node's volume"

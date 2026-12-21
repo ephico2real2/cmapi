@@ -41,7 +41,7 @@ from cmapi.core.errors import Problem
 from cmapi.core.lifecycle import Event, transition
 from cmapi.core.registry import ClusterPolicy, ClusterState
 from cmapi.core.render.manifests import diff_files, folder, plan_hash
-from plan import APPROVALS, FALLBACK_GUARD, Plan, Request
+from plan import APPROVALS, FALLBACK_GUARD, Plan, Request, run_plan
 
 SEEDER = "cmapi-seed"                       # who a seeded event names, but for a decision, which names its approver
 NOTE = "seeded by the load test (#92)"
@@ -213,8 +213,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--people-template", required=True, help="a request that people approved, made through the API")
     parser.add_argument("--interval-seconds", type=int, default=SNAPSHOT_INTERVAL_DEFAULT,
                         help="capacity.yaml snapshotInterval, in seconds")
+    parser.add_argument("--run-plan", action="store_true")
     args = parser.parse_args(argv)
-    plan, anchor = Plan(), datetime.now(timezone.utc)
+    plan, anchor = (run_plan() if args.run_plan else Plan()), datetime.now(timezone.utc)
     templates = {"auto": args.auto_template, "people": args.people_template}
     written: dict[str, int] = {}
     seconds: dict[str, float] = {}

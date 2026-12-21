@@ -1,0 +1,11 @@
+--- kpi.py
++++ kpi.py
+@@ -108,7 +108,7 @@
+             meta = obj["metadata"]
+             if (meta.get("labels") or {}).get("cmapi.net/managed") == "true":
+                 counts["managed"] += 1
+-            elif reserved(meta["name"], reserved_patterns) is not None:
++            elif False:  # mutant: count reserved names as unmanaged
+                 counts["excluded"] += 1
+             else:
+                 counts["unmanaged"] += 1
