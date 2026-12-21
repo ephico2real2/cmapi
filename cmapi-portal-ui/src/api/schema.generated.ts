@@ -2374,8 +2374,9 @@ export interface paths {
          * Get the quota efficiency of each namespace
          * @description docs/17's quota efficiency, namespace by namespace, from each cluster's latest daily usage sweep (#310): the 14-day usage
          *     peak of CPU and of memory divided by the quota's hard value, and the higher of the two. A namespace with no quota or no
-         *     usage figure is listed with a null efficiency, never 0. The median is over every measured namespace of the caller's
-         *     environments where it holds `reports:read`, as the KPI is.
+         *     usage figure is listed with a null efficiency, never 0. So is one whose CPU or memory quota cmapi cannot read, even when
+         *     the other resource has a ratio: the unread one may be the higher. The median is over every measured namespace of the
+         *     caller's environments where it holds `reports:read`, as the KPI is.
          *
          *     **Requires** `reports:read`.
          */
@@ -8029,7 +8030,7 @@ export interface components {
             day: string;
             /**
              * Efficiency
-             * @description The higher of the CPU and memory ratios: how much of its quota the namespace uses at its peak. Null when neither is measured
+             * @description The higher of the CPU and memory ratios: how much of its quota the namespace uses at its peak. Null when neither is measured, and when cmapi cannot read the CPU or the memory quota, which may be the higher one: the namespace's row of GET /api/v1/quotas names the quantity
              * @example 0.31
              */
             efficiency: number | null;
@@ -10321,7 +10322,7 @@ export interface components {
             median: number | null;
             /**
              * Notmeasured
-             * @description Namespaces of the sweeps with no efficiency: no quota, or no usage figure
+             * @description Namespaces of the sweeps with no efficiency: no quota, no usage figure, or a CPU or memory quota that cmapi cannot read
              * @example 3
              */
             notMeasured: number;
@@ -10597,7 +10598,7 @@ export interface components {
         QuotaRowProblem: {
             /**
              * Code
-             * @description `quantity-unreadable`: cmapi cannot read a quantity of requests.cpu, requests.memory, pods, cpu or memory of the ResourceQuota that `detail` names, or its used over hard is out of range, so `used` leaves that key out. When cmapi reads no hard value of CPU or memory of an unscoped quota, `detail` names the resources that capacity counts at the namespace's live requests (`status.used`), and those it cannot count yet. `tier-unknown`, `tier-not-offered` or `environment-not-served`: the catalog cannot resolve the namespace's live tier label in this cluster's environment. A change of the namespace checks the tier that Git holds
+             * @description `quantity-unreadable`: cmapi cannot read a quantity of requests.cpu, requests.memory, pods, cpu or memory of the ResourceQuota that `detail` names: it does not parse, or is above 2^63-1. `used` leaves that key out. When cmapi reads no hard value of CPU or memory of an unscoped quota, `detail` names the resources that capacity counts at the namespace's live requests (`status.used`), and those it cannot count yet. `tier-unknown`, `tier-not-offered` or `environment-not-served`: the catalog cannot resolve the namespace's live tier label in this cluster's environment. A change of the namespace checks the tier that Git holds
              * @example tier-unknown
              */
             code: string;
@@ -11290,7 +11291,7 @@ export interface components {
             peak: number | null;
             /**
              * Quota
-             * @description The quota's hard value in the same unit. Null for no quota
+             * @description The quota's hard value in the same unit. Null for no quota, and for one that cmapi cannot read
              * @example 16
              */
             quota: number | null;

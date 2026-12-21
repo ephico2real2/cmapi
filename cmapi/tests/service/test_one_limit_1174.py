@@ -73,6 +73,14 @@ def test_a_use_above_the_limit_is_no_use(used):
     assert (totals.committed["cpu"], totals.quota_used("cpu"), totals.used_missing["cpu"], totals.uncounted) == (4, None, 1, 0)
 
 
+@pytest.mark.parametrize("key", ["requests.cpu", "requests.memory", "pods"])
+def test_a_use_above_the_limit_is_named_on_the_list(key):
+    """As a use that does not parse is (#1159): the key is left out of `used` and named. It was named before too, as a ratio
+    past a float; the test holds the line that names it now."""
+    facts = quota_facts(quota("a", {key: "10"}, used={key: "1e400"}))
+    assert facts.list_unread == (key,) and facts.list_usage == 0.0
+
+
 @pytest.mark.parametrize("value", ["9223372036854775808", "1e19", "1e400", "9" * 30 + "e999970"])
 def test_a_pods_value_above_the_limit_is_named_on_the_list(value):
     facts = quota_facts(quota("a", {"pods": value, "requests.cpu": "4"}, used={"pods": "5", "requests.cpu": "1"}))

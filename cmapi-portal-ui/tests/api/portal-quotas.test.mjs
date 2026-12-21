@@ -220,7 +220,7 @@ try {
     assert.ok(cpu.slice(1, 5).every((x) => x !== "—"), "what Thanos measured stays");
     assert.deepEqual(memory.slice(5), ["6", "16"]);
     assert.ok((await c.innerText()).includes(`${REASON} ${why}`), "after the headline's reason");
-    if (shots) await page.screenshot({ path: join(shots, "quota-unread-1440-light.png"), fullPage: true });
+    if (shots) await c.screenshot({ path: join(shots, "quota-unread-card-1440-light.png") });       // the card: the page scrolls inside
     assert.deepEqual(errors, []);
     api.state.round.cpuUnread.clear();
     await context.close();
