@@ -273,14 +273,18 @@ def test_ramp_names_the_first_step_with_errors_or_with_a_route_that_got_no_respo
     assert "At 0.25 shares there was no response at all from: quotas, requests, expirations, namespaces, suggest." in md
 
 
-@pytest.mark.parametrize("restarts,changed", [(0, False), (1, True)])
+@pytest.mark.parametrize("restarts,changed", [((0, 0), []), ((1, 0), ["api-a"]), ((0, 1), ["prometheus"])])
 def test_ramp_records_a_pod_that_restarted_in_it(tmp_path, monkeypatch, restarts, changed):
-    """Review of #1128 (reviewer 2): the ramp overloads the pod on purpose, and nothing recorded a restart in it."""
+    """Review of #1128 (reviewer 2): the ramp overloads the pod on purpose, and nothing recorded a restart in it. The report
+    names the pods, so that a restart of Prometheus is not read as one of the API pod."""
     import gzip
 
     import run
 
-    states = iter([{("cmapi", "api-a"): ["uid", 0]}, {("cmapi", "api-a"): ["uid", restarts]}])
+    def state(api, prometheus):
+        return {("cmapi", "api-a"): ["uid", api], ("openshift-user-workload-monitoring", "prometheus"): ["uid2", prometheus]}
+
+    states = iter([state(0, 0), state(*restarts)])
     monkeypatch.setattr(run, "pod_states", lambda: next(states))
 
     def load(script, path, duration):
@@ -292,11 +296,12 @@ def test_ramp_records_a_pod_that_restarted_in_it(tmp_path, monkeypatch, restarts
     monkeypatch.setattr(run, "ramp_evidence", lambda since: {"since": since})
     report = new_report("budget", None)
     run.ramp(None, tmp_path, report)
-    assert report["ramp"]["podsChanged"] is changed and report["ramp"]["steps"][0]["statuses"] == {"200": 1}
+    assert report["ramp"]["podsChanged"] == changed and report["ramp"]["steps"][0]["statuses"] == {"200": 1}
     assert report["ramp"]["evidence"] == {"since": report["ramp"]["since"]}
     report["ramp"]["evidence"] = dict(podWarnings=[], portalErrors=dict(count=0, first=None, last=None, kinds={}))
     write_report(tmp_path, report)
-    assert ("A pod restarted or was replaced during the ramp" in (tmp_path / "report.md").read_text()) == changed
+    md = (tmp_path / "report.md").read_text()
+    assert ("These pods restarted, were replaced or stopped during the ramp: " + ", ".join(changed) + "." in md) == bool(changed)
 
 
 def test_report_shows_what_proves_one_pods_share(tmp_path):
@@ -727,8 +732,13 @@ def test_ramp_records_what_explains_an_answer_the_api_did_not_give(tmp_path, mon
     ]}
     refused = ('2026/12/20 05:48:1%d [error] 30#30: *%d no live upstreams while connecting to upstream, client: 10.244.0.9, '
                'server: portal, request: "GET /api/v1/quotas?limit=50 HTTP/1.1", upstream: "http://cmapi_api/api/v1/quotas"')
-    logs = "\n".join(['{"status":502,"request":"GET /api/v1/quotas [error] in a request line is not an error line"}',
-                      "2026/12/20 05:36:00 [notice] 1#1: start worker processes", refused % (2, 7), refused % (8, 9)])
+    buffered = ("2026/12/20 05:40:0%d [warn] 30#30: *%d an upstream response is buffered to a temporary file "
+                "/tmp/proxy_temp/%d/00/000000000%d while reading upstream, client: 10.244.0.9, server: portal")
+    lines = ['{"status":502,"request":"GET /api/v1/quotas [error] in a request line is not an error line"}',
+             "2026/12/20 05:36:00 [notice] 1#1: start worker processes", buffered % (1, 3, 1, 1), buffered % (2, 4, 2, 2),
+             refused % (2, 7), refused % (8, 9)]
+    # kubectl logs --timestamps puts the kubelet's time of each line before it.
+    logs = "\n".join(f"2026-12-20T05:35:{32 + n:02d}.000000001Z {line}" for n, line in enumerate(lines))
     calls = []
 
     def cm(*args):
@@ -737,16 +747,20 @@ def test_ramp_records_what_explains_an_answer_the_api_did_not_give(tmp_path, mon
 
     monkeypatch.setattr(run, "cm", cm)
     evidence = run.ramp_evidence("2026-12-20T05:35:31Z")
-    assert calls[1] == ("logs", "-l", "app.kubernetes.io/component=portal", "--since-time=2026-12-20T05:35:31Z", "--tail=-1")
+    assert calls[1] == ("logs", "-l", "app.kubernetes.io/component=portal", "--since-time=2026-12-20T05:35:31Z", "--tail=-1",
+                        "--timestamps")
     assert [(w["pod"], w["count"], w["lastTimestamp"]) for w in evidence["podWarnings"]] == [
         ("cmapi-api-a", 3, "2026-12-20T05:48:10Z"), ("cmapi-api-a", 1, "2026-12-20T05:16:58Z")]
-    assert evidence["portalErrors"] == dict(count=2, first="2026/12/20 05:48:12", last="2026/12/20 05:48:18",
-                                            kinds={"no live upstreams while connecting to upstream": 2})
+    assert evidence["portalErrors"] == dict(
+        readFrom="2026-12-20T05:35:32.000000001Z", count=4, first="2026/12/20 05:40:01", last="2026/12/20 05:48:18",
+        kinds={"an upstream response is buffered to a temporary file while reading upstream": 2,
+               "no live upstreams while connecting to upstream": 2})
     report = new_report("budget", None)
     report["ramp"] = dict(ramp_summary([ramp_point(0, "quotas", 100)]), since="2026-12-20T05:35:31Z", evidence=evidence)
     write_report(tmp_path, report)
     md = (tmp_path / "report.md").read_text()
-    assert "logged 2 lines at warn or above during the ramp" in md and "no live upstreams" in md
+    assert "logged 4 lines at warn or above during the ramp" in md and "no live upstreams" in md
+    assert "read from 2026-12-20T05:35:32.000000001Z, and the ramp began at 2026-12-20T05:35:31Z" in md
     assert "cmapi-api-a: Unhealthy, 3 times" in md and "Startup probe failed" not in md
 
     # The evidence is read before the cluster goes. A failure to read it is recorded and stops nothing.
@@ -760,8 +774,10 @@ def test_ramp_records_what_explains_an_answer_the_api_did_not_give(tmp_path, mon
     assert "could not be read: RuntimeError: kubectl failed" in (tmp_path / "report.md").read_text()
 
 
-def test_livez_needs_a_sample_for_every_two_seconds_of_the_window(tmp_path):
-    """Review of #1128 (reviewer 2): one good /livez sample in a 10-minute window passed the criterion."""
+def test_livez_needs_a_sample_started_in_every_5_seconds_of_the_window(tmp_path):
+    """Review of #1128: one good /livez sample in a 10-minute window passed the criterion, and so did a sampler that
+    watched only the first 5 minutes (301 samples for 600 s met "one for every 2 seconds"). A gap of 5 s, the /livez
+    timeout, can hold a whole probe that timed out, so no gap may be that long."""
     from checks import check_probes
 
     path = tmp_path / "probes.jsonl"
@@ -774,11 +790,13 @@ def test_livez_needs_a_sample_for_every_two_seconds_of_the_window(tmp_path):
         check_probes(report, path, 100, 700, ["api-a"])
         return report["criteria"]["/livez"], report["probes"].get("reason", "")
 
+    unwatched = [range(100, 130), range(100, 401), [*range(100, 250), *range(550, 701)], range(106, 701),
+                 range(100, 695), [*range(100, 300), *range(305, 701)]]
+    assert [verdict(seconds)[0] for seconds in unwatched] == ["fail"] * len(unwatched)
+    assert all("gap of 5 s or more with no /livez sample" in verdict(seconds)[1] for seconds in unwatched)
     assert verdict(range(100, 701)) == ("pass", "")
     assert verdict(range(100, 701, 2)) == ("pass", "")
-    # The sampler stalled after 30 seconds: its good samples say nothing about the other 9.5 minutes.
-    result, reason = verdict(range(100, 130))
-    assert result == "fail" and "api-a" in reason and "every 2 seconds" in reason
+    assert verdict([100.2 + 4.9 * n for n in range(123)]) == ("pass", "")
 
 
 @pytest.mark.parametrize("size,second_status", [(1024, 200), (0, 503), (0, None)])

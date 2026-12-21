@@ -107,6 +107,7 @@ def check_probes(report, path, first, last, pods):
     stats_by_pod = {pod: {p: dict(samples=0, p95Seconds=None, maxSeconds=None, atOrOver=0, timeouts=0, non200=0, errors=0)
                           for p in PROBES} for pod in pods}
     latencies = defaultdict(list)
+    livez_times = defaultdict(list)
     failures = []
     with path.open() as source:
         for line in source:
@@ -117,6 +118,8 @@ def check_probes(report, path, first, last, pods):
             seconds = row["time_total"]
             stats = stats_by_pod[row["pod"]][route]
             stats["samples"] += 1
+            if route == "/livez":
+                livez_times[row["pod"]].append(datetime.fromisoformat(row["time"]).timestamp())
             if "error" in row:
                 stats["errors"] += 1
                 if route == "/livez":
@@ -135,10 +138,12 @@ def check_probes(report, path, first, last, pods):
     probes.update(pods=stats_by_pod, livezFailures=failures)
     probes.pop("reason", None)
     missing = [pod for pod, paths in stats_by_pod.items() if not paths["/livez"]["samples"]]
-    # probe.sh takes a sample a second: 600 in the 609 s window of #1146's run, with its node overloaded. With fewer than
-    # one for every 2 seconds, the pod was not watched for the whole window, and its good samples prove nothing.
-    sparse = [pod for pod, paths in stats_by_pod.items()
-              if pod not in missing and paths["/livez"]["samples"] < (last - first) / 2]
+    # probe.sh starts a sample a second: the largest gap was 1.05 s in the counting run of 2026-12-20 (budget.1OFIvg). A
+    # gap of 5 s, the /livez timeout, is long enough to hold a whole probe that timed out, unseen. So every pod needs a
+    # sample started in every 5 s of the window, counted from its edges; a count of samples alone allows a long gap.
+    limit = PROBES["/livez"][1]
+    gaps = probes["livezLargestGapSeconds"] = {pod: largest_gap(livez_times[pod], first, last) for pod in stats_by_pod}
+    sparse = [pod for pod in stats_by_pod if pod not in missing and gaps[pod] >= limit]
     report["criteria"]["/livez"] = "pass" if stats_by_pod and not missing and not sparse and not failures else "fail"
     if failures and all(
         r["http_code"] == 404 or r["curl_rc"] == 7 or (r["http_code"] == 200 and r["size_download"] > 0)
@@ -149,8 +154,14 @@ def check_probes(report, path, first, last, pods):
         absent = ", ".join(missing) or "no running API pods"
         probes["reason"] = f"No /livez samples in the measured k6 window: {absent}"
     elif sparse:
-        probes["reason"] = ("Fewer than one /livez sample for every 2 seconds of the measured k6 window: "
+        probes["reason"] = (f"A gap of {limit} s or more with no /livez sample in the measured k6 window: "
                             + ", ".join(sparse))
+
+
+def largest_gap(times, first, last):
+    """The longest stretch of the window [first, last] in which no sample started, counting from the window's edges."""
+    edges = [first, *sorted(times), last]
+    return max(later - earlier for earlier, later in zip(edges, edges[1:]))
 
 
 def budget_ms(route):
@@ -376,14 +387,17 @@ def write_report(directory, report):
         lines += [f"At {s['share']} shares there was no response at all from: {', '.join(s['noResponse'])}."
                   for s in ramp["steps"] if s["noResponse"]]
         if ramp.get("podsChanged"):
-            lines += ["", "A pod restarted or was replaced during the ramp, so its later steps measured another process."]
+            lines += ["", f"These pods restarted, were replaced or stopped during the ramp: {', '.join(ramp['podsChanged'])}. "
+                          "If the API pod is one, the steps after it measured another process."]
         evidence = ramp.get("evidence", {})
         if "error" in evidence:
             lines += ["", f"The pods' warning events and the portal's nginx errors could not be read: {evidence['error']}"]
         elif evidence:
             nginx = evidence["portalErrors"]
             lines += ["", f"nginx in the portal logged {nginx['count']} lines at warn or above during the ramp, from "
-                          f"{nginx['first']} to {nginx['last']} (None: no line): {nginx['kinds']}."]
+                          f"{nginx['first']} to {nginx['last']} (None: no line): {nginx['kinds']}. Its log was read from "
+                          f"{nginx.get('readFrom')}, and the ramp began at {ramp['since']}: a later time means lines were "
+                          "rotated away."]
             # Event times are whole seconds in UTC, written like ramp["since"], so they compare as text.
             lines += [f"Warning event of {w['pod']}: {w['reason']}, {w['count']} times from {w['firstTimestamp']} to "
                       f"{w['lastTimestamp']}: {w['message']}"
