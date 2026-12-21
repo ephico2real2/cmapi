@@ -540,9 +540,9 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
     """Ends a delete: only a successful read that finds no namespace confirms it.
 
     Failed reads and stale versions at delete share one clock from the first failure (#1157, #1202). At
-    delivery.syncTimeout the request becomes sync_failed (_cannot_read). Waiting for operator confirmation or
-    for a terminating namespace to disappear is unbounded, with the reason recorded once and CmapiPruneStuck
-    after a day.
+    delivery.syncTimeout the request becomes sync_failed (_cannot_read). Waiting for the operator's confirmation, or
+    for a namespace that a successful read still finds (Active or Terminating), is unbounded, with the reason
+    recorded once and CmapiPruneStuck after a day.
     Everything else, a read refused, a cluster gone from the config, a bug, is a failure: it takes the worker's five
     attempts, and after the last the request is sync_failed, a legal state that keeps the lock and offers :retry (this
     job again) and :revert. A done job on an awaiting_prune request, with nothing left to end it, cannot happen.
@@ -577,6 +577,7 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
     if live is not None and not _managed(live):
         return _not_managed(repo, jobs, row, job)
     terminating = live is not None and live.get("status", {}).get("phase") == "Terminating"
+    unsent = ""
     if mode == "apply" and terminating:
         # Someone else's delete is under way, and the prune waits for it. Not for another namespace's under the name: this
         # request's is gone, and a finalizer could hold the other for ever (#1051).
@@ -628,7 +629,12 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
                 if pods or pvcs:
                     return _not_managed(repo, jobs, row, job, f"{row.namespace} holds {pods} pod(s) and {pvcs} PVC(s), which "
                                                               "the smoke test does not make; nothing deleted")
-            if target is not None:
+            if target is None:
+                # Nothing is sent where the deliverer finds no namespace. A reader that goes on reading one does not read the
+                # same cluster (#983): the wait below says so, to the person whom CmapiPruneStuck sends there.
+                unsent = ("; the deliverer finds no such namespace and sent no delete: check that the deliverer's Secret and "
+                          "the reader's import name the same cluster")
+            else:
                 # The UID survives a label change. Bind the delete to the read that saw the label as well (#1202).
                 version = target["metadata"].get("resourceVersion")
                 if not isinstance(version, str) or not version:
@@ -663,7 +669,8 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
     _clear_read_clock(job)
     if live is not None:
         # Terminating is not gone: a finalizer can hold it for ever; CmapiPruneStuck says when it has waited too long.
-        _prune_wait(repo, jobs, row, job, ctx.delivery.poll_seconds, f"namespace still present ({live.get('status', {}).get('phase', 'Unknown')})")
+        phase = live.get("status", {}).get("phase", "Unknown")
+        _prune_wait(repo, jobs, row, job, ctx.delivery.poll_seconds, f"namespace still present ({phase}){unsent}")
         return
     event = E.SYNCED if retrying else E.PRUNE_CONFIRMED
     repo.move(row, event, ACTOR[mode], "absence confirmed by a successful read")

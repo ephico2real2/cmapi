@@ -67,3 +67,24 @@ def test_a_namespace_gone_after_the_conflict_is_never_a_timeout(pruning):
     case.run()
     assert case.row.status == "synced" and not case.job.payload
     case.deliverer.delete.assert_called_once()
+
+
+def test_the_wait_says_that_the_deliverer_finds_no_namespace(pruning):
+    """The reader reads a namespace and the deliverer none: they do not read the same cluster (#983). Nothing is sent, the
+    wait has no limit, and the note tells the person CmapiPruneStuck sends there why nothing happens."""
+    case = pruning()
+    case.deliverer.get_object.return_value = None
+    case.run()
+    case.deliverer.delete.assert_not_called()
+    assert case.row.status == "awaiting_prune" and not case.job.payload
+    note = case.events[-1].note
+    assert note.startswith("namespace still present (Active)") and "the deliverer finds no such namespace" in note, note
+    assert len(note) <= 300 and all(e.event != "pruned" for e in case.events)
+
+
+def test_a_namespace_that_is_only_slow_to_go_says_nothing_of_the_deliverer(pruning):
+    """The ordinary wait keeps its note: the delete was sent, and a finalizer holds the namespace."""
+    case = pruning()
+    case.deliverer.delete.side_effect = lambda *a, **kw: case.live["status"].update(phase="Terminating")
+    case.run()
+    assert case.events[-1].note == "namespace still present (Terminating)"
