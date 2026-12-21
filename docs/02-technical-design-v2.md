@@ -606,31 +606,37 @@ metadata: {name: cmapi-reader, namespace: cmapi-system}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata: {name: cmapi-reader}
+# What the built code reads, and nothing more (#1140)
 rules:
   - apiGroups: [""]
-    resources: [namespaces, nodes, resourcequotas, limitranges, serviceaccounts]
+    resources: [namespaces, resourcequotas, limitranges]
     verbs: [get, list, watch]
-  - apiGroups: [rbac.authorization.k8s.io]
-    resources: [roles, rolebindings, clusterroles, clusterrolebindings]
+  - apiGroups: [""]
+    resources: [nodes]
     verbs: [get, list, watch]
-  - apiGroups: [security.openshift.io]
-    resources: [securitycontextconstraints]
-    verbs: [get, list, watch]
-  - apiGroups: [user.openshift.io]
-    resources: [users, groups, identities]
-    verbs: [get, list, watch]
-  - apiGroups: [quota.openshift.io]
-    resources: [clusterresourcequotas]
-    verbs: [get, list, watch]
-  - apiGroups: [redhatcop.redhat.io]
-    resources: [groupsyncs, namespaceconfigs, groupconfigs]
-    verbs: [get, list]
-  - apiGroups: [config.openshift.io]
-    resources: [oauths]
-    resourceNames: [cluster]
+  - apiGroups: [""]                      # counted for the delete thresholds (pods > 20, pvcs > 10)
+    resources: [pods, persistentvolumeclaims]
+    verbs: [list]
+  - apiGroups: [""]                      # counted for the adoption plan's "not adopted"
+    resources: [serviceaccounts]
+    verbs: [list]
+  - apiGroups: [rbac.authorization.k8s.io] # the role a ServiceAccount grant binds: get only, by name
+    resources: [roles, clusterroles]
     verbs: [get]
-  - apiGroups: [argoproj.io]
-    resources: [applications]
+  - apiGroups: [rbac.authorization.k8s.io] # the RoleBinding count of the adoption plan, and the access cache
+    resources: [roles, rolebindings, clusterroles, clusterrolebindings]
+    verbs: [list, watch]
+  - apiGroups: [security.openshift.io]   # OpenShift only
+    resources: [securitycontextconstraints]
+    verbs: [list, watch]
+  - apiGroups: [user.openshift.io]       # OpenShift only
+    resources: [users, groups]
+    verbs: [list, watch]
+  - apiGroups: [wgpolicyk8s.io]          # Kyverno's policy reports, for the Policies tab
+    resources: [policyreports, clusterpolicyreports]
+    verbs: [get, list, watch]
+  - apiGroups: [policies.kyverno.io]     # the bundle on the cluster
+    resources: [validatingpolicies]
     verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -695,7 +701,7 @@ subjects:
   - {kind: ServiceAccount, name: cmapi-reader, namespace: cmapi-system}
 ```
 
-The reader can request its own token through a Role in cmapi-system scoped to `resourceNames: [cmapi-reader]`. The baseline keeps the reserved `cmapi-token-issuer` ClusterRole empty, including on reapply to older installations. Existing bindings in managed workload namespaces therefore grant the reader no token issuance there. The sa-tokens plugin issues with a separate issuer identity (below).
+The reader holds no cluster-wide rule on Argo CD Applications (#1140). Where Argo CD delivers, a Role and RoleBinding in the Argo CD namespace grant it get, list and watch on `applications.argoproj.io` (shipped as `deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml`, in `cmapi-argocd`); the sync read gets the configured Application by name, and the per-namespace view lists them. The reader can request its own token through a Role in cmapi-system scoped to `resourceNames: [cmapi-reader]`. The baseline keeps the reserved `cmapi-token-issuer` ClusterRole empty, including on reapply to older installations. Existing bindings in managed workload namespaces therefore grant the reader no token issuance there. The sa-tokens plugin issues with a separate issuer identity (below).
 
 **The token issuer.** *Built (#24).* `POST .../namespaces/{ns}/serviceaccounts/{sa}/tokens` issues a TokenRequest token for a ServiceAccount that cmapi manages, with an identity of its own, so the reader's token, which every read uses, never mints a workload's token. The baseline lays down `examples/baseline/cmapi-issuer-rbac.yaml` beside the reader's file: the ServiceAccount `cmapi-system/cmapi-issuer`, the ClusterRole `cmapi-issuer` with `create` on `serviceaccounts/token` alone, never bound cluster-wide, and the Role and RoleBinding `cmapi-issuer-renew`, which let the issuer renew its own import (`resourceNames: [cmapi-issuer]`). cmapi renders the RoleBinding `cmapi-issuer` (ClusterRole `cmapi-issuer`, subject `cmapi-system/cmapi-issuer`) into each managed namespace's `token-issuer-rolebinding.yaml` (`TOKEN_ISSUER`, `core/render/manifests.py`), so the issuer can mint only where cmapi manages the namespace. Any change of the folder replaces the RoleBinding `cmapi-token-issuer` of a folder written before #24, or adds the binding a folder lacks: a change of the namespace, a ServiceAccount request, a role or SCC grant, and a change of a ServiceAccount's metadata all render it through `token_issuer_file` (`core/render/manifests.py`, #1103). Until such a change, the cluster answers the issuer 403, which cmapi reports as 422 `token-issuer-not-bound`. The deliverer may bind `cmapi-issuer` to that subject alone (its ValidatingAdmissionPolicy, which checks `roleRef.kind` too, and `bind` on the role's name).
 
@@ -1063,6 +1069,8 @@ cluster-configs/
 ```
 
 **A delete removes the whole folder (#616).** The plan lists every file of the namespace's folder at any depth, whatever made it: cmapi's manifests, a README, a `.yml` or `.json` manifest, a subfolder (`GitProvider.list_folder`: `git ls-tree -r` in the Git layer, the Git Trees API on GitHub, each subtree on Gitea). Each path is shown as removed in the plan and the dry run, so the approvers see it before anything reaches Git, and the branch removes each one. The root Application syncs the namespaces folder with `directory.recurse: true` and reads `.yaml`, `.yml` and `.json` files, so a manifest left in a subfolder would stay in its desired state after the Namespace is pruned. A path that the folder gains or loses after the plan, or a file that becomes a submodule, supersedes the delete at push_branch, and again at the merge check before the merge: main's full listing must be the plan's removals, and the merged result must hold nothing of the folder. The check after the merge, an empty folder at the merge sha, is for a path that lands during the host's own merge; it leaves the delete sync_failed, and its :retry reads the folder on main before the cluster, so it confirms only an empty folder. The revert of a delete restores cmapi's manifests and names each other path it does not restore, with the commit that holds it (`revert_partial`). A submodule is refused with 409 folder-holds-submodule: its removal also changes `.gitmodules`, outside the folder. The other reads of a folder (the ETag, the plan's base, the renderer's previous files) stay the `.yaml` files directly in it (#578). The decision record is docs/reviews/2026-11-23-issue-616/README.md.
+
+**A delete is planned for one Namespace object (#1051).** The plan reads the Namespace live from the cluster, never from the watch cache, before and after it counts the pods and PVCs, with one client (`Pipeline.delete_facts`), and records its age, its pods, its PVCs and its UID as the fact `namespaceUid`. A read that fails, or an answer that holds no UID, is 503 `cluster-unreachable`; a UID that changed between the two reads is 412 `precondition-failed`: the namespace was deleted and made again while the delete was planned. The delete that a :revert opens and the delete of a rebuilt request read the same way. The expiry check's delete also compares that UID with the one the check read, and a namespace made again since refuses it (412) until the next check. In `apply` mode the prune deletes only that UID, sent as the delete's precondition (docs/01, the delivery modes); a request whose plan holds no UID is not pruned by cmapi and says so in its note.
 
 **A name or a manifest that is not UTF-8 (#626).** Git keeps a file name as bytes, and a plan, the API's JSON and the database hold text, so cmapi carries a folder's names and manifests only as UTF-8. A REST host loses such a byte: GitHub's git/trees and Contents answered `caf\xe9.yaml` as `caf\ufffd.yaml`, U+FFFD in its place (measured 2026-11-24), and Gitea's JSON encoder writes the same, so a name that holds U+FFFD is treated as one that is not UTF-8 on every provider. A write or a read of the namespace whose folder holds such a manifest, a delete whose folder holds such a path at any depth, or a manifest whose text is not UTF-8, is 409 folder-not-utf8 with each path in `paths`, each byte that is not UTF-8 shown as `\xNN`, and nothing is planned. A name a change never reads (a subfolder's, a README's) does not refuse it. Such a path that reaches the folder after the plan supersedes the request at push_branch or at pr_checks, the merge check reads such a folder as not the plan's, and a merge whose folder holds one is merged and then sync_failed. In `paths` each backslash is doubled, so each shown path stands for one name only. The decision record is docs/reviews/2026-11-24-issue-626/README.md.
 
@@ -2344,7 +2352,7 @@ The limitranges plugin is gone: the LimitRange now comes from the tier catalog, 
 | merge | gitops or argocd mode, a delete, or applied | The merge check, then the host's merge pinned to a sha; adopts a merge the default branch holds, and reads the PR back after a refusal or an error (#834, #844); merge\_failed after an apply | 2 |
 | merge\_recheck | A pre-apply merge remains unconfirmed after five attempts | Reads the PR. If open, closes it and reads again. Adopts a confirmed merge or fails a confirmed close. While reads fail, keeps the request in pr\_open with its lock and branch, retries with backoff, then queues another recheck after 405 seconds | 2 |
 | watch\_sync | merged, or a :retry from sync\_failed | Waits for the full-plan read (`core/plan_read.py`): after Argo CD's own gate in argocd mode, after cmapi's apply in apply mode, alone in gitops mode (#751). Synced; sync\_failed at `syncTimeout` with the differences named; in gitops, awaiting\_prune when only unpruned removals are left. A delete moves to awaiting\_prune | 2 |
-| prune | awaiting\_prune | A delete: the namespace's absence by a read (apply mode deletes it first, after `POST /admin/prune:confirm`, and only the Namespace whose UID the delete's plan recorded, #1051). A gitops change: the full-plan read, until each removed object is gone | 2 |
+| prune | awaiting\_prune | A delete: the namespace's absence by a read (apply mode deletes it first, after `POST /admin/prune:confirm`, and only the Namespace whose UID the delete's plan recorded, #1051). A gitops change: the full-plan read, until each removed object is gone. A cluster that cannot be read is a wait on one clock from the first failed read, whichever read fails (the reader's, the deliverer's, or a smoke delete's count of pods and PVCs); it ends in sync\_failed at `syncTimeout`, and only a poll in which every read succeeded clears the clock (#1157) | 2 |
 | git\_cleanup | A final state, or merged | Closes a PR left open, deletes the branch with a lease, removes the worktree | 2 |
 | git\_reconcile | Every 15 minutes | PRs and branches a crashed worker left. One whose request the database lacks, and whose head is not in main, is kept for the reconcile operation (#796) | 2 |
 | webhook\_prune | Daily | Deletes the Git webhook's delivery IDs older than 7 days; GitHub redelivers deliveries of the past 3 days (#783) | 2 |
@@ -2493,7 +2501,7 @@ An independent review of the reference code against this design then found sixte
 - **Slots were filled first come, first served,** so a person in two approving groups could block a second approver; the ledger now re-solves the assignment on every approve.
 - **Removing the last ServiceAccount or grant left its file in Git** (an access-revocation failure): the renderer now removes files that are no longer rendered.
 - **Lifecycle:** :retry from failed now says it must re-take the lock and the reservation; :retry from sync\_failed re-watches the sync without claiming a reservation it no longer has; :revert moves the request to a new terminal state, reverted, which releases its lock for the revert request; operators may cancel. The caller of :revert is the submitter of the new request, and the original requester stays its requester, so under selfApproval: false the caller cannot approve it. The caller's identity is checked at :revert. The rules decide the new request twice, as the worker's request and as the caller's own, and it must satisfy both. A second caller who asks for a revert that is queued gets 409 invalid-transition.
-- **Grace starts on the expiry date,** and lasts graceDays including that date.
+- **Grace starts on the expiry date,** and lasts graceDays including that date. graceDays is a whole number from 0 to 3,652,058, the days between 0001-01-01 and 9999-12-31; another value, a negative one or true, stops the start with a message that names the file and the value (#1144). A date already in Git whose grace would end after 9999-12-31 is recorded as such, with no date arithmetic.
 - **A namespace pattern's group** now replaces the environment's group (critical-\* needs 2 from approver-platform, not 2 approver-prod).
 - **Requests made on someone's behalf:** the directory's user ID becomes the requester, so that person cannot approve their own request.
 - **The previous-page cursor** returned rows overlapping the current page after a letter jump or deletes.
@@ -2666,8 +2674,8 @@ names it, never an absence; a cluster that cannot be read is a wait. Each Servic
 and each RoleBinding with its `roleRef` and `subjects` (the token issuer's binding is on every create). `argocd.argoproj.io/sync-options`,
 cmapi's own prune policy, is compared although `liveOnlyKeys` leaves out the rest of `argocd.argoproj.io/*`. A planned
 object marked for deletion is a difference. Quantities compare as the API server stores them: by value, rounded up to milli
-scale (`SetDefaults_ResourceList`). The reader may list ServiceAccounts and RoleBindings but not get them, so the read lists
-them in the namespace. In gitops mode, `awaiting_prune` reads Git main as `watch_sync` does, and a difference that is not a
+scale (`SetDefaults_ResourceList`). The reader may list ServiceAccounts, RoleBindings, Pods and PersistentVolumeClaims but not get them, so the read lists
+them in the namespace and takes the one of the plan's name (#1165). In gitops mode, `awaiting_prune` reads Git main as `watch_sync` does, and a difference that is not a
 removal ends it at `syncTimeout` in `sync_failed` (review of PR #752).
 
 **Every object is read live** (#753 B4; the owner, 2026-12-01: "always read live"). The read gets each object from the API

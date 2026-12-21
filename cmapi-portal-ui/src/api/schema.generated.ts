@@ -347,11 +347,15 @@ export interface paths {
          * Check whether a size fits a cluster
          * @description The capacity check that every plan makes (docs/02, "The quota and namespace planners call capacity.check() through
          *     core"), asked on its own and changing nothing: no request, no hold. The size is the tier's quota of the cluster's
-         *     environment, or custom values with `tier: custom`, its binding `requests.cpu` and `requests.memory`. With `namespace`,
-         *     only the increase over that namespace's binding quota on the cluster counts, as a quota change's plan counts it, and its
-         *     own hold is left out. The check counts the cluster's committed quota and the holds of open requests and placements,
-         *     against its size × overcommit (`status` as a plan reads it: `exceeded` is what a plan answers 422 `capacity-exceeded` to).
-         *     The answer is 200 whatever the status.
+         *     environment, or custom values with `tier: custom`, its binding `requests.cpu` and `requests.memory`. The check counts the
+         *     cluster's committed quota and the holds of open requests and placements, against its size × overcommit (`status` as a plan
+         *     reads it: `exceeded` is what a plan answers 422 `capacity-exceeded` to). The answer is 200 whatever the status.
+         *
+         *     With `namespace`, only the increase over what that namespace commits on the cluster now counts, and its own hold is left
+         *     out. A namespace commits the smallest hard value of its managed, unscoped quotas, where `cpu` is the same resource as
+         *     `requests.cpu`, and `memory` as `requests.memory`. A quota that cmapi cannot read counts at the namespace's live requests.
+         *     A quota change's plan sizes its increase over the quota that Git holds, so its answer differs from this one while Git and
+         *     the cluster differ. While `status` is `unknown`, no increase was sized, and `asked` is the whole size.
          *
          *     Needs capacity:read in the cluster's environment; another cluster answers 404 `cluster-not-found`. A size the tier
          *     catalog refuses is 422 `validation-failed`; a `namespace` that the cluster does not have is 404 `object-not-found`.
@@ -3956,7 +3960,7 @@ export interface components {
         CapacityCheck: {
             /**
              * Asked
-             * @description The increase checked: millicores and bytes
+             * @description The increase checked: millicores and bytes, rounded up. The whole size when no `namespace` was sent, and while `status` is `unknown`
              * @example {
              *       "cpu": 4000,
              *       "memory": 8589934592
@@ -4047,7 +4051,7 @@ export interface components {
             clusterId: string;
             /**
              * Namespace
-             * @description An existing namespace whose quota would change: only the increase over its quota counts, and its own hold does not
+             * @description An existing namespace whose quota would change: only the increase over what it commits now counts, and its own hold does not
              * @example null
              */
             namespace?: string | null;
