@@ -18,15 +18,15 @@ The rules (docs/16, "For each resource, the namespace-wide hard value is the sma
   requests, its `status.used` (docs/02, "Accuracy controls"; #1175). While it has no use that cmapi can read, it is counted
   in `uncounted`, and the cluster's commitment is not known: never more headroom than exists. Each reader that sums the
   totals checks `uncounted` on the totals it sums, never on an earlier read.
+- A quantity above LARGEST (2**63-1) is one that cmapi cannot read, for every reader (`read_quantity`, #1174).
 
 `recount` computes the same totals from the quotas in one pass; the ledger's property test holds the incremental totals to it.
 """
 from __future__ import annotations
 
-import math
 import threading
 from dataclasses import dataclass, field
-from decimal import Context, Decimal, DecimalException
+from decimal import Context, Decimal
 from typing import Any, Iterable, Mapping
 
 from cmapi.core.tiers import REQUEST_KEYS, binding_hard as binding_hard, qty
@@ -37,25 +37,25 @@ MANAGED = "cmapi.net/managed"
 
 
 NANO = 9                                    # qty() is exact to 1e-9 of the unit, so nano-units are exact integers
-# The largest live requests that stand in for a hard value cmapi cannot read (review of PR #1177, F3). Kubernetes documents
-# it as the largest quantity: "no quantity may represent a number greater than 2^63-1 in magnitude" (apimachinery v1.34,
-# pkg/api/resource/quantity.go). Its parser caps only a binary-suffix quantity there, so a larger decimal one can arrive:
-# 1e400 cores then failed GET /api/v1/capacity where a float is taken, and 1e5000 where the total is written out.
-LARGEST_LIVE = Decimal(2**63 - 1)
+# The largest quantity that cmapi reads, of CPU, memory, pods or any other key (#1174). Kubernetes documents it as the
+# largest quantity: "no quantity may represent a number greater than 2^63-1 in magnitude" (apimachinery v0.34.0,
+# pkg/api/resource/quantity.go). Its parser caps only a quantity with a binary suffix there ("8Ei" is stored as
+# 9223372036854775807) and keeps a larger decimal one ("1e400" is stored as "10e399"), so one can arrive. Kubernetes' own
+# int64 readers do not hold it ("The int64 accessors round and may overflow", the same file on master), and nobody has
+# 2**63 cores, bytes or pods. Each reader of cmapi once had its own idea of too large: a float failed at 1e400, the
+# totals at 1e5000, the nano-units at 1e999991.
+LARGEST = Decimal(2**63 - 1)
 
 
-def read_quantity(value: Any, *, nano: bool = True) -> Decimal | None:
-    """A quantity, or None for one that cmapi cannot read: not a quantity, past qty's range, or (with `nano`) too large to
-    count in nano-units. 1e999991 and more pass qty and overflow Decimal's exponent in scaleb(NANO), which failed the whole
-    ResourceQuota list of the cluster at admission (#1171). Pods are a count, never taken to nano-units, so they pass
-    nano=False and keep every value that qty reads (review of PR #1172, F1)."""
+def read_quantity(value: Any) -> Decimal | None:
+    """A quantity, or None for one that cmapi cannot read: not a quantity, or above LARGEST. Every reader of a quantity
+    that a cluster or Git holds calls this, so they all agree on which values are read; each one handles None as it handles
+    `12x`. The comparison costs nothing for a long value: qty does not write out its digits (#1174: 3.7 s for 1e200000)."""
     try:
         parsed = qty(value)
-        if nano:
-            parsed.scaleb(NANO)
-    except (TypeError, ValueError, DecimalException):
+    except ValueError:
         return None
-    return parsed
+    return parsed if parsed <= LARGEST else None
 
 
 def nano_units(value: Any) -> int | None:
@@ -121,7 +121,7 @@ def _bound(hard: Mapping[str, Decimal | None], used: Mapping[str, Decimal | None
     if not readable:
         # docs/02: "a quota cmapi cannot parse counts at the namespace's live requests". Both names report the same sum of
         # pod requests; where they differ, the larger counts, so a name whose report lags hides nothing (F7).
-        reported = [u for k in REQUEST_KEYS[resource] if (u := used.get(k)) is not None and u <= LARGEST_LIVE]
+        reported = [u for k in REQUEST_KEYS[resource] if (u := used.get(k)) is not None]
         if not reported:
             return None, True
         live = int(max(reported).scaleb(NANO))
@@ -137,25 +137,17 @@ def _list_usage(hard: Mapping[str, Decimal | None], used: Mapping[str, Decimal |
     """The list's use, and the keys it could not read. The list uses the three literal keys, even when a CPU or memory alias
     binds the ledger more tightly; an alias that cmapi cannot read is named all the same.
 
-    A key whose hard or used quantity did not parse (None), or whose ratio is past what a float holds, is left out of the use
-    and named, so its row says so and the other rows are unchanged (#1159). docs/02, "Quotas and LimitRanges, free-form":
-    "a key that cmapi does not interpret is shown raw, left out of the maths, and reported"."""
+    A key whose hard or used quantity cmapi cannot read (None) is left out of the use and named, so its row says so and the
+    other rows are unchanged (#1159). docs/02, "Quotas and LimitRanges, free-form": "a key that cmapi does not interpret is
+    shown raw, left out of the maths, and reported". The division is safe: a quantity that is read is at most LARGEST, and
+    one that is not 0 is at least one nano-unit, so the ratio is below 1e28."""
     usage, unread = 0.0, []
     for k in LIST_KEYS:
         limit, consumed = hard.get(k, 0), used.get(k, 0)
         if limit is None or consumed is None:          # named even with no positive limit (review of PR #1172, F2)
             unread.append(k)
-            continue
-        if not limit:
-            continue
-        try:
-            ratio = float(consumed / limit)
-        except DecimalException:          # past Decimal's range, as "1e999999" over "1n" is
-            ratio = math.inf
-        if math.isfinite(ratio):
-            usage = max(usage, ratio)
-        else:
-            unread.append(k)
+        elif limit:
+            usage = max(usage, float(consumed / limit))
     # The aliases are not shown on the list, but capacity counts them, so one that cmapi cannot read is named too (#1175).
     # Capacity leaves a scoped quota out, so its aliases are not named: its row is as it was (review of PR #1177, F5).
     if not scoped:
@@ -171,8 +163,8 @@ def quota_facts(obj: Mapping[str, Any]) -> QuotaFacts | None:
     spec = obj.get("spec") or {}
     hard, used = spec.get("hard") or {}, (obj.get("status") or {}).get("used") or {}
     keys = ("requests.cpu", "cpu", "requests.memory", "memory", "pods")
-    parsed_hard = {k: read_quantity(hard[k], nano=k != "pods") for k in keys if k in hard}
-    parsed_used = {k: read_quantity(used[k], nano=k != "pods") for k in keys if k in used}
+    parsed_hard = {k: read_quantity(hard[k]) for k in keys if k in hard}
+    parsed_used = {k: read_quantity(used[k]) for k in keys if k in used}
     scoped = is_scoped(spec)
     bounds: list[Bound | None] = []
     at_requests: list[str] = []

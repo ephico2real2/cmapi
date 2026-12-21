@@ -24,7 +24,7 @@ from cmapi.core.adoption import (ADOPT_PERMISSION, INSTANCE_LABEL, SYNC_OPTIONS_
                                  actionable_count, adopted_files, held_owned_keys, object_findings, snapshot,
                                  snapshot_hash, standing, unmanaged_phrase)
 from cmapi.core.approvals import BEYOND_FACTS, ApprovalLedger, Requirement
-from cmapi.core.capacity_backend import CapacityHold, SimulatedCapacity, capacity_exceeded
+from cmapi.core.capacity_backend import CapacityHold, SimulatedCapacity, capacity_exceeded, uncounted_detail
 from cmapi.core.capacity_ledger import REQUEST_KEYS, binding_hard, is_scoped, nano_units, quota_facts, totals_of
 from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeError, uid_of
 from cmapi.core.config import InstanceConfig, environment_not_served
@@ -1297,13 +1297,19 @@ class Pipeline:
         # The cluster's commitment holds the quota that the namespace has now. After a failed sync that is Git's, the restored
         # one or neither, so the restore is sized over the live quota that the ledger counts: over Git's, the revert of a
         # lowering whose sync did not finish counted the quota still live twice (#718, reviewer 1's H1).
-        committed = totals_of(f for q in objects_of(restored, "ResourceQuota") if (f := quota_facts(q)) is not None).committed
+        restored_totals = totals_of(f for q in objects_of(restored, "ResourceQuota") if (f := quota_facts(q)) is not None)
+        committed = restored_totals.committed
         live = self._live_committed(cluster_id, ns, current)
         deltas = {k: committed[k] - live[k] for k in ("cpu", "memory")}
         cap = self.capacity.check(cluster_id, env, max(float(deltas["cpu"]), 0), max(float(deltas["memory"]), 0),
                                   session=session, namespace=ns)
         if cap.status == "exceeded":
             raise capacity_exceeded(cap)
+        if restored_totals.uncounted:
+            # A hard value that cmapi cannot read counts at the namespace's live requests, and Git's quota reports none: it
+            # is in `committed` as 0. The increase is then not known, and no reader may sum such totals (#1174).
+            cap = CapacityResult("unknown", False, None, {"reason": uncounted_detail(restored_totals.uncounted),
+                                                          "clusterId": cluster_id})
         hold = CapacityHold.of(ns, deltas, {k: committed[k] if committed[k] > 0 else None for k in ("cpu", "memory")})
         before, after = (metadata_of(namespace_doc(f)) for f in (current, restored))
         old_tier, tier = before["label"].get("cmapi.net/tier"), after["label"].get("cmapi.net/tier")

@@ -768,8 +768,8 @@ class NamespaceList(Api):
 
 class QuotaRowProblem(Api):
     code: str = Field(description="`quantity-unreadable`: cmapi cannot read a quantity of requests.cpu, requests.memory, pods, "
-                                  "cpu or memory of the ResourceQuota that `detail` names, or its used over hard is out of "
-                                  "range, so `used` leaves that key out. When cmapi reads no hard value of CPU or memory of "
+                                  "cpu or memory of the ResourceQuota that `detail` names: it does not parse, or is above "
+                                  "2^63-1. `used` leaves that key out. When cmapi reads no hard value of CPU or memory of "
                                   "an unscoped quota, `detail` names the resources that capacity counts at the namespace's "
                                   "live requests (`status.used`), and those it cannot count yet. `tier-unknown`, "
                                   "`tier-not-offered` or `environment-not-served`: the catalog cannot resolve the namespace's "

@@ -121,7 +121,8 @@ def namespaces(created_since: str = Query(default="30d", alias="createdSince", e
 class ResourceEfficiency(Api):
     peak: float | None = Field(description="The 14-day usage peak: cores for CPU, bytes for memory. Null when not measured",
                                examples=[3.4])
-    quota: float | None = Field(description="The quota's hard value in the same unit. Null for no quota", examples=[16.0])
+    quota: float | None = Field(description="The quota's hard value in the same unit. Null for no quota, and for one that "
+                                            "cmapi cannot read", examples=[16.0])
     ratio: float | None = Field(description="`peak` over `quota`, 0 and up. Null without both", examples=[0.21])
 
 
@@ -133,7 +134,10 @@ class NamespaceEfficiency(Api):
     cpu: ResourceEfficiency = Field(description="CPU")
     memory: ResourceEfficiency = Field(description="Memory")
     efficiency: float | None = Field(description="The higher of the CPU and memory ratios: how much of its quota the namespace "
-                                                 "uses at its peak. Null when neither is measured", examples=[0.31])
+                                                 "uses at its peak. Null when neither is measured, and when cmapi "
+                                                 "cannot read the CPU or the memory quota, which may be the higher one: "
+                                                 "the namespace's row of GET /api/v1/quotas names the quantity",
+                                     examples=[0.31])
 
 
 class QuotaEfficiencyReport(Api):
@@ -141,8 +145,8 @@ class QuotaEfficiencyReport(Api):
                                              "Null when none is measured", examples=[0.31])
     target: str = Field(description="docs/17's proposed target", examples=["over 40%"])
     measured: int = Field(description="Namespaces with an efficiency", examples=[40])
-    not_measured: int = Field(description="Namespaces of the sweeps with no efficiency: no quota, or no usage figure",
-                              examples=[3])
+    not_measured: int = Field(description="Namespaces of the sweeps with no efficiency: no quota, no usage figure, or a "
+                                          "CPU or memory quota that cmapi cannot read", examples=[3])
     by_environment: dict[str, float] = Field(description="The median per environment", examples=[{"dev": 0.28, "rnd": 0.35}])
     by_cluster: dict[str, float] = Field(description="The median per cluster", examples=[{"CRC": 0.31}])
     items: list[NamespaceEfficiency] = Field(description="One page of the namespaces")
@@ -166,8 +170,9 @@ def quota_efficiency_report(cluster_id: str | None = ClusterFilter,
                             who: Identity = Depends(require(PERMISSION)), c: AppContext = Depends(ctx)) -> dict:
     """docs/17's quota efficiency, namespace by namespace, from each cluster's latest daily usage sweep (#310): the 14-day usage
     peak of CPU and of memory divided by the quota's hard value, and the higher of the two. A namespace with no quota or no
-    usage figure is listed with a null efficiency, never 0. The median is over every measured namespace of the caller's
-    environments where it holds `reports:read`, as the KPI is."""
+    usage figure is listed with a null efficiency, never 0. So is one whose CPU or memory quota cmapi cannot read, even when
+    the other resource has a ratio: the unread one may be the higher. The median is over every measured namespace of the
+    caller's environments where it holds `reports:read`, as the KPI is."""
     environment_of = {cid: st.environment for cid, st in c.registry.clusters.items()}
     with c.db.session() as s:
         eff = quota_efficiency(s, environment_of, _envs(c, who), cluster_id)

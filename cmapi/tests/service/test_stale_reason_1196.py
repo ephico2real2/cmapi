@@ -9,6 +9,7 @@ import pytest
 from cmapi.capacity import rightsizing
 from cmapi.core.errors import Problem
 from cmapi.core.pipeline import folder_etag
+from cmapi.core.render.manifests import objects_of
 from cmapi.plugins.capacity import router
 from test_capacity_analysis_27_29 import NAME, ONE, RECOS, apply_headers, headers, judged, open_reco, sweep_now
 from test_capacity_rules_27_29 import _folder, _reco, _Tiers
@@ -20,17 +21,19 @@ def sentence(keys: str) -> str:
 
 
 def unreadable_in_git(pipeline, monkeypatch, namespace: str) -> None:
-    """Git's quota of `namespace` as a hand edit could leave it: its pods value is not a quantity."""
-    real = pipeline.read_folder
+    """Git's quota of `namespace` as a hand edit could leave it: its pods value is not a quantity. Every read of the folder
+    sees it (_read_folder), so the ETag that GET .../namespaces/{ns} gives is the one that :apply compares."""
+    real = pipeline._read_folder
 
     def read_folder(cluster_id, ns):
         files, sha = real(cluster_id, ns)
         if ns == namespace:
-            path = next(p for p in files if p.endswith("/resourcequota.yaml"))
+            # By its kind, as the service finds it (objects_of): the rendered file is resourcequota-<name>.yaml.
+            path = next(p for p, text in files.items() if objects_of({p: text}, "ResourceQuota"))
             files = {**files, path: files[path].replace("pods:", "pods: 12x #")}
         return files, sha
 
-    monkeypatch.setattr(pipeline, "read_folder", read_folder)
+    monkeypatch.setattr(pipeline, "_read_folder", read_folder)
 
 
 # ---- no database
@@ -39,6 +42,7 @@ def unreadable_in_git(pipeline, monkeypatch, namespace: str) -> None:
     ({"pods": "12x"}, "pods"),
     ({"requests.cpu": "12x"}, "requests.cpu"),
     ({"requests.memory": "1e1000000"}, "requests.memory"),
+    ({"pods": "9223372036854775808"}, "pods"),                 # one above the largest quantity that cmapi reads (#1174)
     ({"cpu": "12x"}, "cpu"),                                    # the other name of requests.cpu: the smaller of the two binds
     ({"requests.storage": "12x"}, "requests.storage"),          # not compared here, and the plan of the change reads it
     ({"requests.cpu": "12x", "pods": "13x"}, "pods, requests.cpu"),
@@ -49,7 +53,7 @@ def test_an_unreadable_quantity_in_git_is_a_reason_that_names_it(hard, keys):
 
 def test_a_readable_quota_is_compared_as_before():
     assert rightsizing.stale_reason(_reco(), _folder(**{"requests.storage": "100Gi"}), _Tiers(), "dev") is None
-    assert "pods 1e999999 now" in rightsizing.stale_reason(_reco(), _folder(pods="1e999999"), _Tiers(), "dev")
+    assert "pods 9223372036854775807 now" in rightsizing.stale_reason(_reco(), _folder(pods=str(2**63 - 1)), _Tiers(), "dev")
 
 
 def test_apply_answers_a_problem(monkeypatch):

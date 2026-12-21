@@ -95,7 +95,7 @@ def stale_reason(r: RecommendationRow, files: Mapping[str, str], tiers: Any, env
         return f"{r.namespace} is no longer managed in Git"
     hard = ((own_quota(objects_of(files, "ResourceQuota"), r.namespace) or {}).get("spec") or {}).get("hard") or {}
     # Every key, not only the three compared below: the plan of the change reads them all (#1196).
-    unread = sorted(k for k, v in hard.items() if read_quantity(v, nano=False) is None)
+    unread = sorted(k for k, v in hard.items() if read_quantity(v) is None)
     if unread:
         return f"cmapi cannot read the quantity of {', '.join(unread)} in the quota that Git holds for {r.namespace}"
     now = git_quota(files, r.namespace)

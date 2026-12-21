@@ -249,15 +249,19 @@ def judge(env: str, t: Thresholds, usage: NamespaceUsage, requests: Mapping[str,
     hard now, from the API (docs/03: "Quota comes from the API, not Thanos"): CPU in cores, memory in bytes. `unread` says why,
     for each resource whose quota cmapi cannot read (sweep.py, QuotaNow): it is not judged, and the other one is."""
     base = {"environment": env, "window": "14d", "coverage": usage.coverage}
+    unread = unread or {}
     if usage.state != "ok":
-        return [Verdict(r, "insufficient-data", "info", usage.reason or "Not enough usage data.", base) for r in RESOURCES]
+        # Both reasons for a resource whose quota cmapi cannot read either, so the quantity is named while usage is missing.
+        why = usage.reason or "Not enough usage data."
+        return [Verdict(r, "insufficient-data", "info", f"{why} {unread[r]}", {**base, "quotaUnread": True}) if r in unread
+                else Verdict(r, "insufficient-data", "info", why, base) for r in RESOURCES]
     figs = {r: usage.figures(r) for r in RESOURCES}
     out: list[Verdict] = []
     idle = (figs["cpu"].idle_p95 is not None and figs["memory"].idle_p95 is not None
             and figs["cpu"].idle_p95 < IDLE_CPU_CORES and figs["memory"].idle_p95 < IDLE_MEMORY_BYTES)
     for r in RESOURCES:
         f = figs[r]
-        if unread and r in unread:
+        if r in unread:
             out.append(Verdict(r, "insufficient-data", "info", unread[r], {**base, "quotaUnread": True}))
             continue
         req, quota = requests.get(r), quotas.get(r)

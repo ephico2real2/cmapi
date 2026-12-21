@@ -23,6 +23,7 @@ from decimal import Decimal
 from typing import Any, Iterable, Mapping
 from uuid import UUID
 
+import yaml
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -44,7 +45,7 @@ RETENTION_DAYS = 395                        # kept 13 months, as the verdicts
 def _comparable(value: Any) -> Decimal | str:
     """A quantity as a number, so 8 and 8000m are the same. One that cmapi cannot read stays text, the same only as itself:
     any other text counts as a change, so the quiet period stands when cmapi cannot tell (#1189)."""
-    parsed = read_quantity(value, nano=False)
+    parsed = read_quantity(value)
     return str(value) if parsed is None else parsed
 
 
@@ -58,11 +59,16 @@ def quota_changed(plan: Mapping[str, Any], action: str) -> bool:
     """Whether a merged request changed the namespace's quota: a create sets its first one; any other request did when the
     ResourceQuotas it wrote are not the ones Git held before it (the plan's `files` and `prev`). The plan's facts cannot
     say it: quotaIncreasePct is one number, the largest change of any key (core/tiers.py, QuotaChange.facts), which is 0
-    for a decrease that leaves one key as it was."""
+    for a decrease that leaves one key as it was. A stored file that the YAML reader refuses today (it was stored before the
+    reader refused such a value, #1048) cannot be compared, so it counts as a change: the quiet period stands, as for a
+    quantity that cmapi cannot read."""
     if action in ("create", "adopt"):
         return True
     plan = plan or {}
-    return _quota_hard(plan.get("files")) != _quota_hard(plan.get("prev"))
+    try:
+        return _quota_hard(plan.get("files")) != _quota_hard(plan.get("prev"))
+    except yaml.YAMLError:
+        return True
 
 
 def _opted_in(cache: Any) -> set[str]:

@@ -33,7 +33,6 @@ from cmapi.core.tiers import qty
 
 RETENTION_DAYS = 395                    # docs/03: namespace_verdicts "kept 13 months"
 STEP = "5m"                             # docs/03: analysis.sweepStep, "5 minutes by default"
-LARGEST = 1e300                         # past it a float overflows in millicores with a recommendation's buffer on top
 NO_SAMPLE = "Thanos has no running-pod sample of this namespace in the last 14 days."
 
 
@@ -56,9 +55,10 @@ NO_QUOTA = QuotaNow({}, {}, None, {})
 
 
 def _number(value: Any) -> float | None:
-    """A quantity as a float, or None for one that cmapi cannot read or that is too large to calculate with."""
+    """A quantity as a float, or None for one that cmapi cannot read. One that is read is at most 2**63-1 (read_quantity), so
+    no sum or product of the analysis overflows a float."""
     parsed = read_quantity(value)
-    return float(parsed) if parsed is not None and parsed <= LARGEST else None
+    return float(parsed) if parsed is not None else None
 
 
 def _hard(q: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -76,24 +76,35 @@ def _unread(key: str, quotas: list[Mapping[str, Any]]) -> str:
 
 def _namespace_quota(quotas: list[Mapping[str, Any]]) -> QuotaNow:
     """The figures of one namespace's unscoped quotas. One value that cmapi cannot read may be the smallest hard or the
-    largest use, so the values beside it decide nothing: the whole resource is unread, and the other resource is not."""
+    largest use, so the values beside it decide nothing: the whole resource is unread, and the other resource is not. The
+    sentence names the quotas that hold such a value, and no other."""
     requests: dict[str, float | None] = {}
     hards: dict[str, float | None] = {}
     unread: dict[str, str] = {}
     for r, key in QUOTA_KEYS.items():
-        setting = [q for q in quotas if key in _hard(q)]
-        hard = [_number(_hard(q)[key]) for q in setting]
-        used = [_number(_used(q)[key]) for q in setting if key in _used(q)]
-        if None in hard or None in used:
-            unread[r] = _unread(key, setting)
+        hard, used, bad = [], [], []
+        for q in quotas:
+            if key not in _hard(q):
+                continue
+            limit = _number(_hard(q)[key])
+            reports = key in _used(q)
+            use = _number(_used(q)[key]) if reports else None
+            if limit is None or (reports and use is None):
+                bad.append(q)
+                continue
+            hard.append(limit)
+            if reports:
+                used.append(use)
+        if bad:
+            unread[r] = _unread(key, bad)
             hard, used = [], []
         hards[r], requests[r] = min(hard, default=None), max(used, default=None)
     setting = [q for q in quotas if "pods" in _hard(q)]
-    pods = [str(_hard(q)["pods"]) for q in setting]
-    if any(read_quantity(p, nano=False) is None for p in pods):
-        unread["pods"] = _unread("pods", setting)
-        pods = []
-    return QuotaNow(requests, hards, min(pods, key=qty, default=None), unread)
+    bad = [q for q in setting if read_quantity(_hard(q)["pods"]) is None]
+    if bad:
+        unread["pods"] = _unread("pods", bad)
+        setting = []
+    return QuotaNow(requests, hards, min((str(_hard(q)["pods"]) for q in setting), key=qty, default=None), unread)
 
 
 def quota_now(cache: Any) -> dict[str, QuotaNow]:
