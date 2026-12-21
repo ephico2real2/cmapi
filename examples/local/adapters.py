@@ -13,15 +13,18 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Mapping
+from urllib.parse import quote
 
 import yaml
 
 from cmapi.core.capacity import CapacitySettings
 from cmapi.core.configfile import read_config
 from cmapi.core.ports import CapacityResult, Finding, PrRef
+from cmapi.core.render.manifests import WRITTEN_KINDS
 from cmapi.core.tiers import qty
 
 ENV = {**os.environ,
@@ -138,6 +141,25 @@ class LocalValidator:
         return out
 
 
+PRUNE_WAIT_SECONDS = 60             # how long a prune waits for the namespace to go
+PRUNE_POLL_SECONDS = 1
+REQUEST_TIMEOUT = "--request-timeout=10s"   # so that the wait of a prune ends when the cluster hangs
+
+
+class KubectlFailed(RuntimeError):
+    """kubectl did not run, ended with an error or gave an answer that cannot be read, so its call says nothing about what is
+    on the cluster."""
+
+
+class NotThePlannedNamespace(RuntimeError):
+    """The namespace on the cluster is not one that this delete may remove."""
+
+
+def is_managed(namespace: Mapping[str, Any]) -> bool:
+    """cmapi manages a namespace that has its label, and touches no other."""
+    return namespace["metadata"].get("labels", {}).get("cmapi.net/managed") == "true"
+
+
 class KubeCluster:
     """KubeReader plus the Argo CD stand-in for this local run.
 
@@ -151,10 +173,13 @@ class KubeCluster:
         self.cmd = [*kubectl.split(), *(["--context", context] if context else [])]
         self.env = {**ENV, **({"KUBECONFIG": kubeconfig} if kubeconfig else {})}
 
-    def kubectl(self, *args: str, stdin: str | None = None, check: bool = True) -> str:
-        p = subprocess.run([*self.cmd, *args], env=self.env, capture_output=True, text=True, input=stdin)
-        if check and p.returncode != 0:
-            raise RuntimeError(f"kubectl {' '.join(args)}: {p.stderr.strip() or p.stdout.strip()}")
+    def kubectl(self, *args: str, stdin: str | None = None) -> str:
+        try:
+            p = subprocess.run([*self.cmd, *args], env=self.env, capture_output=True, text=True, input=stdin)
+        except (OSError, UnicodeError) as exc:  # no such program, it may not be run, or it wrote bytes that are not text
+            raise KubectlFailed(f"kubectl {' '.join(args)}: {exc}") from exc
+        if p.returncode != 0:
+            raise KubectlFailed(f"kubectl {' '.join(args)}: {p.stderr.strip() or p.stdout.strip()}")
         return p.stdout
 
     def server_version(self) -> str:
@@ -165,21 +190,87 @@ class KubeCluster:
         self.kubectl("apply", "--server-side", "--field-manager=argocd-standin", "-f", "-", stdin=docs)
 
     def prune_objects(self, namespace: str, removed: list[str], previous: Mapping[str, str]) -> None:
+        """Deletes the objects of the files that a change removed. Only the kinds that cmapi writes inside a namespace: any
+        other kind stays, and a Namespace under any spelling of its kind most of all (delete_namespace is its one delete).
+        The name is Git's, so it comes after `--`: before it, kubectl takes the name `--raw=/api/v1/namespaces/NAME` as an
+        option, and deletes that namespace."""
         for path in removed:
             for d in yaml.safe_load_all(previous[path]):
-                if d and d["kind"] != "Namespace":
-                    self.kubectl("delete", d["kind"].lower(), d["metadata"]["name"], "-n", namespace,
-                                 "--ignore-not-found")
+                if d and d["kind"] in WRITTEN_KINDS - {"Namespace"}:
+                    self.kubectl("delete", "-n", namespace, "--ignore-not-found", "--", d["kind"].lower(),
+                                 d["metadata"]["name"])
 
-    def delete_namespace(self, namespace: str) -> None:
-        self.kubectl("delete", "namespace", namespace, "--wait=false", "--ignore-not-found")
+    def delete_namespace(self, name: str, uid: str | None) -> None:
+        """Deletes the namespace with this UID, the one its plan read, and returns once it is gone (#1156).
+
+        Raises NotThePlannedNamespace when another one has the name or cmapi does not manage it, and TimeoutError when the
+        planned one is still there after PRUNE_WAIT_SECONDS. `kubectl delete namespace NAME` cannot name a UID. `--raw` sends
+        the body from stdin, and the API server answers 409 when a precondition is not what the namespace has."""
+        live = self._planned_namespace(name, uid)
+        if live is None:
+            return
+        # The resourceVersion of the read that saw the label: a namespace changed since then, its label removed for one, is
+        # not deleted. The UID alone would let that delete through.
+        preconditions = {"uid": uid, "resourceVersion": live["metadata"]["resourceVersion"]}
+        options = {"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": preconditions}
+        try:
+            self.kubectl("delete", "--raw", f"/api/v1/namespaces/{quote(name, safe='')}", "-f", "-", REQUEST_TIMEOUT,
+                         stdin=json.dumps(options))
+        except KubectlFailed:
+            # It may have gone, been replaced or lost its label since the read above, and this read says so. Otherwise the
+            # delete failed, and its error stands: the next confirmation reads the namespace again.
+            if self._planned_namespace(name, uid) is None:
+                return
+            raise
+        deadline = time.monotonic() + PRUNE_WAIT_SECONDS
+        while (live := self.namespace(name)) is not None and live["metadata"]["uid"] == uid:
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"{name} (UID {uid}) is still there {PRUNE_WAIT_SECONDS} s after its delete: a finalizer "
+                                   "may hold it")
+            time.sleep(PRUNE_POLL_SECONDS)
+
+    def _planned_namespace(self, name: str, uid: str | None) -> dict[str, Any] | None:
+        """The namespace that this delete may remove, as the cluster has it now, or None when no namespace has the name.
+        Raises when the one that has the name is not the planned one, or cmapi does not manage it."""
+        live = self.namespace(name)
+        if live is None:
+            return None
+        found = live["metadata"]["uid"]
+        if uid is None:
+            raise NotThePlannedNamespace(f"The plan of this delete holds no UID for {name}, so nothing says that the namespace "
+                                         f"on the cluster (UID {found}) is the one it was approved for")
+        if found != uid:
+            raise NotThePlannedNamespace(f"{name} was deleted and made again since this delete was planned: the plan is for "
+                                         f"UID {uid}, and the cluster has UID {found}")
+        if not is_managed(live):
+            raise NotThePlannedNamespace(f"{name} (UID {uid}) no longer has the label cmapi.net/managed=true, so cmapi does not "
+                                         "manage it. If a delete was already sent, it may still remove the namespace. Confirm again if this UID "
+                                         "has cmapi.net/managed=true again")
+        return live
 
     def namespace(self, name: str) -> dict[str, Any] | None:
-        out = self.kubectl("get", "namespace", name, "-o", "json", check=False)
-        return json.loads(out) if out.strip() else None
+        """The namespace on the cluster, or None when the cluster says there is none. A read that fails raises (#1183), and
+        so does an answer that is not this namespace with a UID and a resourceVersion."""
+        out = self.kubectl("get", "namespace", name, "--ignore-not-found", "-o", "json", REQUEST_TIMEOUT)
+        if out == "":
+            return None             # what --ignore-not-found prints for a namespace that is not there
+        try:
+            live = json.loads(out)
+            meta = live["metadata"]
+            if live["kind"] != "Namespace" or meta["name"] != name:
+                raise ValueError("another object")
+            for key in ("uid", "resourceVersion"):
+                if not (isinstance(meta[key], str) and meta[key]):
+                    raise ValueError(f"metadata.{key} must be a non-empty string")
+            if not isinstance(meta.get("labels", {}), dict):
+                raise ValueError("metadata.labels is not a mapping")
+        except (ValueError, KeyError, TypeError) as exc:
+            raise KubectlFailed(f"kubectl get namespace {name}: the answer is not that namespace ({exc!r}): {out[:100]}") from exc
+        return live
 
     def quota(self, cluster_id: str, namespace: str) -> dict[str, Any] | None:
-        out = self.kubectl("get", "resourcequota", f"{namespace}-quota", "-n", namespace, "-o", "json", check=False)
+        out = self.kubectl("get", "resourcequota", f"{namespace}-quota", "-n", namespace, "--ignore-not-found", "-o", "json",
+                           REQUEST_TIMEOUT)
         return json.loads(out) if out.strip() else None
 
     def managed_namespaces(self) -> list[dict[str, Any]]:

@@ -35,7 +35,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 
-from adapters import KubeCluster, LocalGit, LocalValidator, SimulatedCapacity
+from adapters import KubeCluster, KubectlFailed, LocalGit, LocalValidator, NotThePlannedNamespace, SimulatedCapacity, is_managed
 from cmapi.core.approvals import ApprovalLedger
 from cmapi.core.config import load_instance
 from cmapi.core.configfile import read_config
@@ -48,7 +48,7 @@ from cmapi.core.identity.owners import OwnerUnknown
 from cmapi.core.naming import check_name, check_not_unmanaged
 from cmapi.core.lifecycle import Event as E, State as S, transition
 from cmapi.core.listquery import Lister, ListQuery, Sorts
-from cmapi.core.render.manifests import ManifestRenderer, NamespaceSpec, diff_files, folder, plan_hash
+from cmapi.core.render.manifests import ManifestRenderer, NamespaceSpec, diff_files, folder, objects_of, plan_hash
 from cmapi.core.tiers import TierError, qty
 from cmapi.plugins.expiration.rules import ExpiryInfo
 
@@ -111,6 +111,7 @@ class Req:
     pr: Any = None
     merge_sha: str | None = None
     attempts: int = 0
+    namespace_uid: str | None = None    # a delete's: the one namespace its prune may remove (#1156)
 
     def view(self) -> dict[str, Any]:
         req = self.requirement
@@ -136,6 +137,7 @@ LOCKS: dict[tuple[str, str], str] = {}
 GIT_PREV: dict[str, dict[str, str]] = {}
 AUTO_TODAY: dict[str, int] = {}
 LOCK = threading.RLock()
+PRUNE_LOCK = threading.Lock()       # one prune at a time: its wait can take a minute, and LOCK stays free meanwhile
 SEQ = itertools.count(1)
 
 
@@ -154,6 +156,11 @@ def move(r: Req, event: E, who: str, note: str = "", **kw) -> None:
         del LOCKS[(r.cluster_id, r.namespace)]
     r.state = t.after
     r.events.append({"at": now(), "event": event.value, "status": t.after.value, "by": who, "note": note})
+
+
+def add_event(r: Req, event: str, who: str, text: str) -> None:
+    """An event that leaves the request in its state."""
+    r.events.append({"at": now(), "event": event, "status": r.state.value, "by": who, "note": text})
 
 
 # ---------------------------------------------------------------------------- auth
@@ -217,6 +224,12 @@ async def problem_handler(_: Request, exc: Problem):
 @app.exception_handler(TierError)
 async def tier_error_handler(_: Request, exc: TierError):
     p = Problem.policy_violation(exc.detail, [{"code": exc.code, **exc.data}])
+    return JSONResponse(p.body(), status_code=p.status, media_type="application/problem+json")
+
+
+@app.exception_handler(KubectlFailed)
+async def kubectl_failed_handler(_: Request, exc: KubectlFailed):
+    p = Problem(503, "cluster-unreachable", str(exc)[:300])
     return JSONResponse(p.body(), status_code=p.status, media_type="application/problem+json")
 
 
@@ -420,6 +433,8 @@ def delete_namespace(cluster_id: str, ns: str, who: Identity = Depends(caller)):
     prev, _ = GIT.read_folder(folder(cluster_id, ns))
     if not prev:
         raise Problem(404, "object-not-found", f"{ns} is not managed")
+    live = CLUSTER.namespace(ns)
+    check_not_unmanaged(ns, live)
     labels = yaml.safe_load(next(t for p, t in prev.items() if p.endswith("namespace.yaml")))["metadata"]["labels"]
     facts = {"plugin": "namespaces", "action": "delete", "environment": env, "namespace": ns,
              "automated": requester.automated,
@@ -431,7 +446,8 @@ def delete_namespace(cluster_id: str, ns: str, who: Identity = Depends(caller)):
         r = Req(id=rid, cluster_id=cluster_id, namespace=ns, env=env, action="delete", plugin="namespaces",
                 state=None, spec=None, files=files, hash=plan_hash(files), requirement=requirement,
                 ledger=ApprovalLedger.for_request(requirement, requester.sub, requester.record()),
-                requester=requester.record(), team=labels.get("cmapi.net/team"))
+                requester=requester.record(), team=labels.get("cmapi.net/team"),
+                namespace_uid=live["metadata"]["uid"] if live else None)
         GIT_PREV[rid] = prev
         move(r, E.PLAN_AUTO_APPROVED if requirement.approved_at_plan else E.PLAN_NEEDS_APPROVAL, who.username)
         REQS[rid] = r
@@ -498,16 +514,39 @@ def cancel(rid: str, who: Identity = Depends(caller)):
     return r.view()
 
 
+# A refused prune leaves the request `awaiting_prune` with the name's lock. This app has no other end for it than the two below.
+REFUSED_PRUNE_NEXT = ("This request waits. Confirm the prune again when no namespace has the name. Delete the one that is "
+                      "there by hand only if it is yours to delete")
+
+
 @app.post("/api/v1/admin/prune:confirm", dependencies=NO_DRY_RUN)
 def prune_confirm(body: dict = Body(...), who: Identity = Depends(caller)):
+    """Deletes the namespace that the delete was planned for. 200 and `synced` once it is gone; 202 and `awaiting_prune` when
+    it is still there after the wait; 412 when the namespace on the cluster is another one, or cmapi does not manage it."""
     CFG.roles.require(who, "operations:run")
-    with LOCK:
-        r = next((x for x in REQS.values() if x.state == S.AWAITING_PRUNE and x.namespace == body["namespace"]), None)
-        if r is None:
-            raise Problem.conflict("nothing-to-prune", f"No delete of {body['namespace']} is awaiting a prune")
-        CLUSTER.delete_namespace(r.namespace)
-        move(r, E.PRUNE_CONFIRMED, who.username, "operator confirmed the prune")
-    return r.view()
+    # A second confirmation waits here for the first, so that none answers for a request that another one has ended.
+    with PRUNE_LOCK:
+        with LOCK:
+            r = next((x for x in REQS.values() if x.state == S.AWAITING_PRUNE and x.namespace == body["namespace"]), None)
+            if r is None:
+                raise Problem.conflict("nothing-to-prune", f"No delete of {body['namespace']} is awaiting a prune")
+        # Without LOCK: the wait can take a minute, and the other requests go on meanwhile.
+        try:
+            CLUSTER.delete_namespace(r.namespace, r.namespace_uid)
+        except NotThePlannedNamespace as exc:
+            why = f"{exc}. {REFUSED_PRUNE_NEXT}"
+            add_event(r, "prune_refused", who.username, why)
+            raise Problem(412, "precondition-failed", why) from exc
+        except TimeoutError as exc:
+            add_event(r, "prune_waiting", who.username, f"{exc}. To look again, confirm the prune again")
+            return JSONResponse(r.view(), status_code=202)
+        except KubectlFailed as exc:
+            why = f"Cannot tell that {r.namespace} is gone: {str(exc)[:300]}. Confirm the prune again"
+            add_event(r, "prune_failed", who.username, why)
+            raise Problem(503, "cluster-unreachable", why) from exc
+        with LOCK:
+            move(r, E.PRUNE_CONFIRMED, who.username, "operator confirmed the prune; the namespace is gone")
+        return r.view()
 
 
 @app.get("/api/v1/quotas")
@@ -581,13 +620,25 @@ def step(r: Req) -> None:
             with LOCK:
                 move(r, E.PRUNE_PENDING, "argocd-standin", "Prune=confirm: waiting for an operator")
             return
+        ns = CLUSTER.namespace(r.namespace)
+        if ns is not None and not is_managed(ns):
+            # Someone made it since the plan, or took the label off. The apply would take it over (#1185).
+            with LOCK:
+                move(r, E.SYNC_TIMEOUT, "worker",
+                     f"{r.namespace} is on the cluster without the label cmapi.net/managed=true, so cmapi does not manage it; "
+                     "this round applied nothing. This app cannot try the request again. If the namespace is yours, delete it "
+                     "or give it the label. Then restart this app, which drops every request it holds (they are in memory), "
+                     "and send a change: Git already holds the folder, and the change applies all of it")
+            return
         live = {p: t for p, t in r.files.items() if t is not None}
         removed = [p for p, t in r.files.items() if t is None]
         CLUSTER.apply_folder(live)
         CLUSTER.prune_objects(r.namespace, removed, GIT_PREV[r.id])
         ns = CLUSTER.namespace(r.namespace)
         q = CLUSTER.quota(r.cluster_id, r.namespace)
-        want = yaml.safe_load(live[base + "resourcequota.yaml"])["spec"]["hard"]
+        # Found by kind and name, as the renderer says to: its file is named after the object (#253).
+        quotas = {d["metadata"]["name"]: d for d in objects_of(live, "ResourceQuota")}
+        want = quotas[f"{r.namespace}-quota"]["spec"]["hard"]
         if ns and q and all(str(q["spec"]["hard"].get(k)) == str(v) for k, v in want.items()):
             with LOCK:
                 move(r, E.SYNCED, "argocd-standin", f"applied {len(live)} files; confirmed by a read")
