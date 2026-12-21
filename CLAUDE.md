@@ -71,30 +71,38 @@ should use a combination of gpt 6.3 astra and opus 5.5", and then: "pls use fabl
 (`~/gitRepos/diagram-kit/skill/houston-mayday/`): Codex builds and reviews, and the coordinator rules and runs what the Codex
 sandbox cannot. Decision 57 replaces the model name and the "Codex writes all the code" of decision 52.
 
+The owner's decision 60, on 2026-12-19 (same file): "Pls use gpt astra 6.3 high in combination with fable as well", and then:
+"Tell this astra 6.3 to give you solutions snd you can verify with opus or fable as needed". So Codex gpt-6.3-astra, at `high`,
+is the default author of a solution (design, code and tests). Opus 5.5 or Fable 5.2 verifies it. Decision 60 changes decision 57's
+`xhigh`, and its pairing of authors and reviewers, as the table below says.
+
 | Role | Who | Does |
 |---|---|---|
-| Implementer | Complex work (across layers, security, auth, tokens, crypto, supply chain, image builds, migrations, or design): Fable 5.2. Work in one layer: Codex gpt-6.3-astra or Opus 5.5. The coordinator picks per step, and the pull request says which | Writes the code, tests and manifests of a step |
-| Reviewer 1 | Another model family than the author: Codex gpt-6.3-astra for code Fable or Opus wrote, Opus 5.5 for code Codex wrote | Designs each step independently, reviews the code, and returns the full code of the fix and test for each finding |
-| Reviewer 2 | A separate task, either model, that wrote neither the step nor reviewer 1's findings | Checks each of reviewer 1's snippets against the design and the code and updates it, and reports with full code what reviewer 1 missed |
+| Implementer | Default: Codex gpt-6.3-astra at `high`, which gives the solution (design, code and tests). Complex work (across layers, security, auth, tokens, crypto, supply chain, image builds, migrations, or design): Fable 5.2. Opus 5.5 also writes code, and finishes work it has started. The coordinator picks per step, and the pull request says which | Writes the code, tests and manifests of a step |
+| Reviewer 1 | Codex gpt-6.3-astra at `high` for code Fable or Opus wrote. For code Codex wrote, Opus 5.5 or Fable 5.2 verifies it: one of them for a small fix, both where two reviewers are asked. Never the author | Designs each step independently, reviews the code, and returns the full code of the fix and test for each finding |
+| Reviewer 2 | Fable 5.2 by default, or Opus 5.5: a separate task that wrote neither the step nor reviewer 1's findings | Checks each of reviewer 1's snippets against the design and the code and updates it, and reports with full code what reviewer 1 missed |
 | Documentation | Sonnet 5.5, overseen by the coordinator | Reads the as-built code and drafts the docs, the API documentation and the agile issue updates (stories, epics, the proof for each acceptance criterion). Drafts only; never posts or merges |
 | Coordinator | The main session, Opus at `high` | Writes the briefs. Runs what the Codex sandbox cannot: the database, the network, tests, git, `gh`, the clusters and merges. Checks each verdict against data, arbitrates, records decisions and lands the accepted fixes. Authors no application code. Oversees Sonnet: checks each draft claim against commits, file:line, tests and run records, then posts it |
 
-**Effort.** Codex runs at `xhigh` for work that spans layers or touches security or design. It runs at `high` for work in one layer.
-Every review follows the same rule.
+**Effort.** Decision 60: Codex gpt-6.3-astra always runs at `high`, for work across layers, security or design as well as work in
+one layer, and so does every review it does. This replaces decision 57's `xhigh`. A Codex review that started at `xhigh` is left to
+finish.
 
 Every pull request says which model wrote which commits or files, and which model reviewed. A review is never by the author:
-Fable- and Opus-written code gets a Codex gpt-6.3-astra review, and Codex-written code gets an Opus 5.5 review.
+Fable- and Opus-written code gets a Codex gpt-6.3-astra review, and Codex-written code is verified by Opus 5.5 or Fable 5.2. A change
+Fable wrote gets Codex and Opus.
 
 **Keep it simple.** The owner, 2026-12-17: "pls avoid comoplicated logic that humans cannot underdtand". Code is plain and
 readable by a person new to it; a reviewer reports clever or opaque logic as a finding. Every brief says so.
 
-**History, replaced by decision 57.** The owner, 2026-12-10, decision 52 (which replaced decisions 23 and 51): "From now on, Codex
+**History, replaced by decisions 57 and 60.** The owner, 2026-12-10, decision 52 (which replaced decisions 23 and 51): "From now on, Codex
 Astra writes all the code and does all the reviews. It runs at extra-high effort for work across layers, security or design, and at
 high effort for work in one layer. I stay at high effort and run what the Codex sandbox cannot". It named gpt-6.2-astra, and this file then said "Fable and Opus are no longer reviewers". The owner,
 2026-11-05: "Let us stop using fable for now", then "Use opus 5.5 high". The owner, 2026-11-30, made Fable available again, for
 complex work and as reviewer 2 on security, write-path and delivery pull requests. Until decision 52, Opus 5.5 at `high` wrote the
 code and Codex was reviewer 1. The Opus implementers of #92 PR 1, #1110 and #1111 finished their code under decision 52; Codex
-reviewed it.
+reviewed it. Decision 57 (2026-12-17) let Codex gpt-6.3-astra and Opus 5.5 both write, at `xhigh` across layers, security or design;
+decision 60 (2026-12-19) moved Codex to `high` and made it the default author.
 
 The owner, 2026-11-05: "each reviwer must produce the full code snippet", and "reviewer 2 will review reviewer 1 code snippet and
 update rooted in the design logic and code so that Coordinator can surgically apply the resultant code fix", and "reviewer 2 also

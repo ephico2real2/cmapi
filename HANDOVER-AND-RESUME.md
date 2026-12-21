@@ -1,10 +1,39 @@
 # cmapi: handover and resume
 
-**Resume here.** The top section is the current state, updated 2026-12-19 from `gh`, `git`, the run records and owner decisions. It supersedes
+**Resume here.** The top section is the current state, updated 2026-12-21 from `gh`, `git`, the run records and owner decisions. It supersedes
 every section below it, which is kept as history. The tracker is [`build-tracker.md`](build-tracker.md), the issues are
 [`issue-register.md`](issue-register.md), and the rules are [`CLAUDE.md`](CLAUDE.md).
 
-## State on 2026-12-19
+## State on 2026-12-21
+
+The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR and issue comments, the owner's decisions file, `workbench/cmapi/out-92-pr3/` and the review notes; the coordinator checks it. Tables and sources are in the tracker's section "Current: 2026-12-21". This section wins where the ones below differ.
+
+- **`main`** is `3f072d8d` (PR #1206, 2026-12-21T22:55:10Z). Merged since `2b0b32a4`, in order: #1177 (closes #1175), #1187 and #1188 (records and docs of 2026-12-19), #1193 (`a38da8b2`, closes #1180), #1173 (`497a748d`, closes #1153), #1194 (`6d1e7812`, closes #1156, #1183, #1185), #1128 (`8a5a0a44`, the #92 load-test harness), #1206 (closes #1202). At 23:11Z the push runs for the last two were still running; the three before were `success`. One push run, for `9aa4ed2f`, failed once in `service-shard (4)` on `test_kpis.py::test_a_transaction_in_another_database_of_the_server_is_not_cmapis`; no issue for it exists yet.
+- **#1126 is closed, with proof** (2026-12-21T22:54:14Z). The counting run of 2026-12-20, on kind with CRC stopped and harness `b5324336` (evidence `workbench/cmapi/out-92-pr3/budget.1OFIvg`): one API pod of 2 CPUs and 1Gi, at one pod's share of the design load, with 5,000 namespaces. p95: quotas 147.1 ms, requests 72.2, expirations 124.5, namespaces 71.4, all pages 123.4 (budget 300), suggest 36.6 (budget 150). 0 errors, 0 overloaded, 0 dropped, no restart, OOM 0. The ramp stays within budget up to 1 share; the first 503 `overloaded` comes at 4 shares.
+- **Closed with proof the same minutes:** #1129, #1130, #1146, #1148, #1190, #1191. **#1147 stays open**: the cause of the failing `kind create` is not proven.
+- **Open PRs (two).** #1199 (draft, head `cd5e3bc7`; closes #1189, #1196, #1174): Codex's review requests changes, R1 and R2 High on the submit and restore path, R3 Low (`workbench/cmapi/review-1189/codex-review-2.md`); Fable 5.2 is fixing them (from the coordinator's brief; not in `gh`). #1208 (ready, head `3a00a0d2`; closes #1059): merges on green CI; blocked by queued checks when read.
+- **Filed 2026-12-19 to 21:** #1185 to #1212 (the issues among them). Open Mediums: #1189, #1196, #1203, #1207 (`In-Progress`), #1209, #1211 (no work tag: tag them), and older #1174 (Backlog). #1207: at 4 shares the pod's readiness probe (3 s) failed, the Service had no endpoint and nginx answered 502; the cause is measured, the fix is to be researched. The rest are Low and in the Backlog; the tracker lists each.
+- **Decision 60** (2026-12-19, `workbench/cmapi/decisions/2026-12-01-owner-answers.md`): "Pls use gpt astra 6.3 high in combination with fable as well", and "Tell this astra 6.3 to give you solutions snd you can verify with opus or fable as needed". Codex gpt-6.3-astra runs at `high`, is reviewer 1 and the default author of a solution; Fable 5.2 is reviewer 2 and writes complex work; Opus 5.5 also writes and verifies; nobody reviews their own code. `CLAUDE.md`, "Who does what", is updated in this records PR.
+- **CRC** was stopped 2026-12-20T05:04Z for the load runs, on the owner's word, and started again by about 06:39Z. After the start: 116 pods `Running` and 31 `Completed`, as before the stop (`out-92-pr3/crc-before-stop3.txt`, `crc-after-start3.txt`). Argo CD Core is installed in `cmapi-argocd` and syncs nothing.
+- **Stories: 15 of 17 closed.** The load proof that #16 and #28 both needed is done. **#16** needs one fired alert and the fleet-dependencies picture on CRC, then the owner's approval. **#28** needs the owner's read-only deploy key for `cmapi-cluster-configs` and two answers (proof namespace `abc-argoproof-dev`; adopt the `cmap-live-*` folders), then the bootstrap install (`--environment crc`), the v1 freeze, the final walk and the owner's approval.
+- **Lessons.** "Part of #92" in a PR body closes nothing: the issues were closed by hand, each with a comment. A PR body written as a draft goes stale at merge (#1128's still says "Draft"). A reviewer's finding on a PR can predate it: file it (#1211).
+- **Before migration 0021 reaches a real instance**, measure the write pause on a production-sized copy (#1122).
+
+**What a new session does first.**
+1. Read `CLAUDE.md` and this section. `git fetch origin`; check `git log origin/main -1` against `3f072d8d`; `gh pr list --state open` (expect #1199 and #1208, or less).
+2. `gh pr view 1199` for Fable's fixes of R1 to R3 and `gh pr view 1208` for its checks. Check the push runs on main (`gh run list --branch main`) for the two that were running.
+3. `crc status` before any CRC step; do not export `KUBECONFIG` to CRC's file. Name a unique outputs folder in every brief; run long jobs in the background and wait for the notification.
+
+**Next, in order (the coordinator's plan; not an owner decision).**
+1. Land #1199 after the fixes and a re-review; land #1208 on green CI.
+2. #1207 with research, then #1209 and #1211, then #1203.
+3. #1147: keep the evidence of the next failed `kind create`.
+4. The Low batches.
+5. The owner's deploy key and two answers; then `--environment crc` and the Argo CD walk (#28), #16's alert and picture, the v1 freeze and the final walk.
+6. Migration 0021's write pause (#1122).
+
+
+## State on 2026-12-19 (superseded by the section above)
 
 The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR and issue comments, the owner's decisions file, `workbench/cmapi/notes-1173-kind/` and the Argo CD install log; the coordinator checks it. Tables and sources are in the tracker's section "Current: 2026-12-19". This section wins where the ones below differ.
 
