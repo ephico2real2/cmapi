@@ -265,7 +265,8 @@ def writes(client, traffic, report, jitter):
 def route_counts(client):
     """The burst's requests by status, as cmapi counted them. cmapi refuses a request 503 overloaded before it knows the
     route, so it counts it under the route "unmatched"; the method tells the two pages apart. docs/17 counts every 5xx
-    against api-availability, so these belong in it (#1190)."""
+    against api-availability, so these belong in it (#1190). A refused GET of this runner, /admin/kpi in burst(), is
+    counted under "quotas 503" too; burst() adds those to the counts it expects (#1209)."""
     counts = Counter()
     for tag, method, route in [
         ("plans", "POST", "/api/v1/clusters/{cluster_id}/namespaces"),
@@ -311,11 +312,13 @@ def success_sample(client, report, label):
 
 
 def burst_kpi(client):
-    """Allow 30 seconds for a busy pod to accept the mid-burst KPI read (#1209)."""
+    """Allow 30 seconds for a busy pod to accept the mid-burst KPI read (#1209). Returns the read and how many times
+    cmapi refused it 503 overloaded."""
     deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
+    refused = 0
+    while True:
         try:
-            return client.api("/admin/kpi")
+            return client.api("/admin/kpi"), refused
         except HTTPError as exc:
             with exc:
                 try:
@@ -325,6 +328,7 @@ def burst_kpi(client):
             code = problem.get("code") if isinstance(problem, dict) else None
             if exc.code != 503 or code != "overloaded":
                 raise RuntimeError(f"/admin/kpi: HTTP {exc.code} {code or exc.reason}") from exc
+            refused += 1
 
             # cmapi sends Retry-After as delay-seconds (RFC 9110 §10.2.3), normally 1 for overload.
             try:
@@ -332,9 +336,10 @@ def burst_kpi(client):
             except ValueError:
                 delay = 1
         remaining = deadline - time.monotonic()
-        if remaining > 0:
-            time.sleep(min(max(1, delay), 5, remaining))
-    raise TimeoutError("/admin/kpi: HTTP 503 overloaded for 30 seconds")
+        if remaining <= 0:
+            raise TimeoutError(f"/admin/kpi: HTTP 503 overloaded for 30 seconds, {refused} reads refused")
+        # The last wait ends at the deadline, and one more read follows it.
+        time.sleep(min(max(1, delay), 5, remaining))
 
 
 def burst(client, traffic, report, directory, pool, full, jitter):
@@ -354,7 +359,7 @@ def burst(client, traffic, report, directory, pool, full, jitter):
     time.sleep(45)
     from observe import components
 
-    api = burst_kpi(client)
+    api, refused = burst_kpi(client)
     inspect_api(client, report, api, label)
     components(client, report, api, label, jitter)
     if full:
@@ -373,7 +378,9 @@ def burst(client, traffic, report, directory, pool, full, jitter):
                 statuses[d["tags"]["name"] + " " + d["tags"]["status"]] += 1
             if r["metric"] == "validator_busy":
                 busy += d["value"]
-    availability(client, report, label, before, statuses)
+    # route_counts counts this runner's refused /admin/kpi reads under "quotas 503", so they are expected there (#1209).
+    availability(client, report, label, before, statuses + Counter({"quotas 503": refused}))
+    report["kpiReadsRefused"] = refused
     report["validatorBusy"] = busy
     report["burstErrorShare"] = (
         sum(n for key, n in statuses.items() if key.split()[1].startswith("5")) / sum(statuses.values())
