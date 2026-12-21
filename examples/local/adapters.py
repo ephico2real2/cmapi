@@ -244,7 +244,8 @@ class KubeCluster:
                                          f"UID {uid}, and the cluster has UID {found}")
         if not is_managed(live):
             raise NotThePlannedNamespace(f"{name} (UID {uid}) no longer has the label cmapi.net/managed=true, so cmapi does not "
-                                         "manage it. If a delete was already sent, it may still remove the namespace")
+                                         "manage it. If a delete was already sent, it may still remove the namespace. Confirm again if this UID "
+                                         "has cmapi.net/managed=true again")
         return live
 
     def namespace(self, name: str) -> dict[str, Any] | None:
@@ -260,7 +261,7 @@ class KubeCluster:
                 raise ValueError("another object")
             for key in ("uid", "resourceVersion"):
                 if not (isinstance(meta[key], str) and meta[key]):
-                    raise ValueError(f"metadata.{key} is empty")
+                    raise ValueError(f"metadata.{key} must be a non-empty string")
             if not isinstance(meta.get("labels", {}), dict):
                 raise ValueError("metadata.labels is not a mapping")
         except (ValueError, KeyError, TypeError) as exc:

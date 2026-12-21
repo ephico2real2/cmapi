@@ -511,3 +511,55 @@ def test_the_name_of_a_removed_object_is_never_an_option_of_kubectl(local, monke
     monkeypatch.setattr(local.CLUSTER, "kubectl", command)
     local.CLUSTER.prune_objects(NS, ["old.yaml"], {"old.yaml": f"kind: RoleBinding\nmetadata:\n  name: {name}\n"})
     command.assert_called_once_with("delete", "-n", NS, "--ignore-not-found", "--", "rolebinding", name)
+
+
+# ---- third review pass (Codex): recovery advice that can come true, identity fields that must be strings, a late replacement
+
+@pytest.mark.parametrize("initial", [None, PLANNED])
+def test_the_label_cannot_end_a_uid_refusal(local, cluster, initial):
+    """A plan with no UID, or a namespace made again: only a free name lets the prune end, so the advice names only that."""
+    cluster.set(uid=initial)
+    request = planned_delete(local)
+    cluster.set(uid=REPLACEMENT, labels=MANAGED)
+    answer = confirm(local)
+    assert answer.status_code == 412
+    detail = answer.json()["detail"]
+    assert "when no namespace has the name" in detail
+    assert "cmapi.net/managed" not in detail
+    assert request.events[-1]["note"] == detail
+    assert cluster["deletes"] == []
+    cluster.set(uid=None)
+    assert confirm(local).status_code == 200
+
+
+@pytest.mark.parametrize("field", ["uid", "resourceVersion"])
+@pytest.mark.parametrize("value", [None, "", 17])
+def test_the_identity_fields_must_be_non_empty_strings(local, monkeypatch, field, value):
+    monkeypatch.setattr(local.CLUSTER, "kubectl", Mock(return_value=namespace_json(**{field: value})))
+    with pytest.raises(local.KubectlFailed, match=rf"metadata\.{field} must be a non-empty string"):
+        local.CLUSTER.namespace(NS)
+
+
+@pytest.mark.parametrize("field", ["uid", "resourceVersion"])
+def test_a_missing_identity_field_is_a_failed_read(local, monkeypatch, field):
+    data = json.loads(namespace_json())
+    del data["metadata"][field]
+    monkeypatch.setattr(local.CLUSTER, "kubectl", Mock(return_value=json.dumps(data)))
+    with pytest.raises(local.KubectlFailed):
+        local.CLUSTER.namespace(NS)
+
+
+def test_a_replacement_met_by_the_next_confirmation_is_refused(local, cluster):
+    request = planned_delete(local)
+    cluster.set(finalizer=True)
+    assert confirm(local).status_code == 202
+    cluster.set(uid=REPLACEMENT, finalizer=False)
+    assert confirm(local).status_code == 412
+    assert request.state == local.S.AWAITING_PRUNE
+    assert cluster["uid"] == REPLACEMENT and len(cluster["deletes"]) == 1
+
+
+def test_a_quota_list_whose_kubectl_fails_is_503(local, monkeypatch):
+    monkeypatch.setattr(local.CLUSTER, "kubectl", Mock(side_effect=local.KubectlFailed("offline")))
+    answer = TestClient(local.app).get("/api/v1/quotas")
+    assert (answer.status_code, answer.json()["code"]) == (503, "cluster-unreachable")
