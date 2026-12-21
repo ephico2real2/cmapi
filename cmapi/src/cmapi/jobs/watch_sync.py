@@ -514,9 +514,13 @@ def _delete_conflict(ctx, repo, jobs, row, job, deliverer, uid: str, smoke: bool
     if seen == uid and not _managed(current):
         return _not_managed(repo, jobs, row, job)
     # The API server compares the UID first, and its 409 names the UID it found when that is another one. A 409 that names
-    # none was about this namespace's version. When the name is free now, this namespace is gone: the next poll confirms it.
-    gone = current is None and exc.found_uid is None
-    if seen == uid or gone:
+    # none was about this namespace's version.
+    if current is None and exc.found_uid is None:
+        # The name is free now, so this namespace is gone: the end the request waits for, which the next poll's read confirms.
+        # No clock here: one at its end would say of a namespace that is gone that it could not be deleted.
+        return _prune_wait(repo, jobs, row, job, ctx.delivery.poll_seconds,
+                           f"{row.namespace} was removed while its delete was refused (409)")
+    if seen == uid:
         # A stale read counts against syncTimeout. The next poll repeats every check, including the smoke workload count.
         # The clock may have started at an outage, so the note at its end says only what is true of both.
         return _cannot_read(ctx, repo, jobs, row, job, f"{row.namespace} changed resourceVersion before delete (409)",

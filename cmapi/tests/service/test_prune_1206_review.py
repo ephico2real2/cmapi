@@ -17,6 +17,7 @@ import json
 import pytest
 
 from cmapi.core.clients.kube import KubeError
+from test_prune_resource_version_1202 import version_conflict
 from test_prune_uid_1155_review import NEW, OLD, namespace, pruning  # noqa: F401  (pruning is a fixture)
 
 THIRD = "33333333-3333-4333-a333-333333333333"
@@ -53,3 +54,16 @@ def test_the_409_note_names_the_uid_that_the_api_server_found_not_a_later_reads(
     case.run()
     note = case.events[-1].note
     assert case.row.status == "sync_failed" and f"finding UID {NEW} under the name" in note, note
+
+
+def test_a_namespace_gone_after_the_conflict_is_never_a_timeout(pruning):
+    """The clock that an outage started is at its end when the conflict comes, and the namespace is gone by then. That is
+    the end the request waits for: the next poll confirms it, and the request never says the namespace could not be deleted."""
+    case = pruning()
+    version_conflict(case, lambda: case.kube.delete("Namespace", None, case.name))
+    case.job.payload["unreachable_since"] = "2000-01-01T00:00:00+00:00"
+    case.run()
+    assert case.row.status == "awaiting_prune", case.events[-1].note
+    case.run()
+    assert case.row.status == "synced" and not case.job.payload
+    case.deliverer.delete.assert_called_once()
