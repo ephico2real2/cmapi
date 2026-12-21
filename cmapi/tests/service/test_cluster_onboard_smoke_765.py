@@ -556,24 +556,21 @@ def test_the_prune_sends_the_uid_it_read_as_the_deletes_precondition(smoke_world
     read = copy.deepcopy(kube.objects[("Namespace", "", name)])
     copied = copy.deepcopy(read)
     copied["metadata"]["uid"] = "made-since"
-    kube.objects[("Namespace", "", name)] = copied
-    real = kube.get_object
-    monkeypatch.setattr(kube, "get_object", lambda kind, ns, n: copy.deepcopy(read) if (kind, n) == ("Namespace", name)
-                        else real(kind, ns, n))
     send, conflicts = kube.delete, []
 
-    def record_delete(kind, namespace, target, *, uid=None):
+    def record_delete(kind, namespace, target, *, uid=None, resource_version=None):
+        kube.objects[("Namespace", "", name)] = copied
         # The DELETE is sent and the cluster answers it: the 409 is the API server's, not one the test supplies.
         try:
-            return send(kind, namespace, target, uid=uid)
+            return send(kind, namespace, target, uid=uid, resource_version=resource_version)
         except KubeError as exc:
-            conflicts.append((kind, namespace, target, uid, exc.status))
+            conflicts.append((kind, namespace, target, uid, resource_version, exc.status))
             raise
 
     monkeypatch.setattr(kube, "delete", record_delete)
     confirm_prune(smoke_world, name)
     drive(ctx)
-    assert conflicts == [("Namespace", None, name, read["metadata"]["uid"], 409)]
+    assert conflicts == [("Namespace", None, name, read["metadata"]["uid"], read["metadata"]["resourceVersion"], 409)]
     assert kube.objects[("Namespace", "", name)] == copied
     refused = request(smoke_world, delete_id)
     assert refused["status"] == "sync_failed", refused["status"]

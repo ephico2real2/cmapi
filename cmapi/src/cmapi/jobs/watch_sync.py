@@ -5,6 +5,7 @@ differences are objects its deliverer did not prune goes to awaiting_prune inste
 confirmed, so remove the namespace; in every mode, confirm by a read that what the plan removes is gone."""
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -430,7 +431,7 @@ def _cannot_read(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: Jo
     Within the bound the reason lands on the request once; past it the request is sync_failed, a legal state that
     keeps the lock and offers :retry (this job again, a new clock) and :revert.
 
-    Every read a poll needs runs on this one clock, whichever read fails: the reader's, the deliverer's and a smoke
+    A stale read rejected at delete (#1202) shares this clock with failed reads: the reader's, the deliverer's and a smoke
     prune's workload count. Polls in a row that each miss a read are one outage, even when a different read fails each
     time (#1157 and its review). A clock that an older worker kept under WORKLOADS_CLOCK is taken over when it is older."""
     now = datetime.now(timezone.utc)
@@ -456,9 +457,8 @@ def _cannot_read(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: Jo
 
 
 def _clear_read_clock(job: JobRow) -> None:
-    """A prune poll in which every read it needs succeeded: a later outage starts its own clock. Called only once the poll
-    has passed its last read, never after the reader's read alone: a deliverer that cannot be reached would then restart
-    the clock on every poll, and the request would never reach syncTimeout (#1157)."""
+    """Clear the clock only after the last read and any delete preconditions have succeeded. Clearing it after the
+    reader's first answer would let a failing deliverer restart the clock on every poll (#1157, #1202)."""
     if job.payload:
         job.payload = {k: v for k, v in job.payload.items() if k not in ("unreachable_since", WORKLOADS_CLOCK)}
 
@@ -504,21 +504,52 @@ def _not_the_recorded_namespace(name: str, uid: str | None, reader: str, seen: s
             f"{seen or 'unknown'}): it was deleted and made again since; nothing deleted. {_NOT_RECORDED_NEXT}")
 
 
+def _delete_conflict(ctx, repo, jobs, row, job, deliverer, uid: str, smoke: bool, exc: KubeError) -> None:
+    """A 409 can mean either precondition failed. Ask the same deliverer what holds the name now."""
+    try:
+        current = deliverer.get_object("Namespace", None, row.namespace)
+    except ClusterUnreachable as error:
+        return _cannot_read(ctx, repo, jobs, row, job, f"after the delete conflict: {error}")
+    seen = uid_of(current)
+    if seen == uid and not _managed(current):
+        return _not_managed(repo, jobs, row, job)
+    # The API server compares the UID first, and its 409 names the UID it found when that is another one. A 409 that names
+    # none was about this namespace's version.
+    if current is None and exc.found_uid is None:
+        # The name is free now, so this namespace is gone: the end the request waits for, which the next poll's read confirms.
+        # No clock here: one at its end would say of a namespace that is gone that it could not be deleted.
+        return _prune_wait(repo, jobs, row, job, ctx.delivery.poll_seconds,
+                           f"{row.namespace} was removed while its delete was refused (409)")
+    if seen == uid:
+        log.warning("prune_version_conflict", request_id=row.request_id, namespace=row.namespace, error=str(exc)[:300])
+        # A stale read counts against syncTimeout. The next poll repeats every check, including the smoke workload count.
+        # The clock may have started at an outage, so the note at its end says only what is true of both.
+        return _cannot_read(ctx, repo, jobs, row, job, f"{row.namespace} changed resourceVersion before delete (409)",
+                            failing="the namespace could not be deleted")
+
+    # Another namespace holds the name, or held it at the delete. The note keeps the UID that the server named (#1052), and
+    # the UID of the read above only when the server named none.
+    # A smoke step quotes only the first 200 characters, so both UIDs come before the name.
+    log.warning("prune_uid_conflict", request_id=row.request_id, namespace=row.namespace, error=str(exc)[:300])
+    next_step = "An operator checks it" if smoke else _NOT_RECORDED_NEXT
+    return _not_managed(repo, jobs, row, job, f"409, nothing deleted: the API server refused the delete with UID "
+                                              f"{uid}, finding UID {exc.found_uid or seen or 'unknown'} under the name "
+                                              f"{row.namespace}. {next_step}")
+
+
 def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
     """Ends a delete: only a successful read that finds no namespace confirms it.
 
-    Three outcomes short of that. A cluster that cannot be read (unreachable, or its reader not connected, never
-    connecting included) waits for delivery.syncTimeout on one clock from the first failed read, with the reason on
-    the request once, then is sync_failed (_cannot_read). The reader's and the deliverer's reads share that clock, and
-    only a poll whose every read succeeded clears it (_clear_read_clock, #1157). A successful read that finds the namespace
-    still there (Active, Terminating, whatever) is the operator's wait: unbounded, the reason once, CmapiPruneStuck after
-    a day.
+    Failed reads and stale versions at delete share one clock from the first failure (#1157, #1202). At
+    delivery.syncTimeout the request becomes sync_failed (_cannot_read). Waiting for the operator's confirmation, or
+    for a namespace that a successful read still finds (Active or Terminating), is unbounded, with the reason
+    recorded once and CmapiPruneStuck after a day.
     Everything else, a read refused, a cluster gone from the config, a bug, is a failure: it takes the worker's five
     attempts, and after the last the request is sync_failed, a legal state that keeps the lock and offers :retry (this
     job again) and :revert. A done job on an awaiting_prune request, with nothing left to end it, cannot happen.
 
-    Apply mode deletes only after POST /admin/prune:confirm, and only the Namespace whose UID is on record (#1051): any
-    other under the name is refused (_not_managed). A :retry looks again, it confirms nothing."""
+    Apply mode deletes only after POST /admin/prune:confirm, and only the recorded UID (#1051) at the version
+    the deliverer checked for the managed label (#1202). A :retry looks again, it confirms nothing."""
     repo, jobs = RequestRepo(s), JobRepo(s)
     row = repo.get(job.request_id)
     retrying = row.status == S.SYNC_FAILED.value and row.action == "delete"
@@ -547,6 +578,7 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
     if live is not None and not _managed(live):
         return _not_managed(repo, jobs, row, job)
     terminating = live is not None and live.get("status", {}).get("phase") == "Terminating"
+    unsent = ""
     if mode == "apply" and terminating:
         # Someone else's delete is under way, and the prune waits for it. Not for another namespace's under the name: this
         # request's is gone, and a finalizer could hold the other for ever (#1051).
@@ -565,60 +597,57 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
         except ClusterUnreachable as exc:
             _cannot_read(ctx, repo, jobs, row, job, f"{type(exc).__name__}: {exc}")
             return
-        try:
-            # The identity that deletes reads what it deletes. `live` is the reader's answer: an import re-pointed since that
-            # read, or a deliverer Secret for another cluster, would have the delete land where nothing was checked (#983).
-            target = deliverer.get_object("Namespace", None, row.namespace)
-        except ClusterUnreachable as exc:
-            deliverer.close()
-            _cannot_read(ctx, repo, jobs, row, job, f"{type(exc).__name__}: {exc}")
-            return
-        if target is not None and not _managed(target):
-            deliverer.close()
-            return _not_managed(repo, jobs, row, job)
-        # Every delete removes one object and no other: the Namespace with the UID on record, sent as the delete's
-        # precondition (#1051). A namespace deleted and made again under the same name since has another UID, and stays.
-        # The reader and the deliverer must each have read that UID: a different one from the deliverer can mean another
-        # cluster (#983), so the note names which read it.
-        uid = _recorded_uid(repo, row, smoke=smoke)
-        if uid is None:
-            deliverer.close()
-            return _not_managed(repo, jobs, row, job, _not_the_recorded_namespace(row.namespace, None, "the reader",
-                                                                                  uid_of(live), smoke=smoke))
-        for reader_name, read in (("the reader", live), ("the deliverer", target)):
-            if read is not None and uid_of(read) != uid:
-                deliverer.close()
-                return _not_managed(repo, jobs, row, job, _not_the_recorded_namespace(row.namespace, uid, reader_name,
-                                                                                      uid_of(read), smoke=smoke))
-        if smoke and target is not None:
-            # A pod or PVC in the smoke namespace (its delete would take them), counted by the reader that read it, is
-            # refused; with no namespace there, nothing is sent.
+        with closing(deliverer):
             try:
-                pods, pvcs = ctx.pipeline.workload_counts(row.cluster_id, row.namespace, client=reader)
-            except Problem as exc:
-                deliverer.close()
-                _cannot_read(ctx, repo, jobs, row, job, exc.detail)
+                # The identity that deletes reads what it deletes. `live` is the reader's answer: an import re-pointed since that
+                # read, or a deliverer Secret for another cluster, would have the delete land where nothing was checked (#983).
+                target = deliverer.get_object("Namespace", None, row.namespace)
+            except ClusterUnreachable as exc:
+                _cannot_read(ctx, repo, jobs, row, job, f"{type(exc).__name__}: {exc}")
                 return
-            if pods or pvcs:
-                deliverer.close()
-                return _not_managed(repo, jobs, row, job, f"{row.namespace} holds {pods} pod(s) and {pvcs} PVC(s), which "
-                                                          "the smoke test does not make; nothing deleted")
-        if target is not None or not smoke:
-            jobs.fence()
-            try:
-                deliverer.delete("Namespace", None, row.namespace, uid=uid)
-            except KubeError as exc:
-                if exc.status != 409:
-                    raise
-                # The API server's own refusal: the namespace was replaced after the reads above (#1051, #1052). The note
-                # starts with the outcome and both UIDs, before the name: a smoke step quotes only its first 200 characters.
-                deliverer.close()
-                log.warning("prune_uid_conflict", request_id=row.request_id, namespace=row.namespace, error=str(exc)[:300])
-                next_step = "An operator checks it" if smoke else _NOT_RECORDED_NEXT
-                return _not_managed(repo, jobs, row, job, f"409, nothing deleted: the API server refused the delete with UID "
-                                                          f"{uid}, finding UID {exc.found_uid or 'unknown'} under the name "
-                                                          f"{row.namespace}. {next_step}")
-            repo.event(row, "pruned", "cmapi-deliverer", "namespace delete issued")
+            if target is not None and not _managed(target):
+                return _not_managed(repo, jobs, row, job)
+            # Every delete removes one object and no other: the Namespace with the UID on record (#1051).
+            # A namespace deleted and made again under the same name since has another UID, and stays.
+            # The reader and the deliverer must each have read that UID: a different one from the deliverer can mean another
+            # cluster (#983), so the note names which read it.
+            uid = _recorded_uid(repo, row, smoke=smoke)
+            if uid is None:
+                return _not_managed(repo, jobs, row, job, _not_the_recorded_namespace(row.namespace, None, "the reader",
+                                                                                      uid_of(live), smoke=smoke))
+            for reader_name, read in (("the reader", live), ("the deliverer", target)):
+                if read is not None and uid_of(read) != uid:
+                    return _not_managed(repo, jobs, row, job, _not_the_recorded_namespace(row.namespace, uid, reader_name,
+                                                                                          uid_of(read), smoke=smoke))
+            if smoke and target is not None:
+                # A pod or PVC in the smoke namespace (its delete would take them), counted by the reader that read it, is
+                # refused; with no namespace there, nothing is sent.
+                try:
+                    pods, pvcs = ctx.pipeline.workload_counts(row.cluster_id, row.namespace, client=reader)
+                except Problem as exc:
+                    _cannot_read(ctx, repo, jobs, row, job, exc.detail)
+                    return
+                if pods or pvcs:
+                    return _not_managed(repo, jobs, row, job, f"{row.namespace} holds {pods} pod(s) and {pvcs} PVC(s), which "
+                                                              "the smoke test does not make; nothing deleted")
+            if target is None:
+                # Nothing is sent where the deliverer finds no namespace. A reader that goes on reading one does not read the
+                # same cluster (#983): the wait below says so, to the person whom CmapiPruneStuck sends there.
+                unsent = ("; the deliverer finds no such namespace and sent no delete: check that the deliverer's Secret and "
+                          "the reader's import name the same cluster")
+            else:
+                # The UID survives a label change. Bind the delete to the read that saw the label as well (#1202).
+                version = target["metadata"].get("resourceVersion")
+                if not isinstance(version, str) or not version:
+                    return _cannot_read(ctx, repo, jobs, row, job, f"no resourceVersion for {row.namespace} from the deliverer")
+                jobs.fence()
+                try:
+                    deliverer.delete("Namespace", None, row.namespace, uid=uid, resource_version=version)
+                except KubeError as exc:
+                    if exc.status != 409:
+                        raise
+                    return _delete_conflict(ctx, repo, jobs, row, job, deliverer, uid, smoke, exc)
+                repo.event(row, "pruned", "cmapi-deliverer", "namespace delete issued")
         try:
             live = reader.get_object("Namespace", None, row.namespace)
         except ClusterUnreachable as exc:
@@ -641,7 +670,8 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
     _clear_read_clock(job)
     if live is not None:
         # Terminating is not gone: a finalizer can hold it for ever; CmapiPruneStuck says when it has waited too long.
-        _prune_wait(repo, jobs, row, job, ctx.delivery.poll_seconds, f"namespace still present ({live.get('status', {}).get('phase', 'Unknown')})")
+        phase = live.get("status", {}).get("phase", "Unknown")
+        _prune_wait(repo, jobs, row, job, ctx.delivery.poll_seconds, f"namespace still present ({phase}){unsent}")
         return
     event = E.SYNCED if retrying else E.PRUNE_CONFIRMED
     repo.move(row, event, ACTOR[mode], "absence confirmed by a successful read")
