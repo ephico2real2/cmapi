@@ -521,6 +521,7 @@ def _delete_conflict(ctx, repo, jobs, row, job, deliverer, uid: str, smoke: bool
         return _prune_wait(repo, jobs, row, job, ctx.delivery.poll_seconds,
                            f"{row.namespace} was removed while its delete was refused (409)")
     if seen == uid:
+        log.warning("prune_version_conflict", request_id=row.request_id, namespace=row.namespace, error=str(exc)[:300])
         # A stale read counts against syncTimeout. The next poll repeats every check, including the smoke workload count.
         # The clock may have started at an outage, so the note at its end says only what is true of both.
         return _cannot_read(ctx, repo, jobs, row, job, f"{row.namespace} changed resourceVersion before delete (409)",
