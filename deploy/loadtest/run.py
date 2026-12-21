@@ -310,6 +310,33 @@ def success_sample(client, report, label):
     availability(client, report, label, before, Counter({"plans 200": 1, "quotas 200": 1}))
 
 
+def burst_kpi(client):
+    """Allow 30 seconds for a busy pod to accept the mid-burst KPI read (#1209)."""
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        try:
+            return client.api("/admin/kpi")
+        except HTTPError as exc:
+            with exc:
+                try:
+                    problem = json.load(exc)
+                except ValueError:
+                    problem = {}
+            code = problem.get("code") if isinstance(problem, dict) else None
+            if exc.code != 503 or code != "overloaded":
+                raise RuntimeError(f"/admin/kpi: HTTP {exc.code} {code or exc.reason}") from exc
+
+            # cmapi sends Retry-After as delay-seconds (RFC 9110 §10.2.3), normally 1 for overload.
+            try:
+                delay = int(exc.headers.get("Retry-After", "1"))
+            except ValueError:
+                delay = 1
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(max(1, delay), 5, remaining))
+    raise TimeoutError("/admin/kpi: HTTP 503 overloaded for 30 seconds")
+
+
 def burst(client, traffic, report, directory, pool, full, jitter):
     label = "P4" if full else "P3 pulse"
     if full:
@@ -327,7 +354,7 @@ def burst(client, traffic, report, directory, pool, full, jitter):
     time.sleep(45)
     from observe import components
 
-    api = client.api("/admin/kpi")
+    api = burst_kpi(client)
     inspect_api(client, report, api, label)
     components(client, report, api, label, jitter)
     if full:

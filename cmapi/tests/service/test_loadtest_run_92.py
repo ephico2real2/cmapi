@@ -973,6 +973,71 @@ def test_the_budget_run_refuses_anything_but_one_api_pod_of_the_stated_size():
         run.one_api_pod([pod])
 
 
+def kpi_error(status=503, code="overloaded", retry_after="1"):
+    from io import BytesIO
+    from urllib.error import HTTPError
+
+    headers = {} if retry_after is None else {"Retry-After": retry_after}
+    body = BytesIO(json.dumps({"code": code}).encode())
+    return HTTPError("/api/v1/admin/kpi", status, "Service Unavailable", headers, body)
+
+
+@pytest.fixture
+def burst_read(monkeypatch, tmp_path):
+    """Exercise the mid-burst read without running k6 or waiting for the 45-second warmup."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    import observe
+    import run
+
+    waits = []
+    monkeypatch.setattr(run, "time", SimpleNamespace(monotonic=lambda: sum(waits), sleep=waits.append))
+    for name in ("quiet_cpu", "success_sample", "route_counts", "inspect_api", "availability"):
+        monkeypatch.setattr(run, name, Mock())
+    monkeypatch.setattr(observe, "components", Mock())
+    with run.gzip.open(tmp_path / "pulse.json.gz", "wt") as log:
+        log.write(json.dumps(dict(type="Point", metric="validator_busy", data={"value": 1})))
+    client = Mock()
+
+    def pulse():
+        run.burst(client, None, {"templateSubmitSeconds": 1}, tmp_path, Mock(), False, 0)
+        return run.inspect_api.call_args.args[2]
+
+    return pulse, client.api, waits
+
+
+@pytest.mark.parametrize("header,delay", [("3", 3), (None, 1), ("999999999", 5)])
+def test_burst_retries_overloaded_and_uses_the_kpi_response(burst_read, header, delay):
+    from unittest.mock import call
+
+    pulse, api, waits = burst_read
+    response = {"kpis": []}
+    api.side_effect = [kpi_error(retry_after=header), response]
+    assert pulse() is response
+    assert api.call_args_list == [call("/admin/kpi"), call("/admin/kpi")]
+    assert waits == [45, delay]
+
+
+def test_burst_stops_at_the_overload_deadline(burst_read):
+    pulse, api, waits = burst_read
+    api.side_effect = [kpi_error(retry_after="4") for _ in range(9)]
+    with pytest.raises(TimeoutError, match="/admin/kpi.*503.*overloaded"):
+        pulse()
+    assert waits == [45] + [4] * 7 + [2]
+    assert api.call_count == 8
+
+
+@pytest.mark.parametrize("status,code", [(503, "validator-busy"), (500, "overloaded")])
+def test_burst_stops_immediately_for_other_errors(burst_read, status, code):
+    pulse, api, waits = burst_read
+    api.side_effect = kpi_error(status, code)
+    with pytest.raises(RuntimeError, match=f"/admin/kpi.*{status}.*{code}"):
+        pulse()
+    api.assert_called_once_with("/admin/kpi")
+    assert waits == [45]
+
+
 def test_availability_counts_the_requests_refused_before_routing(monkeypatch):
     """#1190: cmapi counts a 503 overloaded under the route "unmatched"; k6 counts it under the page it asked for."""
     import run
