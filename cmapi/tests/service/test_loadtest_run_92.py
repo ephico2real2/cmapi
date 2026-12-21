@@ -1033,7 +1033,7 @@ def test_burst_stops_at_the_overload_deadline(burst_read):
     """The last wait ends at the deadline, and a read follows it before the run gives up."""
     pulse, api, waits = burst_read
     api.side_effect = [kpi_error(retry_after="4") for _ in range(10)]
-    with pytest.raises(TimeoutError, match="/admin/kpi.*503.*overloaded"):
+    with pytest.raises(TimeoutError, match="/admin/kpi.*503.*overloaded.*9 reads refused"):
         pulse()
     assert waits == [45] + [4] * 7 + [2]
     assert api.call_count == 9
@@ -1057,9 +1057,11 @@ def test_burst_stops_immediately_for_other_errors(burst_read, error, reason):
     assert waits == [45]
 
 
-def test_burst_expects_its_own_refused_kpi_reads_in_the_availability_counts(monkeypatch, tmp_path):
+@pytest.mark.parametrize("refused,k6_refused", [(0, 0), (1, 0), (3, 2), (8, 1)])
+def test_burst_expects_its_own_refused_kpi_reads_in_the_availability_counts(monkeypatch, tmp_path, refused, k6_refused):
     """#1209: cmapi counts a GET refused before routing under the route "unmatched", which route_counts takes as
-    "quotas 503". A refused /admin/kpi read of the runner is in cmapi's counts and not in k6's, so a sound run failed."""
+    "quotas 503". A refused /admin/kpi read of the runner is in cmapi's counts and not in k6's, so a sound run failed.
+    The runner's refusals are added to k6's own "quotas 503", never in place of them."""
     from types import SimpleNamespace
     from unittest.mock import Mock
 
@@ -1069,9 +1071,10 @@ def test_burst_expects_its_own_refused_kpi_reads_in_the_availability_counts(monk
     counted = Counter()
 
     class Cluster:
-        """cmapi refuses the first /admin/kpi read before routing and answers the second; Prometheus reads its counts."""
+        """cmapi refuses the first `refused` /admin/kpi reads before routing and answers the next; Prometheus reads its
+        counts."""
 
-        answers = [kpi_error(), {"kpis": []}]
+        answers = [kpi_error() for _ in range(refused)] + [{"kpis": []}]
 
         def api(self, path):
             answer = self.answers.pop(0)
@@ -1085,6 +1088,8 @@ def test_burst_expects_its_own_refused_kpi_reads_in_the_availability_counts(monk
 
     def k6(*args):
         counted["GET", "/api/v1/quotas", "200"] += 3
+        if k6_refused:  # no series at all when k6 had no refusal, as Prometheus has none
+            counted["GET", "unmatched", "503"] += k6_refused
         return Mock()
 
     waits = []
@@ -1093,8 +1098,8 @@ def test_burst_expects_its_own_refused_kpi_reads_in_the_availability_counts(monk
         monkeypatch.setattr(run, name, Mock())
     monkeypatch.setattr(observe, "components", Mock())
     with run.gzip.open(tmp_path / "pulse.json.gz", "wt") as log:
-        for _ in range(3):
-            point = dict(type="Point", metric="http_req_duration", data=dict(value=5, tags=dict(name="quotas", status="200")))
+        for status in ["200"] * 3 + ["503"] * k6_refused:
+            point = dict(type="Point", metric="http_req_duration", data=dict(value=5, tags=dict(name="quotas", status=status)))
             log.write(json.dumps(point) + "\n")
         log.write(json.dumps(dict(type="Point", metric="validator_busy", data={"value": 1})) + "\n")
     report = new_report("kpi", None)
@@ -1102,10 +1107,13 @@ def test_burst_expects_its_own_refused_kpi_reads_in_the_availability_counts(monk
 
     run.burst(Cluster(), None, report, tmp_path, SimpleNamespace(submit=k6), False, 0)
     (pulse,) = report["kpis"]["api-availability"]["observations"]
-    assert pulse["metricCounts"] == pulse["clientCounts"] == {"quotas 200": 3, "quotas 503": 1}
-    assert pulse["ok"] and pulse["observed"] == pytest.approx(0.75)
-    assert report["kpiReadsRefused"] == 1
-    assert report["burstErrorShare"] == 0
+    total = refused + k6_refused
+    expected = {"quotas 200": 3} | ({"quotas 503": total} if total else {})
+    assert pulse["metricCounts"] == pulse["clientCounts"] == expected
+    assert pulse["ok"] and pulse["observed"] == pytest.approx(3 / (3 + total))
+    assert report["kpiReadsRefused"] == refused
+    assert report["burstErrorShare"] == pytest.approx(k6_refused / (3 + k6_refused))
+    assert report["validatorBusy"] == 1
 
 
 def test_availability_counts_the_requests_refused_before_routing(monkeypatch):
