@@ -574,10 +574,10 @@ class KubeError(RuntimeError):
         super().__init__(f"{status} on {path}: {body[:300]}")
         self.status, self.path = status, path
         # A delete whose UID precondition failed: the API server's 409 names the UID it found, and the cut above can drop it
-        # (#1052). Both of Kubernetes' checks write "Precondition failed: UID in precondition: A, UID in object meta: B"
-        # (release-1.31: pkg/registry/core/namespace/storage/storage.go Delete, apiserver/pkg/storage/interfaces.go Check).
-        found = re.search(r"UID in object meta: ([\w-]+)", body) if status == 409 else None
-        self.found_uid: str | None = found.group(1) if found else None
+        # (#1052). Kubernetes v1.31.4 writes "UID in object meta: B" (namespace/storage/storage.go Delete, apiserver
+        # storage/interfaces.go Check) or "does not match the UID in record (B)" (apiserver registry/rest/delete.go BeforeDelete).
+        found = re.search(r"UID in object meta: ([\w-]+)|UID in record \(([\w-]+)\)", body) if status == 409 else None
+        self.found_uid: str | None = (found.group(1) or found.group(2)) if found else None
 
 
 def uid_of(obj: Mapping[str, Any] | None) -> str | None:
