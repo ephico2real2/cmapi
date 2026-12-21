@@ -1,7 +1,7 @@
 # cmapi build tracker
 
 What is done, what is in progress, what remains, and which cluster proved each thing. The next-step instructions are in
-[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-19 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
+[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-21 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
 
 **2026-11-15, 05:00Z.** `main` is at `08f7fe5`. The PRs merged since, the CRC state and the next steps are in the handover's section "State on 2026-11-15". In short:
 
@@ -19,7 +19,99 @@ What is done, what is in progress, what remains, and which cluster proved each t
 Mac, **CRC** is OpenShift Local. "None" means it has not run anywhere. A kind pass never counts as a CRC pass.
 
 
-## Current: 2026-12-19
+## Current: 2026-12-21
+
+The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR and issue comments, the owner's decisions file, `workbench/cmapi/out-92-pr3/` and the review notes; the coordinator checks it. Times are UTC and come from `gh` (`mergedAt`, `closedAt`). It adds to the section below, which is history, and wins where they differ. "Proof" says where a result came from: CI is GitHub Actions, kind is a throwaway cluster on the Mac, CRC is OpenShift Local.
+
+`main` is `3f072d8d` (PR #1206, merged 2026-12-21T22:55:10Z). At 23:11Z the push runs for `8a5a0a44` and `3f072d8d` were still in progress; the runs for `a38da8b2`, `497a748d` and `6d1e7812` were `success`. The push run for `9aa4ed2f` (PR #1188, 2026-12-20T05:38Z) failed once: `service-shard (4)`, `test_kpis.py::test_a_transaction_in_another_database_of_the_server_is_not_cmapis` (`assert 0.01134 == 0.0`, run 50586968848). The next push run passed. No issue for it was found: file it as a flaky test.
+
+**Merged since `2b0b32a4`** (`gh pr view`; each merge commit is an ancestor of origin/main):
+
+| PR | Merged | Closes | What it delivered | Proof |
+|---|---|---|---|---|
+| #1177 | 12-19 07:58Z | #1175 | An unreadable cpu or memory quota counts at the namespace's live requests (`21373c61`) | CI |
+| #1187 | 12-20 05:38Z | none | Records of 2026-12-19 | CI |
+| #1188 | 12-20 05:38Z | none | docs/01, 02 and 17 as built after the merges of 2026-12-18 and 19 | CI |
+| #1193 | 12-20 06:15Z | #1180 | `POST /capacity:check` with a namespace sizes the increase from the quota ledger, not `quota_now` (`a38da8b2`). Opus 5.5 wrote it, Codex gpt-6.3-astra was reviewer 1, Fable 5.2 reviewer 2 | CI (17 success, 1 skipped) |
+| #1173 | 12-21 21:55Z | #1153 | The last deletes by name go from the CRC run: docs/13 step 23, `crc-guard.py`, the release path (`deploy/release-chart.py`) and the reader example (`497a748d`). Codex gpt-6.3-astra wrote it, Opus 5.5 was reviewer 1, Fable 5.2 reviewer 2 | CI (18 success, 1 skipped); real Helm v4.3.1 on kind 1.35.8, run4 with 0 failures over 10 steps; nothing ran on CRC |
+| #1194 | 12-21 22:15Z | #1156, #1183, #1185 | The local reference app deletes only the namespace the delete was planned for, reports success once it is gone, and never touches a namespace cmapi does not manage (`6d1e7812`). Record: `docs/reviews/2026-12-19-issue-1156/README.md` | CI |
+| #1128 | 12-21 22:53Z | none (Part of #92); #1129, #1130, #1146, #1148, #1190, #1191 were closed by hand | The #92 load-test harness: phases, observation, faults, KPI checks and mutants M1 to M3 (`8a5a0a44`) | CI; the counting run below |
+| #1206 | 12-21 22:55Z | #1202 | The prune's delete carries the namespace's `resourceVersion` next to its UID, so a label removed between the read and the delete is seen (`3f072d8d`) | CI |
+
+PR #1128's own body still says "Draft. Not ready to review yet" and "Codex gpt-6.2-astra wrote the code"; it was not updated before the merge.
+
+**#1126 is closed** (2026-12-21T22:54:14Z) by the counting run of 2026-12-20, on kind with CRC stopped, harness `b5324336` (merged in #1128). Evidence: `workbench/cmapi/out-92-pr3/budget.1OFIvg` (its `revision.txt` holds `b5324336d85e09077eb1c55e5c9ac61a8dc29ac5`). The run took one API pod of prod's size (2 CPUs, 1Gi, `CMAPI_MAX_CONCURRENT_REQUESTS=20`) at one pod's share of the design load (a third, since prod runs 3 pods: decision 58), with 5,000 namespaces and the four page routes started 0/300/600/900 ms apart (decision 59). From the comment on #1126:
+
+| Route | Requests | p95 ms | Budget ms |
+|---|---:|---:|---:|
+| quotas | 501 | 147.1 | 300 |
+| requests | 500 | 72.2 | 300 |
+| expirations | 501 | 124.5 | 300 |
+| namespaces | 501 | 71.4 | 300 |
+| all pages | 2003 | 123.4 | 300 |
+| suggest | 4001 | 36.6 | 150 |
+
+0 errors, 0 overloaded, 0 dropped; API throttling 0.0; `/livez` p95 0.029 s with no gap over 1.05 s; no restart; the VM's OOM count 0. Two reviewers (Opus 5.5 and Fable 5.2) checked the harness; the run passes under the stricter rules they added. **The ramp:** every step is within budget up to 1 share, a step at 2 shares is past it, and the first 503 `overloaded` comes at 4 shares. Under that overload the readiness probe timed out and the portal answered 502: #1207.
+
+**Closed with proof on 2026-12-21 at 22:53Z to 22:54Z** (`gh issue view`): #1126, #1129, #1130, #1146, #1148, #1190, #1191. **#1147 stays open** (the `kind create` failure): the comment of 22:54:05Z says its cause is still not proven; #1128 sets the cleanup trap before `up.sh` and keeps the evidence in `state/kind-failure/`, and both runs of 2026-12-19 and 12-20 created the cluster on the first try with CRC stopped.
+
+**CRC.** Stopped 2026-12-20T05:04Z for the load runs, on the owner's word (decision 61: "Ok stop crc"). Started again by about 06:39Z (the start log's last write is 06:42Z; the exact start time is not in the log). The pod list after the start has 116 `Running` and 31 `Completed`, the same counts as before the stop (`crc-before-stop3.txt`, `crc-after-start3.txt`). The after-start file was last written 2026-12-21, so it may not be the first read after the start. Everything the load runs made was on kind.
+
+**Decision 60** (`workbench/cmapi/decisions/2026-12-01-owner-answers.md`, 2026-12-19). The owner, after the reviews of #1177 and #1173: "it looks like the new codex gpt model is getting great reviews", then "Pls use gpt astra 6.3 high in combination with fable as well". Added the same day: "Tell this astra 6.3 to give you solutions snd you can verify with opus or fable as needed". The coordinator's reading, recorded as such: Codex gpt-6.3-astra runs at `high` for every task (decision 57 said `xhigh` across layers); Codex is reviewer 1 and the default author of a solution (design, code and tests); Fable 5.2 is reviewer 2 and still writes complex work; Opus 5.5 still writes and verifies; nobody reviews their own code. `CLAUDE.md`, "Who does what", says so.
+
+**Open PRs** (`gh pr list --state open`, 23:11Z): two.
+
+| PR | State | Head | What is known |
+|---|---|---|---|
+| #1199 | Draft | `cd5e3bc7` | Closes #1189, #1196 and #1174: an unreadable quota affects its own namespace only, and one limit (2⁶³−1) for every quantity reader. Codex's second review (`workbench/cmapi/review-1189/codex-review-2.md`) requests changes: R1 High (submit replaces an unknown restore capacity with `fits`), R2 High (an oversized restored quantity still raises during approval and usage), R3 Low (the efficiency report promises a diagnostic the quota list may omit). Fable 5.2 is fixing R1 to R3 (from the coordinator's brief; not in `gh`). Reviewer 2's finding on the same PR is #1211, which predates it |
+| #1208 | Ready | `3a00a0d2` | Closes #1059: the contrast test (axe) reads the tooltip at rest, not while it fades. At read time `mergeStateStatus` was BLOCKED with the checks queued or running: it merges when CI is green |
+
+**Filed since #1184** (`gh api repos/.../issues/N`, read 2026-12-21; PRs marked):
+
+| Issue | State | Sev | Title (shortened) |
+|---|---|---|---|
+| #1185 | closed by #1194 | medium | The local app's worker applies over a namespace cmapi does not manage |
+| #1186 | open, Backlog | low | The local app adds an error event every second while the cluster is down |
+| #1189 | open, In-Progress | medium | `GET .../usage`, `analysis?live=true` and the daily sweep fail on one unreadable quota quantity (fix: draft #1199) |
+| #1190 | closed (#1128) | medium | #92 harness: the api-availability check leaves out refused requests |
+| #1191 | closed (#1128) | medium | #92 harness: `guard()` refuses only the kind cluster `cmapi-test` |
+| #1192 | open, Backlog | low | Low batch from #1128 |
+| #1195 | open, Backlog | low | `receipts.sh` and `crc-rollback.sh` do not know the chart's Ingress and PodDisruptionBudget |
+| #1196 | open, In-Progress | medium | Applying a recommendation answers 500 on one unreadable quota quantity in Git (fix: draft #1199) |
+| #1197 | open, Backlog | low | `quota_now` ignores the short names `cpu` and `memory` |
+| #1198 | open, Backlog | low | `analysis?live=true` answers `insufficient-data` for every resource that has a quota: is that intended? |
+| #1200 | open, Backlog | low | A change of a namespace whose quota in Git is unreadable answers 500 (docstring says on purpose): decide |
+| #1201 | open, Backlog | low | Revert: the hold and the capacity check read the quota ledger at two moments |
+| #1202 | closed by #1206 | medium | The service's prune deletes by UID alone |
+| #1203 | open, In-Progress | medium | The local demo stops at step 4 since 2026-12-15, cannot show a refused prune; INSTALL.md names the wrong ClusterRole |
+| #1204 | open, Backlog | low | A namespace made between the worker's read and its apply is still taken over |
+| #1205 | open, Backlog | low | Local reference app, Low batch |
+| #1207 | open, In-Progress | medium | At four times a pod's share the portal answered 502 for about 6 s, where the API should refuse with 503. Cause measured (comment of 2026-12-21T21:34Z): the pod's readiness probe (3 s timeout) failed 11 times from 06:36:24Z to 06:39:07Z, then nginx logged `no live upstreams` 240 times and answered 502 itself. The pod did not restart. The fix is to be researched: keep `/readyz` out of the busy pool or survive a burst; nginx could answer 503 with `Retry-After` |
+| #1209 | open, no work tag | medium | Load test: one 503 `overloaded` from `/admin/kpi` aborts a kpi or full run |
+| #1210 | open, Backlog | low | Load test: the ramp still sends the four page requests together, and a cluster started midway goes unnoticed |
+| #1211 | open, no work tag | medium | A change of a namespace answers 500 when Git's own quota holds a value cmapi cannot read (found by Fable 5.2 in the review of #1199; predates it) |
+| #1212 | open, Backlog | low | Portal check 749 never measured the Adopt tooltip, and its title no longer matches the page |
+
+(#1187, #1188, #1193, #1194, #1199, #1206 and #1208 are pull requests.) #1209 and #1211 are Medium and have no work tag: the coordinator tags them. Counts of `issue-register.md` (read 2026-12-21T23:11Z, at `3f072d8d`): 828 issues, 308 open, 520 closed, 2 open without exactly one work tag (#1209 and #1211), 611 with no parent. Open `sev:high`: #35, #60, #157, #764, #770, #1147.
+
+**Stories #13 to #29: 15 of 17 closed** (`gh issue view`: #16 and #28 open, both `In-Progress`). The load proof that both needed is done (#1126, above).
+- **#16:** still needs one fired alert and the fleet-dependencies picture on CRC (CRC is up), then the owner's approval.
+- **#28:** needs the owner's read-only deploy key for `cmapi-cluster-configs` and two answers (the proof namespace `abc-argoproof-dev`; whether Argo CD adopts the `cmap-live-*` folders). Then the bootstrap install with `--environment crc`, the Argo CD walk, the v1 freeze, the final walk and the owner's approval. Argo CD Core is installed on CRC but nothing is synced (section below).
+
+**Lessons.**
+- A closing keyword inside a sentence that denies it still closes. PR #1128 says "Part of #92" and closed nothing: its issues were closed by hand after the counting run, each with a comment.
+- A body that was true when a PR was a draft goes stale at merge (#1128's). Update it before merging.
+
+**Next, in order (the coordinator's plan; not an owner decision).**
+1. #1199: Fable fixes R1 to R3, a re-review, merge (closes #1189, #1196, #1174). #1208: merge on green CI.
+2. #1207 (Medium, readiness under overload) with research; then #1209 and #1211 (Medium); then #1203.
+3. #1147: keep the evidence of the next failed `kind create`; the cause is not proven.
+4. The Low batches (#1186, #1192, #1195, #1197, #1198, #1200, #1201, #1204, #1205, #1210, #1212).
+5. CRC: the owner's deploy key and two answers, then `--environment crc` and the Argo CD walk (#28); #16's alert and picture; the v1 freeze and the final walk.
+6. Measure migration 0021's write pause on a production-sized copy before any real instance (#1122).
+
+
+## Previous: 2026-12-19 (superseded by the section above)
 
 The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR and issue comments, the owner's decisions file, `workbench/cmapi/notes-1173-kind/` and `workbench/cmapi/argocd-install-crc-20261219.log`; the coordinator checks it. Times are UTC. It adds to the section below, which is history. "Proof" says where a result came from: CI is GitHub Actions, kind is a throwaway cluster on the Mac, CRC is OpenShift Local.
 
