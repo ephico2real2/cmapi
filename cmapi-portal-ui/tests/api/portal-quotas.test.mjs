@@ -8,8 +8,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AxeBuilder } from "@axe-core/playwright";
 import { chromium } from "playwright";
+import { axeAtRest } from "../axe-at-rest.mjs";
 import { withoutProposed } from "../proposed.mjs";
 import { capacityFleet, policyFleet, REFERENCE_KEYS, rejectionsFrom, SA_ALLOW, SA_ROLES, SAMPLES, servePortal, startApi, startIssuer, USERS } from "./standin.mjs";
 import { KIND_OF, quotasRoundState, ridOf } from "./standin-quotas.mjs";
@@ -1016,7 +1016,7 @@ try {
           assert.deepEqual(wide.boxes, [], `${name} ${width} ${theme}: no table scrolls sideways in its own box`);
           const text = await page.locator("#root").innerText();
           assert.ok(!/\{\{|undefined|NaN/.test(text), `${name} ${width} ${theme}: no leftover placeholder`);
-          const scan = await new AxeBuilder({ page }).include("#root").analyze();
+          const scan = await axeAtRest(page, { include: ["#root"] });
           scans++;
           assert.deepEqual(scan.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`), [], `axe on ${name} at ${width} ${theme}`);
           if (shots) await page.screenshot({ path: join(shots, `${name.replace(/\s+/g, "-")}-${width}-${theme}.png`), fullPage: true });

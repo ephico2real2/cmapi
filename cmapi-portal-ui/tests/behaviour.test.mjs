@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AxeBuilder } from "@axe-core/playwright";
 import { chromium } from "playwright";
+import { axeAtRest } from "./axe-at-rest.mjs";
 import { checkComboBoxLifecycle } from "./combobox.mjs";
 import { serve } from "../../tests/portal/views.mjs";
 
@@ -94,7 +94,7 @@ try {
   }).map((o) => o.id));
   assert.deepEqual(hidden, [], "every option of the open type-ahead is on the screen");
   // The list is in document.body, outside .cp-combo (#535), so axe is pointed at both.
-  const open1 = await new AxeBuilder({ page }).include(".cp-combo").include("#q-sug").analyze();
+  const open1 = await axeAtRest(page, { include: [".cp-combo", "#q-sug"] });
   assert.deepEqual(open1.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id), [], "axe on the open type-ahead");
   await checkComboBoxLifecycle(page, page.locator("#q-search"), "#q-sug", "pay", "#nonprod/requests");
 
