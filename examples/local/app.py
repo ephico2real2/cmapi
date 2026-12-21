@@ -515,9 +515,9 @@ def cancel(rid: str, who: Identity = Depends(caller)):
 
 
 # A refused prune leaves the request `awaiting_prune` with the name's lock. This app has no other end for it than the two below.
-REFUSED_PRUNE_NEXT = ("The namespace that is there now was left alone, and this request waits. Confirm the prune again when "
-                      "no namespace has the name, or when the planned one has its label cmapi.net/managed=true again. Delete "
-                      "the one that is there by hand only if it is yours to delete")
+REFUSED_PRUNE_NEXT = ("This request waits. Confirm the prune again when no namespace has the name, or when the planned one has "
+                      "its label cmapi.net/managed=true again. Delete the one that is there by hand only if it is yours to "
+                      "delete")
 
 
 @app.post("/api/v1/admin/prune:confirm", dependencies=NO_DRY_RUN)

@@ -26,6 +26,7 @@ import importlib.util
 import json
 import sys
 import threading
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -79,19 +80,20 @@ if args[:2] == ["get", "resourcequota"]:
     end()
 if args[0] == "get":
     if state["uid"]:
-        print(json.dumps({"metadata": {"name": args[2], "uid": state["uid"], "resourceVersion": state.get("rv", "1"),
-                                       "labels": state["labels"]}}))
+        print(json.dumps({"kind": "Namespace", "metadata": {
+            "name": args[2], "uid": state["uid"], "resourceVersion": state.get("rv", "1"), "labels": state["labels"]}}))
     elif "--ignore-not-found" not in args:
         end("Error from server (NotFound)")
     end()
 assert args[0] == "delete", args
-if "--raw" not in args and args[1].lower() not in ("namespace", "namespaces", "ns"):
-    state["deletes"].append({"object": args[1] + "/" + args[2]})
+kind, name = args[args.index("--") + 1:] if "--" in args else args[1:3]
+if "--raw" not in args and kind.lower() not in ("namespace", "namespaces", "ns"):
+    state["deletes"].append({"object": kind + "/" + name})
     end()
 state.update(state.pop("before_delete", {}))
 by_uid = "--raw" in args
 body = json.loads(sent) if sent else {}
-state["deletes"].append({"path": args[args.index("--raw") + 1], "body": body} if by_uid else {"by_name": args[2]})
+state["deletes"].append({"path": args[args.index("--raw") + 1], "body": body} if by_uid else {"by_name": name})
 if state["uid"] is None:
     end("" if "--ignore-not-found" in args else "Error from server (NotFound)")
 wanted = body.get("preconditions", {})
@@ -148,6 +150,10 @@ def local(ex, monkeypatch, cluster):
     monkeypatch.setattr(app, "public_record", lambda record: record)
     app.app.dependency_overrides[app.caller] = lambda: OPERATOR
     return app
+
+
+NOT_MANAGED = pytest.mark.parametrize("labels", [{"team": "payments"}, {"cmapi.net/managed": "false"}],
+                                      ids=["no label", "the label is false"])
 
 
 def planned_delete(local):
@@ -228,7 +234,7 @@ def test_a_plan_without_a_uid_is_refused(local, cluster):
     answer = confirm(local)
     assert (cluster["uid"], cluster["deletes"]) == (REPLACEMENT, []), "deleted by name"
     assert (answer.status_code, answer.json()["code"]) == (412, "precondition-failed"), answer.text
-    assert "holds no UID" in answer.json()["detail"] and "was left alone" in answer.json()["detail"]
+    assert "holds no UID" in answer.json()["detail"]
     assert request.state == local.S.AWAITING_PRUNE
 
 
@@ -245,23 +251,37 @@ def test_a_cluster_that_does_not_answer_is_never_read_as_gone(local, cluster):
     assert request.state == local.S.AWAITING_PRUNE
 
 
-def test_a_delete_of_a_namespace_that_cmapi_does_not_manage_is_refused(local, cluster):
+@NOT_MANAGED
+def test_a_delete_of_a_namespace_that_cmapi_does_not_manage_is_refused(local, cluster, labels):
     """#1183: someone made their own namespace under the name, and the folder of the old one is still in Git."""
-    cluster.set(uid="uid-strangers", labels={})
+    cluster.set(uid="uid-strangers", labels=labels)
     answer = TestClient(local.app).delete(NAMESPACE_URL)
     assert (answer.status_code, answer.json().get("code")) == (409, "namespace-exists-unmanaged"), answer.text
     assert (local.REQS, local.LOCKS, cluster["deletes"]) == ({}, {}, [])
 
 
-def test_a_namespace_whose_managed_label_was_removed_since_the_plan_is_left_alone(local, cluster):
+@NOT_MANAGED
+def test_a_namespace_whose_managed_label_was_removed_since_the_plan_is_left_alone(local, cluster, labels):
     """#1183: the same namespace, and cmapi manages it no more. The service refuses it at its prune too."""
     request = planned_delete(local)
-    cluster.set(labels={"team": "payments"})
+    cluster.set(labels=labels)
     answer = confirm(local)
     assert (cluster["uid"], cluster["deletes"]) == (PLANNED, [])
     assert (answer.status_code, answer.json()["code"]) == (412, "precondition-failed"), answer.text
     assert "cmapi.net/managed=true" in answer.json()["detail"]
     assert request.state == local.S.AWAITING_PRUNE and request.events[-1]["note"] == answer.json()["detail"]
+
+
+def test_a_refusal_does_not_say_that_a_namespace_already_being_deleted_was_left_alone(local, cluster):
+    """Second review, finding 3: a delete was accepted, a finalizer holds the namespace, and then its label goes."""
+    planned_delete(local)
+    cluster.set(finalizer=True)
+    assert confirm(local).status_code == 202
+    cluster.set(labels={})
+    answer = confirm(local)
+    assert answer.status_code == 412, answer.text
+    assert "left alone" not in answer.json()["detail"]
+    assert "If a delete was already sent, it may still remove the namespace" in answer.json()["detail"]
 
 
 def test_a_label_removed_between_the_last_read_and_the_delete_keeps_the_namespace(local, cluster):
@@ -290,13 +310,38 @@ def test_a_namespace_that_changed_between_the_last_read_and_the_delete_is_delete
     assert cluster["deletes"][-1]["body"]["preconditions"] == {"uid": PLANNED, "resourceVersion": "2"}
 
 
-@pytest.mark.parametrize("answer", ["not JSON", "null", "[]", "{}", '{"metadata": {"uid": null, "resourceVersion": "1"}}',
-                                    '{"metadata": {"uid": "", "resourceVersion": "1"}}', '{"metadata": {"uid": "u"}}'])
-def test_an_answer_that_is_not_a_namespace_is_a_failed_read(local, monkeypatch, answer):
-    """Review F2: none of these is "there is no namespace", and none has the UID that says which namespace it is."""
+def namespace_json(kind="Namespace", **metadata) -> str:
+    return json.dumps({"kind": kind, "metadata": {"name": NS, "uid": PLANNED, "resourceVersion": "1", **metadata}})
+
+
+@pytest.mark.parametrize("answer", [
+    "not JSON", " \n", "null", "[]", "{}", namespace_json(uid=None), namespace_json(uid=""),
+    namespace_json(resourceVersion=None), namespace_json(kind="Pod"), namespace_json(name="another"),
+    namespace_json(labels=None), namespace_json(labels=[])])
+def test_an_answer_that_is_not_the_namespace_is_a_failed_read(local, monkeypatch, answer):
+    """Review F2: none of these is "there is no namespace", and none says which namespace has the name."""
     monkeypatch.setattr(local.CLUSTER, "kubectl", lambda *args, **kwargs: answer)
     with pytest.raises(local.KubectlFailed):
         local.CLUSTER.namespace(NS)
+
+
+def test_a_namespace_without_labels_is_read(local, monkeypatch):
+    """The API server leaves `labels` out when there are none, and cmapi does not manage that namespace."""
+    monkeypatch.setattr(local.CLUSTER, "kubectl", lambda *args, **kwargs: namespace_json())
+    assert local.CLUSTER.namespace(NS)["metadata"]["uid"] == PLANNED
+    assert TestClient(local.app).delete(NAMESPACE_URL).json()["code"] == "namespace-exists-unmanaged"
+
+
+@pytest.mark.parametrize("answer", [namespace_json(kind="Pod", uid=REPLACEMENT), " \n"],
+                         ids=["another object", "a blank line"])
+def test_an_answer_that_is_not_the_namespace_does_not_end_the_wait_of_a_prune(local, monkeypatch, answer):
+    """Second review, finding 1: after the delete, each of these was read as "the planned namespace is gone"."""
+    request = planned_delete(local)
+    monkeypatch.setattr(local.CLUSTER, "kubectl", Mock(side_effect=[
+        namespace_json(labels=MANAGED), "", answer]))       # the read before the delete, the delete, the read after it
+    reply = confirm(local)
+    assert (reply.status_code, reply.json().get("code")) == (503, "cluster-unreachable"), reply.text
+    assert request.state == local.S.AWAITING_PRUNE
 
 
 def test_no_answer_means_that_there_is_no_namespace(local, monkeypatch):
@@ -311,6 +356,15 @@ def test_a_kubectl_that_cannot_be_run_is_a_failed_read(local):
     answer = TestClient(local.app).delete(NAMESPACE_URL)
     assert (answer.status_code, answer.json()["code"]) == (503, "cluster-unreachable"), answer.text
     assert (local.REQS, local.LOCKS) == ({}, {})
+
+
+def test_kubectl_output_that_is_not_text_is_a_failed_read(local, tmp_path):
+    """Second review, finding 1: bytes that do not decode are a UnicodeError, which the 503 handler did not take."""
+    script = tmp_path / "bytes.py"
+    script.write_text("import sys\nsys.stdout.buffer.write(bytes([255]))\n")
+    local.CLUSTER.cmd = [sys.executable, str(script)]
+    with pytest.raises(local.KubectlFailed):
+        local.CLUSTER.namespace(NS)
 
 
 def test_a_second_confirmation_waits_for_the_first(local, monkeypatch):
@@ -376,6 +430,21 @@ def test_the_worker_ends_a_create_that_the_renderer_wrote(local, cluster, uid):
     assert cluster["labels"]["cmapi.net/managed"] == "true"
 
 
+def test_the_worker_ends_a_tier_change_that_the_renderer_wrote(local, cluster):
+    """Second review: an ordinary change reaches `synced` with the new tier's quota on the cluster."""
+    created = merged_create(local)
+    local.step(created)
+    small = cluster["quota"]["spec"]["hard"]
+    spec = replace(created.spec, tier="medium", request_id="req-2")
+    files = local.RENDER.render(spec, previous=created.files)
+    change = replace(created, id="req-2", state=local.S.MERGED, action="update", spec=spec, files=files, events=[])
+    local.REQS[change.id], local.GIT_PREV[change.id] = change, created.files
+    local.LOCKS[("OCP_LOCAL", NS)] = change.id
+    local.step(change)
+    assert (change.state, cluster["applies"], local.LOCKS) == (local.S.SYNCED, 2, {})
+    assert cluster["quota"]["spec"]["hard"] != small
+
+
 def test_a_quota_read_that_fails_is_not_taken_for_no_quota(local, cluster):
     """The worker's confirming read: a failure raises, so the request shows it, as a failed read of the namespace does."""
     cluster.set(down=True)
@@ -406,12 +475,13 @@ def test_the_worker_keeps_a_request_whose_namespace_it_cannot_read(local, cluste
     assert "Unable to connect" in request.events[0]["note"] and cluster["applies"] == 1
 
 
-def test_the_worker_does_not_apply_over_a_namespace_that_cmapi_does_not_manage(local, cluster):
+@NOT_MANAGED
+def test_the_worker_does_not_apply_over_a_namespace_that_cmapi_does_not_manage(local, cluster, labels):
     """#1185: someone made the namespace by hand after the plan's check. The apply would have taken it over."""
     request = merged_create(local)
-    cluster.set(uid="uid-strangers", labels={})
+    cluster.set(uid="uid-strangers", labels=labels)
     local.step(request)
-    assert (cluster["applies"], cluster["labels"]) == (0, {})
+    assert (cluster["applies"], cluster["labels"]) == (0, labels)
     assert request.state == local.S.SYNC_FAILED
     why = request.events[-1]["note"]
     assert NS in why and "this round applied nothing" in why and "cmapi.net/managed=true" in why
@@ -431,3 +501,13 @@ def test_the_prune_of_a_removed_file_deletes_the_object_that_cmapi_wrote(local, 
     previous = {"limitrange.yaml": f"apiVersion: v1\nkind: LimitRange\nmetadata:\n  name: {NS}-limits\n  namespace: {NS}\n"}
     local.CLUSTER.prune_objects(NS, ["limitrange.yaml"], previous)
     assert (cluster["uid"], cluster["deletes"]) == (PLANNED, [{"object": f"limitrange/{NS}-limits"}])
+
+
+@pytest.mark.parametrize("name", [f"--raw=/api/v1/namespaces/{NS}", "--all"])
+def test_the_name_of_a_removed_object_is_never_an_option_of_kubectl(local, monkeypatch, name):
+    """Second review, finding 2: `kubectl delete rolebinding --raw=/api/v1/namespaces/NAME` deletes that namespace with no
+    precondition (read with kubectl v1.37.1). After `--`, kubectl takes every argument as a kind or a name."""
+    command = Mock()
+    monkeypatch.setattr(local.CLUSTER, "kubectl", command)
+    local.CLUSTER.prune_objects(NS, ["old.yaml"], {"old.yaml": f"kind: RoleBinding\nmetadata:\n  name: {name}\n"})
+    command.assert_called_once_with("delete", "-n", NS, "--ignore-not-found", "--", "rolebinding", name)

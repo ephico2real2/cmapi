@@ -152,7 +152,7 @@ class KubectlFailed(RuntimeError):
 
 
 class NotThePlannedNamespace(RuntimeError):
-    """The namespace on the cluster is not one that this delete may remove, so nothing was deleted."""
+    """The namespace on the cluster is not one that this delete may remove."""
 
 
 def is_managed(namespace: Mapping[str, Any]) -> bool:
@@ -176,7 +176,7 @@ class KubeCluster:
     def kubectl(self, *args: str, stdin: str | None = None) -> str:
         try:
             p = subprocess.run([*self.cmd, *args], env=self.env, capture_output=True, text=True, input=stdin)
-        except OSError as exc:                  # no such program, or it may not be run
+        except (OSError, UnicodeError) as exc:  # no such program, it may not be run, or it wrote bytes that are not text
             raise KubectlFailed(f"kubectl {' '.join(args)}: {exc}") from exc
         if p.returncode != 0:
             raise KubectlFailed(f"kubectl {' '.join(args)}: {p.stderr.strip() or p.stdout.strip()}")
@@ -191,12 +191,14 @@ class KubeCluster:
 
     def prune_objects(self, namespace: str, removed: list[str], previous: Mapping[str, str]) -> None:
         """Deletes the objects of the files that a change removed. Only the kinds that cmapi writes inside a namespace: any
-        other kind stays, and a Namespace under any spelling of its kind most of all (delete_namespace is its one delete)."""
+        other kind stays, and a Namespace under any spelling of its kind most of all (delete_namespace is its one delete).
+        The name is Git's, so it comes after `--`: before it, kubectl takes the name `--raw=/api/v1/namespaces/NAME` as an
+        option, and deletes that namespace."""
         for path in removed:
             for d in yaml.safe_load_all(previous[path]):
                 if d and d["kind"] in WRITTEN_KINDS - {"Namespace"}:
-                    self.kubectl("delete", d["kind"].lower(), d["metadata"]["name"], "-n", namespace,
-                                 "--ignore-not-found")
+                    self.kubectl("delete", "-n", namespace, "--ignore-not-found", "--", d["kind"].lower(),
+                                 d["metadata"]["name"])
 
     def delete_namespace(self, name: str, uid: str | None) -> None:
         """Deletes the namespace with this UID, the one its plan read, and returns once it is gone (#1156).
@@ -242,22 +244,27 @@ class KubeCluster:
                                          f"UID {uid}, and the cluster has UID {found}")
         if not is_managed(live):
             raise NotThePlannedNamespace(f"{name} (UID {uid}) no longer has the label cmapi.net/managed=true, so cmapi does not "
-                                         "manage it")
+                                         "manage it. If a delete was already sent, it may still remove the namespace")
         return live
 
     def namespace(self, name: str) -> dict[str, Any] | None:
         """The namespace on the cluster, or None when the cluster says there is none. A read that fails raises (#1183), and
-        so does an answer without a UID and a resourceVersion: nothing says which namespace that is."""
+        so does an answer that is not this namespace with a UID and a resourceVersion."""
         out = self.kubectl("get", "namespace", name, "--ignore-not-found", "-o", "json", REQUEST_TIMEOUT)
-        if not out.strip():
+        if out == "":
             return None             # what --ignore-not-found prints for a namespace that is not there
         try:
             live = json.loads(out)
+            meta = live["metadata"]
+            if live["kind"] != "Namespace" or meta["name"] != name:
+                raise ValueError("another object")
             for key in ("uid", "resourceVersion"):
-                if not (isinstance(live["metadata"][key], str) and live["metadata"][key]):
+                if not (isinstance(meta[key], str) and meta[key]):
                     raise ValueError(f"metadata.{key} is empty")
+            if not isinstance(meta.get("labels", {}), dict):
+                raise ValueError("metadata.labels is not a mapping")
         except (ValueError, KeyError, TypeError) as exc:
-            raise KubectlFailed(f"kubectl get namespace {name}: the answer is not a namespace ({exc!r}): {out[:100]}") from exc
+            raise KubectlFailed(f"kubectl get namespace {name}: the answer is not that namespace ({exc!r}): {out[:100]}") from exc
         return live
 
     def quota(self, cluster_id: str, namespace: str) -> dict[str, Any] | None:
