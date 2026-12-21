@@ -1,7 +1,6 @@
-# CRC, the development cluster on this Mac. Pass with every upgrade, together with the lock file:
-#   helm upgrade --install cmapi deploy/helm/cmapi -n cmapi -f deploy/environments/crc.yaml -f deploy/images.lock.yaml
-# (deploy/release-crc.sh does exactly that). --set carries nothing here: helm upgrade starts from the
-# chart defaults and this file is the desired state.
+# CRC, the development cluster on this Mac. Run deploy/release-crc.sh --deploy-only
+# with an existing images.lock.yaml. It passes both files to Helm, records new
+# objects and handles the chart's Jobs by receipt. Running Helm directly skips those checks.
 #
 # Identity: the existing Keycloak and the existing LDAP server on this CRC (docs/11). The chart
 # installs neither; it writes one KeycloakRealmImport named cmapi into the existing Keycloak's

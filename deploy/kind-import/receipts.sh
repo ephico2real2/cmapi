@@ -159,17 +159,19 @@ delete_all_recorded() {
 #   receipts.sh check <scope> <kind>/<namespace or empty>/<name>...    step 3: fails on any there without its receipt
 #   receipts.sh delete <scope> <kind>/<namespace or empty>/<name>...   steps 18 and 20: delete_all_recorded
 #   receipts.sh record <scope> <kind> <namespace or empty> <name> <uid>   apply-test-identities.sh, after its create
+#   receipts.sh uid <scope> <kind> <namespace or empty> <name>   release-chart.py: the uid of the receipt, or nothing without one
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
   set -euo pipefail
   # shellcheck disable=SC2086  # CMAPI_OC may carry --kubeconfig
   oc_() { ${CMAPI_OC:-oc} "$@"; }
-  usage() { echo "usage: $0 check|delete <scope> <kind>/<namespace>/<name>..., or $0 record <scope> <kind> <namespace> <name> <uid>" >&2; exit 2; }
+  usage() { echo "usage: $0 check|delete <scope> <kind>/<namespace>/<name>..., $0 record <scope> <kind> <namespace> <name> <uid>, or $0 uid <scope> <kind> <namespace> <name>" >&2; exit 2; }
   mode=${1:-}
   shift || true
   case "$mode" in
     check) [ $# -ge 2 ] || usage; check_all_recorded "$@";;
     delete) [ $# -ge 2 ] || usage; delete_all_recorded "$@";;
     record) [ $# -eq 5 ] || usage; record_created "$@";;
+    uid) [ $# -eq 4 ] || usage; known_scope "$1"; file=$(receipt "$@"); [ ! -f "$file" ] || cat "$file";;
     *) usage;;
   esac
 fi

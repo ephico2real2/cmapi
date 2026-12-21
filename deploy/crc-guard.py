@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""deploy/crc-guard.py: the guards of the Wave 1 run on CRC, a shared cluster. Python's standard library and `oc` only; reads only, except
-`import-wait`, which may delete cmapi's own KeycloakRealmImport by name. Never prints a secret; TLS is always verified against CMAPI_CRC_CA.
+"""deploy/crc-guard.py: the guards of the Wave 1 run on CRC, a shared cluster. Reads only, except
+`import-wait`, which may delete cmapi's own KeycloakRealmImport by receipt. Never prints a secret; TLS is always verified against CMAPI_CRC_CA.
 
   preflight [--needs MI]       this is CRC and its kubeadmin, no kind cluster, nothing of cmapi's where nothing should be, request headroom
   headroom --needs MI          stop unless request headroom minus MI is at least 2 GiB
@@ -11,7 +11,7 @@
   watch LOG STOPFILE BASELINE  poll every realm every 5 s until LOG.done appears; on a breach write STOPFILE and report at 300 s
   gate STOPFILE                exit 1 if the run is stopped, or a watch that began is no longer looking
   watching STOPFILE            exit 1 unless the watch of this run has begun and is looking
-  import-wait STOPFILE         follow our import; withdraw it, by name, if it has not started in time
+  import-wait STOPFILE         follow our import; withdraw it by receipt if it has not started in time
 
 Exit codes: 0 fine, 1 stop, 2 usage."""
 from __future__ import annotations
@@ -359,10 +359,13 @@ def pod_failed(pod: dict) -> bool:
 
 
 def withdraw(reason: str) -> None:
-    """Delete our import, by name and only by name. The operator owns its Job and Secret through owner references (GarbageCollected,
+    """Delete only the import we recorded. The operator owns its Job and Secret through owner references (GarbageCollected,
     KeycloakRealmImportJobDependentResource.java:59), so they go with it, and a pod that has not started never will."""
     print(f"{now()} withdrawing KeycloakRealmImport {OURS}: {reason}", flush=True)
-    oc("delete", "keycloakrealmimport", OURS, "-n", NS, "--wait=true", "--timeout=60s")
+    receipts = os.path.join(os.path.dirname(__file__), "kind-import", "receipts.sh")
+    # receipts.sh waits up to 300 s for the delete; it prints what it refused and the command for a person.
+    if subprocess.run([receipts, "delete", "crc", f"KeycloakRealmImport/{NS}/{OURS}"], timeout=360).returncode:
+        raise Stop(f"KeycloakRealmImport {OURS} was not withdrawn: no matching receipt, or it changed. Check it as printed above")
     left = oc("get", "job", OURS, "-n", NS, "--ignore-not-found", "-o", "name").strip()
     print(f"{now()} withdrawn; Job left: {left or 'none'}; realm cmapi is {issuer_state()}", flush=True)
 

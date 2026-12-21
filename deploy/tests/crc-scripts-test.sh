@@ -86,6 +86,12 @@ hub() {
     serviceaccount/cmapi-api|serviceaccount/cmapi-worker|serviceaccount/cmapi-jobs) kind=ServiceAccount ns=cmapi;;
     keycloakrealmimport/cmapi) api=k8s.keycloak.org/v2beta1 kind=KeycloakRealmImport ns=keycloak;;
     job/cmapi-realm-sync) api=batch/v1 kind=Job ns=cmapi;;
+    job/cmapi-git-bootstrap) [ -n "${STUB_CHART:-}" ] || return 1; api=batch/v1 kind=Job ns=cmapi;;
+    secret/cmapi-git-bot) [ -n "${STUB_CHART:-}" ] || return 1; kind=Secret ns=cmapi;;
+    role/cmapi-imports-*|rolebinding/cmapi-imports-*)
+      [ -n "${STUB_CHART:-}" ] || return 1
+      api=rbac.authorization.k8s.io/v1 ns=cmapi-imports kind=Role
+      [ "$1" != rolebinding ] || kind=RoleBinding;;
     deployment/cmapi-*) api=apps/v1 kind=Deployment ns=cmapi;;
     pod/cmapi-np-target) kind=Pod ns=cmapi;;
     cluster/cmapi-db) api=postgresql.cnpg.io/v1 kind=Cluster ns=cmapi;;
@@ -132,6 +138,63 @@ written() {
 . "$ENV_CHECK"
 # verbose_body <value>: with STUB_VERBOSE, what an oc at -v=9 logs on stderr for a Secret or a TokenRequest: the body, the value in it.
 verbose_body() { [ -z "${STUB_VERBOSE:-}" ] || echo "I1208 request.go] Response Body: {\"data\":{\"value\":\"$1\"}}" >&2; }
+if [ -n "${STUB_RELEASE:-}" ]; then
+  case "$s" in
+    whoami) echo admin; exit 0;;
+    "get ns cmapi") exit 1;;
+    "get ns cmapi --ignore-not-found -o name"|"create ns cmapi") exit 0;;
+    "create ns cmapi -o jsonpath={.metadata.uid}") echo uid-namespace-cmapi; exit 0;;
+    "get istag "*" -o jsonpath="*) printf 'sha256:%064d' 0; exit 0;;
+    "get istag "*) exit 1;;
+    "exec -n cmapi deploy/cmapi-api "*) git rev-parse --short=10 HEAD; exit;;
+    "rollout status "*) exit 0;;
+    # The conditions of a hook Job that are True, as the release's wait reads them: Complete, or Failed with STUB_JOB_STATE.
+    "get job "*" -o jsonpath={.status.conditions"*) echo "${STUB_JOB_STATE:-Complete}"; exit 0;;
+    "get job "*)
+      if [ "${STUB_SCENARIO:-}" != foreign-job ] && [ ! -e "$ARGV_LOG.job-$3" ]; then exit 0; fi;;
+    # The release's creates carry Helm's field manager, and each is then handed over: the object's metadata shows the create's
+    # entry (helm, Update) until a patch at the version read made it (helm, Apply). Each patch sent is logged by its object.
+    # STUB_THERE=<kind>/<name>: that object is there before the run, as the Deployment is. STUB_CONFLICTS=N: the API server answers the
+    # Namespace's first N patches with a 409. STUB_SCENARIO=handover-refused refuses every patch, and replaced makes the Namespace
+    # another object, with another uid, at its first patch.
+    "get -f - --ignore-not-found -o name"|"create --field-manager=helm -f - -o jsonpath={.metadata.uid}"|"get -f - --show-managed-fields -o jsonpath={.items[0].metadata}"|"patch -f - --type=json -p "*" -o name")
+      verbose_body "$SECRETVAL"
+      python3 -c '
+import json, os, sys
+doc = json.load(sys.stdin)
+kind, meta = doc["kind"], doc["metadata"]
+name, obj = meta["name"], kind.lower() + "/" + meta["name"]
+case = os.getenv("STUB_SCENARIO")
+log = open(os.environ["ARGV_LOG"], "a+")
+log.seek(0)
+lines = log.read().splitlines()
+patches = lines.count("oc-patch " + obj)
+there = kind == "Deployment" or obj == os.getenv("STUB_THERE")
+if "--show-managed-fields" in sys.argv:
+    uid = "uid-" + obj.replace("/", "-")
+    if case == "replaced" and kind == "Namespace" and patches: uid += "-replaced"
+    operation = "Apply" if "oc-handed " + obj in lines else "Update"
+    print(json.dumps({"uid": uid, "resourceVersion": str(7 + patches), "managedFields": [{"manager": "helm", "operation": operation, "fieldsV1": {}}]}))
+elif sys.argv[1] == "patch":
+    log.write("oc-patch " + obj + "\n")
+    if case == "handover-refused": sys.exit("Error from server (Forbidden): " + obj + " is forbidden: " + os.environ["SECRETVAL"])
+    conflicts = 1 if case == "replaced" else int(os.getenv("STUB_CONFLICTS", "0"))
+    if kind == "Namespace" and patches < conflicts: sys.exit("Error from server (Conflict): the object has been modified")
+    fields, version = json.loads(sys.argv[sys.argv.index("-p") + 1])
+    entry, = fields["value"]
+    if (entry["manager"], entry["operation"], version["value"]) != ("helm", "Apply", str(7 + patches)): sys.exit(1)
+    log.write("oc-handed " + obj + "\n")
+elif sys.argv[1] == "get":
+    if there: print(obj)
+    if kind == "Secret" and case == "denied": sys.exit(1)
+else:
+    if there or (kind == "Secret" and case == "conflict"): sys.exit(1)
+    if kind == "Job": open(os.environ["ARGV_LOG"] + ".job-" + name, "w").close()
+    elif meta["annotations"]["meta.helm.sh/release-name"] != "cmapi": sys.exit(1)
+    if kind != "Secret" or case != "empty-uid": print("uid-" + obj.replace("/", "-"))
+' "$@"; exit;;
+  esac
+fi
 case "$s" in
   "whoami --show-server") echo "${STUB_SERVER:-https://api.crc.testing:6443}"; exit 0;;
   "get secret cmapi-cluster-crc -n cmapi-imports "*|"get secret cmapi-issuer-crc -n cmapi-imports "*|"get clusterrole "*|"get clusterrolebinding "*|"get role "*|"get rolebinding "*|"get serviceaccount "*|"get validatingadmissionpolicy "*|"get validatingadmissionpolicybinding "*|"get namespace cmapi-imports "*|"get namespace cmapi-system "*)
@@ -1014,6 +1077,260 @@ want "rollback: --delete-realm alone is refused" 2 "$(run "$D/crc-rollback.sh" -
 if grep -qE 'delete ' "$ARGV_LOG"; then bad "it deleted something first"; fi
 seed_receipts "${recorded[@]}"
 cp "$ARGV_LOG" "$W/rollback-argv"; : >"$ARGV_LOG.ldap-deleted"; [ "$(STUB_ISSUER_VERSION=4 STUB_LDAP_AFTER=b run "$D/crc-rollback.sh" --yes)" != 0 ] && ok "rollback fails when the rest of the directory moved" || bad "rollback passed with the rest of the directory moved"
+
+# #1153: a release on an empty CRC. The chart includes a Secret, a cluster object, a hook
+# and a Deployment that is already there. Only the create replies can supply a receipt.
+cp "$SRC/release-crc.sh" "$D/"
+if [ -f "$SRC/release-chart.py" ]; then cp "$SRC/release-chart.py" "$D/"; fi
+cp "$SRC/kind-import/handover.py" "$D/kind-import/"
+cp -R "$SRC/environments" "$D/"
+cat >"$W/bin/podman" <<'P'
+#!/usr/bin/env bash
+echo "podman $*" >>"$ARGV_LOG"
+case "$1" in
+  run) git rev-parse --short=10 HEAD;;
+  login) [ -z "${STUB_LOGIN_REFUSED:-}" ] && [ "${*: -2:1}" = --password-stdin ] && [ "$(cat)" = "$TOKEN" ] || { echo "Error: logging in: invalid username/password" >&2; exit 1; };;
+esac
+P
+cat >"$W/bin/helm" <<'H'
+#!/usr/bin/env bash
+echo "helm $*" >>"$ARGV_LOG"
+echo "$SECRETVAL" >&2  # the diagnostic of a verbose client
+case "$1" in
+  status)
+    # The objects of the template below, without its hook: the same set, or that set less the bot Secret.
+    same='kind: Namespace\nmetadata: {name: cmapi-imports}\n---\nkind: Secret\nmetadata: {name: cmapi-keys, namespace: cmapi}\n---\nkind: RoleBinding\nmetadata: {name: cmapi-imports-reader, namespace: cmapi-imports}\n---\nkind: Role\nmetadata: {name: cmapi-imports-reader, namespace: cmapi-imports}\n---\nkind: Deployment\nmetadata: {name: cmapi-api, namespace: cmapi}'
+    all="$same"'\n---\nkind: Secret\nmetadata: {name: cmapi-git-bot, namespace: cmapi}'
+    foreign='kind: Service\nmetadata: {namespace: cmapi, name: foreign}'
+    answer() { printf '{"info":{"status":"%s"},"manifest":"%s"}\n' "$1" "$2"; }
+    # helm status [--revision N] <release>: the last revision, or the one asked for. After a failed upgrade (failed-upgrade*),
+    # revision 1 is the deployed one Helm upgrades from, and revision 2 the failed one.
+    revision=; if [ "$2" = --revision ]; then revision=$3; fi
+    case "${STUB_SCENARIO:-}/$revision" in
+      prune/) answer deployed "$foreign";;
+      upgrade-added/) answer deployed "$same";;
+      upgrade-same/|someone-changed-a-field/) answer deployed "$all";;
+      failed-install/) answer failed "$all";;
+      failed-upgrade/) answer failed "$all"'\n---\n'"$foreign";;
+      failed-upgrade/1) answer deployed "$all";;
+      failed-upgrade-prune/) answer failed "$all";;
+      failed-upgrade-prune/1) answer deployed "$foreign";;
+      *) echo "Error: release: not found" >&2; exit 1;;
+    esac;;
+  history)
+    case "${STUB_SCENARIO:-}" in
+      failed-install) echo '[{"revision":1,"status":"failed"}]';;
+      failed-upgrade*) echo '[{"revision":1,"status":"deployed"},{"revision":2,"status":"failed"}]';;
+      *) exit 2;;
+    esac;;
+  template)
+    if [ "${STUB_SCENARIO:-}" = owned-elsewhere ]; then
+      echo 'Error: Unable to continue with install: Namespace "cmapi-imports" in namespace "" exists and cannot be imported into the current release: invalid ownership metadata; current value is '"$SECRETVAL" >&2
+      exit 1
+    fi
+    cat <<EOF
+kind: Namespace
+metadata: {name: cmapi-imports}
+---
+kind: Secret
+metadata: {name: cmapi-keys, namespace: cmapi}
+stringData: {token: $SECRETVAL}
+---
+kind: Secret
+metadata: {name: cmapi-git-bot, namespace: cmapi}
+---
+kind: RoleBinding
+metadata: {name: cmapi-imports-reader, namespace: cmapi-imports}
+---
+kind: Role
+metadata: {name: cmapi-imports-reader, namespace: cmapi-imports}
+---
+kind: Deployment
+metadata: {name: cmapi-api, namespace: cmapi}
+---
+kind: Job
+metadata: {name: cmapi-realm-sync, namespace: cmapi, annotations: {helm.sh/hook: "post-install,post-upgrade", helm.sh/hook-weight: "10"}}
+---
+kind: Job
+metadata: {name: cmapi-git-bootstrap, namespace: cmapi, annotations: {helm.sh/hook: "post-install,post-upgrade", helm.sh/hook-weight: "5"}}
+EOF
+    ;;
+  install|upgrade)
+    # Helm 4's server-side apply, refused on a field that another manager changed on the cluster since the last release. Helm joins the
+    # errors of several objects with " && " (pkg/kube/client.go, joinErrors), so a webhook's message, a value in it, is on the same line.
+    # The third field has a value right after it: only the field's name may be printed, whatever follows it.
+    if [ "${STUB_SCENARIO:-}" = someone-changed-a-field ]; then
+      printf '%s\n' 'Error: UPGRADE FAILED: conflict occurred while applying object cmapi/cmapi-api apps/v1, Kind=Deployment: Apply failed with 3 conflicts: conflicts with "kubectl-edit" using apps/v1:' \
+        '- .spec.replicas' '- .spec.template.spec.containers[name="api"].image' \
+        "- .data.password=$SECRETVAL"' && server-side apply failed for object cmapi/cmapi-keys /v1, Kind=Secret: admission webhook "check" denied the request: the password conflicts with "'"$SECRETVAL"'"' \
+        "- .data.password=$SECRETVAL" >&2
+      exit 1
+    fi;;
+  *) exit 2;;
+esac
+H
+chmod +x "$W/bin/helm" "$W/bin/podman"
+seed_receipts
+release() { rm -f "$ARGV_LOG".job-*; STUB_RELEASE=1 STUB_CHART=1 STUB_VERBOSE=1 run "$D/release-crc.sh" "$@"; }
+# release-chart.py needs PyYAML: a python3 without it stops the release before its first write.
+mkdir -p "$W/nosite"; printf '#!/bin/sh\nexec %s -S "$@"\n' "$(command -v python3)" >"$W/nosite/python3"; chmod +x "$W/nosite/python3"
+rc=$(PATH="$W/nosite:$PATH" release)
+[ "$rc" != 0 ] && ! grep -qE '^(oc create|podman push|helm )' "$ARGV_LOG" && grep -q PyYAML "$W/out" \
+  && ok "release without PyYAML stops before a write" || bad "release without PyYAML went on: rc $rc"
+# Review of #1173 (reviewer 2): a refused registry login ends with a message, before anything is created; podman's own output is withheld.
+rc=$(STUB_LOGIN_REFUSED=1 release)
+[ "$rc" != 0 ] && grep -q 'ERROR: podman login to .* failed' "$W/out" && ! grep -qE '^(oc create|podman push|helm )' "$ARGV_LOG" \
+  && ok "a refused registry login stops the release with a message" || bad "a refused registry login: rc $rc, $(tail -1 "$W/out")"
+want "release creates the missing objects" 0 "$(release)"
+no_secret "$W/out" "release including the login and chart Secret"
+for obj in Namespace//cmapi ImageStream/cmapi/cmapi ImageStream/cmapi/cmapi-portal Namespace//cmapi-imports Secret/cmapi/cmapi-keys Job/cmapi/cmapi-realm-sync Job/cmapi/cmapi-git-bootstrap; do
+  IFS=/ read -r kind ns name <<<"$obj"
+  uid=$(cat "$CMAPI_RECEIPTS/crc/$kind.${ns:--}.$name" 2>/dev/null)
+  want "release records the create uid for $obj" "uid-$(tr '[:upper:]' '[:lower:]' <<<"$kind")-$name" "$uid"
+done
+[ ! -e "$CMAPI_RECEIPTS/crc/Deployment.cmapi.cmapi-api" ] && ok "no receipt for an existing deployment" || bad "release adopted an existing deployment"
+grep -Eq '^helm (install|upgrade) .*--no-hooks' "$ARGV_LOG" && grep -qxF 'oc-deleted job/cmapi-realm-sync' "$ARGV_LOG" \
+  && ok "the hook runs and goes by receipt" || bad "the hook is left to Helm's by-name cleanup"
+# The template lists the weight-10 Job first: the weight-5 one still runs, and goes, before it (Helm's own order of hooks).
+[ "$(grep -x 'oc-deleted job/cmapi-.*' "$ARGV_LOG" | tr '\n' ' ')" = "oc-deleted job/cmapi-git-bootstrap oc-deleted job/cmapi-realm-sync " ] \
+  && ok "the hooks run in weight order" || bad "the hooks' order: $(grep -x 'oc-deleted job/cmapi-.*' "$ARGV_LOG" | tr '\n' ' ')"
+# Review of #1173 (second and third pass): Helm 4 applies server-side, and its apply conflicts with a create by any other field manager
+# (measured on kind: every install and upgrade failed). So each create carries Helm's manager, and its entry is made Helm's Apply
+# entry before Helm runs. Never handed over: a hook Job, which Helm does not apply, and the Deployment, which holds no receipt.
+chart_objects="namespace/cmapi-imports role/cmapi-imports-reader rolebinding/cmapi-imports-reader secret/cmapi-git-bot secret/cmapi-keys "
+handed_over() { # <label> <objects, sorted>: exactly these were handed over, each before Helm ran, and nothing after it (a hook Job, say)
+  local handed after
+  handed=$(awk '/^helm (install|upgrade) / { exit } /^oc-handed / { print $2 }' "$ARGV_LOG" | sort | tr '\n' ' ')
+  after=$(awk '/^helm (install|upgrade) / { helm = 1 } helm && /^oc-(patch|handed) / { print $2 }' "$ARGV_LOG" | sort -u | tr '\n' ' ')
+  [ "$handed" = "$2" ] && [ -z "$after" ] && grep -qE '^helm (install|upgrade) ' "$ARGV_LOG" && ok "$1: handed to Helm's Apply entry before Helm runs: $handed" \
+    || bad "$1: handed over before Helm: '$handed', not '$2'; patched after Helm: '$after'"
+}
+handed_over "a first install" "$chart_objects"
+want "and all 7 creates carry Helm's field manager" "7 0" "$(grep -c '^oc create --field-manager=helm -f - ' "$ARGV_LOG") $(grep -c '^oc create -f - ' "$ARGV_LOG")"
+# Rollback sees just the chart Secrets, imports grants and streams from this release.
+absent=
+for obj in "${recorded[@]}"; do
+  case "$obj" in Secret/cmapi/cmapi-keys|ImageStream/*) continue;; esac
+  IFS=/ read -r kind ns name <<<"$obj"
+  absent="$absent $(tr '[:upper:]' '[:lower:]' <<<"$kind")/$name"
+done
+want "rollback with only release receipts" 0 "$(STUB_CHART=1 STUB_ABSENT="$absent job/cmapi-git-bootstrap role/cmapi-imports-renewer rolebinding/cmapi-imports-renewer" STUB_NO_PVC=1 run "$D/crc-rollback.sh" --yes)"
+for obj in secret/cmapi-keys secret/cmapi-git-bot role/cmapi-imports-reader rolebinding/cmapi-imports-reader imagestream/cmapi imagestream/cmapi-portal; do
+  grep -qxF "oc-deleted $obj" "$ARGV_LOG" && ok "rollback deleted $obj by its release receipt" || bad "rollback missed $obj from the release"
+done
+# Receipts are never removed: a chart-made bot Secret that is gone, then the owner's own of that name. The rollback leaves the
+# owner's and goes on; it must not stop on the old receipt.
+want "rollback with an old bot Secret receipt and the owner's Secret" 0 "$(STUB_CHART=1 STUB_RESTORED=secret/cmapi-git-bot STUB_ABSENT="$absent job/cmapi-git-bootstrap role/cmapi-imports-renewer rolebinding/cmapi-imports-renewer" STUB_NO_PVC=1 run "$D/crc-rollback.sh" --yes)"
+! grep -qxF "oc-deleted secret/cmapi-git-bot" "$ARGV_LOG" && ok "the owner's bot Secret stays" || bad "rollback deleted the owner's bot Secret"
+for scenario in conflict denied empty-uid foreign-job prune; do
+  seed_receipts
+  rc=$(STUB_SCENARIO=$scenario release --deploy-only)
+  [ "$rc" != 0 ] && ! grep -q '^oc delete ' "$ARGV_LOG" \
+    && ok "release stops without a delete on $scenario" || bad "release did not stop safely on $scenario"
+  if [ "$scenario" != foreign-job ] && [ -e "$CMAPI_RECEIPTS/crc/Secret.cmapi.cmapi-keys" ]; then bad "$scenario left a Secret receipt"; fi
+  if [ "$scenario" = prune ] && grep -q '^helm upgrade ' "$ARGV_LOG"; then bad "Helm was allowed to prune"; fi
+  ! grep -q Traceback "$W/out" && ok "release $scenario stops with a message, not a traceback" || bad "release $scenario ended in a traceback"
+  no_secret "$W/out" "release $scenario"
+done
+# An object changed since it was read (409) is read and patched again, five times at most. The fifth patch counts when it is taken.
+seed_receipts
+want "a handover taken at the fifth patch goes on" 0 "$(STUB_CONFLICTS=4 release --deploy-only)"
+handed_over "four conflicts" "$chart_objects"
+# <scenario> <conflicts> <patches of the Namespace> <what it says>: a handover that fails stops the release before Helm runs.
+for case in "handover-refused 0 1 Error from server (Forbidden)" "- 99 5 after 5 patches"; do
+  read -r scenario conflicts patches says <<<"$case"
+  seed_receipts
+  rc=$(STUB_SCENARIO=$scenario STUB_CONFLICTS=$conflicts release --deploy-only)
+  [ "$rc" != 0 ] && ! grep -qE '^helm (install|upgrade) ' "$ARGV_LOG" && [ "$(grep -c '^oc-patch ' "$ARGV_LOG")" = "$patches" ] && grep -qF "$says" "$W/out" && grep -q 'Namespace//cmapi-imports' "$W/out" \
+    && ok "the release stops before Helm, at patch $patches, and names the object: $says" || bad "'$says': rc $rc, $(grep -c '^oc-patch ' "$ARGV_LOG") patches, $(tail -1 "$W/out")"
+  no_secret "$W/out" "a handover that fails: $says"
+done
+# Someone deletes our Namespace and makes another of that name between our read and our patch: it has another uid, and is left alone.
+seed_receipts
+want "release with an object replaced by someone else" 0 "$(STUB_SCENARIO=replaced release --deploy-only)"
+want "the replacement gets no patch after the refused one" 1 "$(grep -c '^oc-patch namespace/cmapi-imports' "$ARGV_LOG")"
+handed_over "a replaced object" "${chart_objects#namespace/cmapi-imports }"
+# A run that stopped between a create and its handover: the next run finds the object there, with its receipt, and hands it over.
+seed_receipts Namespace//cmapi-imports
+want "release after a run that stopped before a handover" 0 "$(STUB_SCENARIO=upgrade-same STUB_THERE=namespace/cmapi-imports release --deploy-only)"
+handed_over "an object of an interrupted run" "$chart_objects"
+# A receipt that cannot be read (its mode, here) stops the release before Helm, and the message names the object. Root reads any file.
+if [ "$(id -u)" != 0 ]; then
+  seed_receipts Namespace//cmapi-imports; chmod 000 "$CMAPI_RECEIPTS/crc/Namespace.-.cmapi-imports"
+  rc=$(STUB_SCENARIO=upgrade-same STUB_THERE=namespace/cmapi-imports release --deploy-only)
+  [ "$rc" != 0 ] && ! grep -qE '^(helm (install|upgrade)|oc-patch) ' "$ARGV_LOG" && grep -q 'cannot read the receipt of Namespace//cmapi-imports' "$W/out" \
+    && ok "a receipt that cannot be read stops the release before Helm, and the message names the object" || bad "an unreadable receipt: rc $rc, $(tail -1 "$W/out")"
+  no_secret "$W/out" "a receipt that cannot be read"
+  chmod 600 "$CMAPI_RECEIPTS/crc/Namespace.-.cmapi-imports"
+fi
+# The pattern of what may be printed is searched in a time that grows with the output, not with its square: the base64 of a text is
+# one long run of letters, and a client that prints a Secret prints such a run. 40000 letters took 11 s before the \b.
+python3 - "$D/release-chart.py" <<'PY' && ok "a long run of letters in a client's output is searched at once" || bad "the pattern takes over 2 s on 40000 letters"
+import re, sys, time
+source = open(sys.argv[1]).read()
+exec(source[source.index('NAME = r"'):source.index("def run(")])
+start = time.perf_counter(); SAFE.findall("A" * 40000)
+sys.exit(time.perf_counter() - start > 2)
+PY
+# A field someone changed on the cluster between two releases: Helm 4 refuses to overwrite it, and the release says which
+# object, whose change and which fields, and nothing else of Helm's output.
+seed_receipts
+rc=$(STUB_SCENARIO=someone-changed-a-field release --deploy-only)
+[ "$rc" != 0 ] && grep -q 'object cmapi/cmapi-api apps/v1, Kind=Deployment' "$W/out" && grep -q 'conflicts with "kubectl-edit"' "$W/out" && grep -qF -- '- .spec.replicas' "$W/out" && grep -qF -- '- .spec.template.spec.containers[name="api"].image' "$W/out" \
+  && ok "a conflict with someone's change names the object, the manager and the fields" || bad "the conflict was hidden: $(tail -1 "$W/out")"
+no_secret "$W/out" "release someone-changed-a-field"
+# Helm refuses an object it does not own; the release says which one, and nothing else of Helm's output.
+seed_receipts
+rc=$(STUB_SCENARIO=owned-elsewhere release --deploy-only)
+[ "$rc" != 0 ] && grep -q 'Namespace "cmapi-imports" in namespace "" exists and cannot be imported' "$W/out" \
+  && ok "release names the object Helm will not adopt" || bad "release hid why Helm refused: $(tail -1 "$W/out")"
+no_secret "$W/out" "release owned-elsewhere"
+# Helm's rollback deletes by name what the failed upgrade added (pkg/action/rollback.go, Update from the failed release to the last
+# good one): --atomic only for the same set of objects, and only when asked.
+for case in "upgrade-same true --atomic" "upgrade-added true" "upgrade-same false"; do
+  read -r scenario atomic flag <<<"$case"
+  seed_receipts
+  want "release on $scenario with RELEASE_ATOMIC=$atomic" 0 "$(RELEASE_ATOMIC=$atomic STUB_SCENARIO=$scenario release --deploy-only)"
+  line=$(grep '^helm upgrade ' "$ARGV_LOG")
+  if [ -n "$flag" ]; then [[ $line == *" --atomic"* ]] && ok "$scenario upgrades with --atomic" || bad "$scenario upgraded without --atomic"
+  else [ -n "$line" ] && [[ $line != *"--atomic"* ]] && ok "$scenario upgrades without --atomic" || bad "$scenario: no upgrade, or --atomic"; fi
+  handed_over "$scenario" "$chart_objects"
+  # Helm's default keeps 10 revision records, each a copy of the rendered Secrets, and prunes its own older ones: no --history-max 0.
+  [[ $line != *--history-max* ]] && ok "$scenario leaves Helm's history limit at its default" || bad "$scenario changes Helm's history limit"
+  no_secret "$W/out" "release $scenario"
+done
+# Review of #1173 (reviewer 2): a failed release is run again, not left for a person. Helm upgrades from the last deployed revision,
+# or from the failed one when nothing was ever deployed (helm pkg/action/upgrade.go: v4.3.1 :251-270, v3.19.0 :222-236): the prune check reads that
+# revision, and --atomic needs a deployed one to roll back to.
+seed_receipts
+want "release again after a failed install" 0 "$(STUB_SCENARIO=failed-install release --deploy-only)"
+line=$(grep '^helm upgrade ' "$ARGV_LOG")
+[ -n "$line" ] && [[ $line != *"--atomic"* ]] && ! grep -q '^helm install ' "$ARGV_LOG" \
+  && ok "a failed install is upgraded, without --atomic" || bad "after a failed install: '$line'"
+seed_receipts
+want "release again after a failed upgrade" 0 "$(STUB_SCENARIO=failed-upgrade release --deploy-only)"
+grep -q '^helm status --revision 1 ' "$ARGV_LOG" && [[ $(grep '^helm upgrade ' "$ARGV_LOG") == *" --atomic"* ]] \
+  && ok "a failed upgrade is compared with the deployed revision, not the failed one" || bad "after a failed upgrade: $(grep '^helm ' "$ARGV_LOG" | tr '\n' ';')"
+seed_receipts
+rc=$(STUB_SCENARIO=failed-upgrade-prune release --deploy-only)
+[ "$rc" != 0 ] && ! grep -q '^helm upgrade ' "$ARGV_LOG" && grep -q 'Helm would delete by name' "$W/out" \
+  && ok "after a failed upgrade, an object only the deployed revision holds still stops the release" || bad "Helm was allowed to prune the deployed revision's object: rc $rc"
+no_secret "$W/out" "release after a failed release"
+# A hook Job that fails stops the release at once and is kept, with its receipt, for the next run to delete.
+seed_receipts
+rc=$(STUB_JOB_STATE=Failed release --deploy-only)
+[ "$rc" != 0 ] && grep -q 'ERROR: Job cmapi-git-bootstrap failed' "$W/out" && ! grep -q '^oc-deleted job/' "$ARGV_LOG" \
+  && [ "$(cat "$CMAPI_RECEIPTS/crc/Job.cmapi.cmapi-git-bootstrap" 2>/dev/null)" = uid-job-cmapi-git-bootstrap ] \
+  && ok "a failed hook Job stops the release and is kept with its receipt" || bad "a failed hook Job: rc $rc, $(tail -1 "$W/out")"
+no_secret "$W/out" "release with a failed hook Job"
+
+# The reader baseline's advice must not undo the script's receipt check.
+reader="$SRC/../examples/baseline/cmapi-reader-rbac.yaml"
+if grep -q 'deploy/baseline-crc.sh' "$reader" && ! grep -q 'oc delete clusterrolebinding cmapi-reader-monitoring' "$reader"; then
+  ok "the reader upgrade points to the receipt check"
+else
+  bad "the reader upgrade bypasses the receipt check"
+fi
 
 # baseline-crc.sh (#1044): the binding of an earlier baseline goes only by its receipt. One there without a receipt (made before
 # receipts, or someone else's of that name) is left, and the baseline fails with the command to delete it by hand.

@@ -22,7 +22,7 @@ source "$HERE/kind-import/receipts.sh"
 # only as its receipt names it; one that is there without its receipt stops the rollback before any delete.
 RECORDED=(
   # The realm's import (if step 18 did not get to it), the realm's sync and the workloads.
-  KeycloakRealmImport/keycloak/cmapi Job/cmapi/cmapi-realm-sync
+  KeycloakRealmImport/keycloak/cmapi Job/cmapi/cmapi-realm-sync Job/cmapi/cmapi-git-bootstrap
   Deployment/cmapi/cmapi-api Deployment/cmapi/cmapi-worker Deployment/cmapi/cmapi-portal
   # The worker's write, then its containment: the binding before the policy, so the worker never holds the one without the other.
   ClusterRoleBinding//cmapi-deliverer ClusterRole//cmapi-deliverer
@@ -52,6 +52,8 @@ RECORDED=(
   # Namespaces cmapi-imports and cmapi-system stay: deleting one deletes everything in it (Kubernetes, "Deleting a namespace"),
   # which no receipt covers; the next run's step 3 knows them by their receipts.
   Secret/cmapi-imports/cmapi-issuer-crc Secret/cmapi-imports/cmapi-cluster-crc
+  RoleBinding/cmapi-imports/cmapi-imports-reader RoleBinding/cmapi-imports/cmapi-imports-renewer
+  Role/cmapi-imports/cmapi-imports-reader Role/cmapi-imports/cmapi-imports-renewer
   RoleBinding/cmapi-system/cmapi-issuer-renew Role/cmapi-system/cmapi-issuer-renew ServiceAccount/cmapi-system/cmapi-issuer
   ClusterRole//cmapi-issuer ValidatingAdmissionPolicyBinding//cmapi-issuer-declared-only ValidatingAdmissionPolicy//cmapi-issuer-declared-only
   RoleBinding/openshift-monitoring/cmapi-reader-metrics-api RoleBinding/openshift-monitoring/cmapi-reader-thanos-route
@@ -75,6 +77,13 @@ OWNERS_OWN=("secret cmapi-git" "secret cmapi-git-bot" "secret cmapi-git-bot-ssh"
 server=$(oc_ whoami --show-server) || { echo "ERROR: oc is not logged in" >&2; exit 1; }
 [ "$server" = https://api.crc.testing:6443 ] || { echo "ERROR: oc talks to $server, not CRC (https://api.crc.testing:6443): nothing deleted" >&2; exit 1; }
 
+# The chart can generate the bot Secret (deploy/release-chart.py records it); in docs/13 the owner creates it by hand. Receipts are
+# never removed, so a receipt that names another uid is of a chart-made Secret already gone: the one there now is the owner's, which
+# stays and is listed below, and must not stop the rollback.
+if [ -f "$(receipt crc Secret cmapi cmapi-git-bot)" ] && recorded_version crc Secret cmapi cmapi-git-bot >/dev/null 2>&1; then
+  RECORDED+=(Secret/cmapi/cmapi-git-bot)
+  CHECKED+=(Secret/cmapi/cmapi-git-bot)
+fi
 # A namespace a request delivered (#157) is a team's, with its workloads: the rollback deletes no namespace it cannot name, so each
 # goes first through a cmapi delete request (docs/13, Rollback). A read with a selector, never a delete with one.
 managed=$(oc_ get namespaces -l cmapi.net/managed=true -o name)
