@@ -210,8 +210,8 @@ try {
 
   await check("Q-A1 a CPU quota that cmapi cannot read (#1189): the usage figures stay, its two quota cells show —, and the card names the quantity", async () => {
     const why = "cmapi cannot read the quantity of requests.cpu in ResourceQuota payments-dev-quota.";
-    api.state.round.cpuUnread.set(`${PAY.clusterId}/${PAY.name}`, why);
     const { context, page, errors } = await fresh();
+    api.state.round.cpuUnread.set(`${PAY.clusterId}/${PAY.name}`, why);          // after fresh(), which resets the stand-in
     await quotas(page);
     const c = card(page, "nx-analysis");
     await c.getByText(why).waitFor();
@@ -220,6 +220,7 @@ try {
     assert.ok(cpu.slice(1, 5).every((x) => x !== "—"), "what Thanos measured stays");
     assert.deepEqual(memory.slice(5), ["6", "16"]);
     assert.ok((await c.innerText()).includes(`${REASON} ${why}`), "after the headline's reason");
+    if (shots) await page.screenshot({ path: join(shots, "quota-unread-1440-light.png"), fullPage: true });
     assert.deepEqual(errors, []);
     api.state.round.cpuUnread.clear();
     await context.close();
