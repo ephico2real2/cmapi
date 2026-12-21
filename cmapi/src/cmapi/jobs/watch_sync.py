@@ -522,12 +522,13 @@ def _delete_conflict(ctx, repo, jobs, row, job, deliverer, uid: str, smoke: bool
         return _cannot_read(ctx, repo, jobs, row, job, f"{row.namespace} changed resourceVersion before delete (409)",
                             failing="the namespace could not be deleted")
 
-    # Another namespace holds the name, or held it at the delete: keep the UID that the server named (#1052).
+    # Another namespace holds the name, or held it at the delete. The note keeps the UID that the server named (#1052), and
+    # the UID of the read above only when the server named none.
     # A smoke step quotes only the first 200 characters, so both UIDs come before the name.
     log.warning("prune_uid_conflict", request_id=row.request_id, namespace=row.namespace, error=str(exc)[:300])
     next_step = "An operator checks it" if smoke else _NOT_RECORDED_NEXT
     return _not_managed(repo, jobs, row, job, f"409, nothing deleted: the API server refused the delete with UID "
-                                              f"{uid}, finding UID {seen or exc.found_uid or 'unknown'} under the name "
+                                              f"{uid}, finding UID {exc.found_uid or seen or 'unknown'} under the name "
                                               f"{row.namespace}. {next_step}")
 
 

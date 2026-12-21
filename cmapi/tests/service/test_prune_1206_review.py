@@ -17,8 +17,9 @@ import json
 import pytest
 
 from cmapi.core.clients.kube import KubeError
-from test_prune_uid_1155_review import NEW, OLD
+from test_prune_uid_1155_review import NEW, OLD, namespace, pruning  # noqa: F401  (pruning is a fixture)
 
+THIRD = "33333333-3333-4333-a333-333333333333"
 OBJECT_META = f"Precondition failed: UID in precondition: {OLD}, UID in object meta: {NEW}"
 IN_RECORD = (f"the UID in the precondition ({OLD}) does not match the UID in record ({NEW}). The object might have been "
              "deleted and then recreated")
@@ -41,3 +42,14 @@ def test_the_found_uid_is_read_from_each_wording_of_a_failed_uid_precondition(me
     "been modified"])
 def test_a_failed_version_precondition_names_no_uid(message):
     assert KubeError(409, "namespaces", status(message)).found_uid is None
+
+
+def test_the_409_note_names_the_uid_that_the_api_server_found_not_a_later_reads(pruning):
+    """#1052, and #1155's review (F3): the note says which UID the API server found. The read after the 409 can find a third
+    namespace under the name, and that one is not what the server refused the delete for."""
+    case = pruning()
+    case.deliverer.get_object.side_effect = [case.live, namespace(case.name, THIRD)]
+    case.deliverer.delete.side_effect = KubeError(409, "namespaces", status(OBJECT_META))
+    case.run()
+    note = case.events[-1].note
+    assert case.row.status == "sync_failed" and f"finding UID {NEW} under the name" in note, note
