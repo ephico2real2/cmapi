@@ -20,12 +20,16 @@ from cmapi.core.capacity import CapacitySettings
 from cmapi.core.capacity_backend import SimulatedCapacity
 from cmapi.core.capacity_ledger import LARGEST, nano_units, quota_facts, read_quantity, recount
 from cmapi.core.clients.nodes import reduce_node
+from cmapi.core.db.models import ChangeRequestRow
+from cmapi.core.errors import Problem
 from cmapi.plugins.capacity.router import cluster_view
+from cmapi.worker import Worker
 from test_capacity_ledger_302 import ledger_of, quota
-from test_catalog_drift_710 import BASE, NAME, QUOTA_FILE, created
-from test_flow import OLA, auth
+from test_catalog_drift_710 import BASE, NAME, OWN, QUOTA_FILE, created, stored_facts
+from test_flow import OLA, OPAL, auth
 from test_ob3_capacity_302 import connected
 from test_quota_list_bad_row_1159_1167 import load, seed
+from test_revert_sizing import lowered_then_sync_failed, view
 
 TOO_LARGE = ["9223372036854775808", "8Ei", "10E", "1e19", "1e400", "1e5000", "9" * 30 + "e999970"]
 NAMES = [("requests.cpu", "cpu"), ("cpu", "cpu"), ("requests.memory", "memory"), ("memory", "memory")]
@@ -164,20 +168,126 @@ def test_capacity_check_and_get_capacity_answer_through_the_api(world, where, va
     assert ctx.pipeline.capacity.check("CRC", "dev", 1, 0).status == "fits"
 
 
-def test_a_revert_to_a_quota_that_cmapi_cannot_read_is_not_sized(world):
-    """Git's quota has no status.used to count an unread hard value at. The increase is then not known, so the check answers
-    unknown and the approval rules read no `fits` (the ledger: "no reader may sum it"). Before, 1e30 cores were summed, and a
-    value that cmapi could not read at all counted 0 and answered `fits`."""
+# ---- a revert, which writes back a folder that Git held (review of PR #1199, reviewer 1's R1 and R2)
+
+def restored_with(world, hard: dict) -> tuple[dict, dict]:
+    """Git's folder of payments-dev (tier small: 8 cores, 16Gi, 50 pods), and that folder with `hard` in its quota: what a
+    revert would write back."""
     client, ctx, git, kube, validator, keys = world
     created(world)
     cache = ctx.registry.cache("CRC")
     cache._list("Namespace")
     cache._list("ResourceQuota")
     current = {p: c for p, c in git.branches["main"].items() if p.startswith(BASE)}
-    cap, *_ = ctx.pipeline.restore_facts("CRC", "dev", NAME, current, current)
-    assert (cap.status, cap.fresh) == ("fits", True)
     rq = yaml.safe_load(current[QUOTA_FILE])
-    rq["spec"]["hard"]["requests.cpu"] = "1e30"
-    restored = {**current, QUOTA_FILE: yaml.safe_dump(rq, sort_keys=False)}
-    cap, *_ = ctx.pipeline.restore_facts("CRC", "dev", NAME, current, restored)
-    assert (cap.status, cap.fresh) == ("unknown", False) and "cannot read" in cap.detail["reason"]
+    rq["spec"]["hard"].update(hard)
+    return current, {**current, QUOTA_FILE: yaml.safe_dump(rq, sort_keys=False)}
+
+
+@pytest.mark.parametrize("hard", [
+    {"requests.cpu": "1e30"},                                   # it was sized as unknown; the cases below raised
+    {"requests.cpu": "1e30", "requests.memory": "32Gi"},        # R1: submit then stored `fits` for the 16Gi that it could size
+    {"requests.cpu": "9223372036854775808"},
+    {"requests.cpu": "1e400"}, {"requests.cpu": "1e5000"}, {"requests.cpu": "1e999999"},        # R2: OverflowError, Overflow
+    {"requests.cpu": "9" * 30 + "e999970"},
+    {"requests.cpu": "12x"},                                    # R2: ValueError
+    {"requests.memory": "1e400"},
+    {"pods": "12x"}, {"pods": "1e19"},
+    {"requests.storage": "1e19"},                               # every key: the facts of the revert read them all
+])
+def test_a_revert_does_not_restore_a_quantity_that_cmapi_cannot_read(world, hard):
+    """Refused before anything is sized or compared, with the key named: no capacity answer, no approval fact and no hold is
+    made from a value that cmapi cannot read. It was `unknown` for 1e30 alone, which submit's check of the hold replaced by
+    `fits` when another resource was raised too, and an unhandled error from 1e400 on and for `12x`."""
+    client, ctx, git, kube, validator, keys = world
+    current, restored = restored_with(world, hard)
+    with pytest.raises(Problem) as refused:
+        ctx.pipeline.restore_facts("CRC", "dev", NAME, current, restored)
+    key = next(iter(hard))
+    assert (refused.value.status, refused.value.code) == (422, "validation-failed"), refused.value
+    assert f"{key} of ResourceQuota {OWN}" in refused.value.detail and len(refused.value.detail) <= 300
+
+
+def second_quota(hard: dict, *, managed: bool) -> str:
+    labels = {"cmapi.net/managed": "true"} if managed else {}
+    return yaml.safe_dump({"apiVersion": "v1", "kind": "ResourceQuota",
+                           "metadata": {"name": "second", "namespace": NAME, "labels": labels}, "spec": {"hard": hard}})
+
+
+def test_a_second_quota_that_cmapi_manages_is_read_too(world):
+    """Its CPU and memory are in the total that the restore is sized from, so its quantity is refused as the own quota's is.
+    It answered unknown."""
+    client, ctx, git, kube, validator, keys = world
+    current, restored = restored_with(world, {})
+    restored[BASE + "resourcequota-second.yaml"] = second_quota({"requests.cpu": "1e30"}, managed=True)
+    with pytest.raises(Problem) as refused:
+        ctx.pipeline.restore_facts("CRC", "dev", NAME, current, restored)
+    assert refused.value.code == "validation-failed" and "requests.cpu of ResourceQuota second" in refused.value.detail
+
+
+def test_a_quota_that_is_not_cmapis_does_not_refuse_the_revert(world):
+    """Neither the namespace's own quota nor one that cmapi manages: no total and no fact is taken from it, so its quantity
+    is not cmapi's to refuse. The same before."""
+    client, ctx, git, kube, validator, keys = world
+    current, restored = restored_with(world, {"requests.memory": "32Gi"})
+    restored[BASE + "resourcequota-second.yaml"] = second_quota({"requests.cpu": "12x"}, managed=False)
+    cap, facts, usage, beyond, hold = ctx.pipeline.restore_facts("CRC", "dev", NAME, current, restored)
+    assert (cap.status, cap.fresh, hold.cpu, hold.memory) == ("fits", True, 0, 16 * 2**30)
+
+
+def test_a_revert_to_a_quota_that_cmapi_reads_is_sized_as_before(world):
+    client, ctx, git, kube, validator, keys = world
+    current, restored = restored_with(world, {"requests.memory": "32Gi", "pods": str(LARGEST)})
+    cap, facts, usage, beyond, hold = ctx.pipeline.restore_facts("CRC", "dev", NAME, current, restored)
+    assert (cap.status, cap.fresh) == ("fits", True)
+    assert (hold.cpu, hold.memory) == (0, 16 * 2**30) and facts["quotaIncreasePct"] > 100
+
+
+def test_the_revert_job_opens_no_request_for_such_a_quota_and_names_the_quantity(world):
+    """Through the worker, as a revert runs. The reverted request wrote small over large; its stored folder, which the revert
+    writes back, holds 1e30 cores beside large's 64Gi. The job fails as it does for capacity-exceeded: the request stays
+    sync_failed and its events say why. It opened a request whose capacity read `fits`, fresh, for the 48Gi alone (R1)."""
+    client, ctx, git, kube, validator, keys = world
+    low = lowered_then_sync_failed(world)
+    with ctx.db.session() as s:
+        row = s.get(ChangeRequestRow, low)
+        prev = dict(row.plan["prev"])
+        rq = yaml.safe_load(prev[QUOTA_FILE])
+        assert rq["spec"]["hard"]["requests.memory"] == "64Gi", "the plan's prev is tier large"
+        rq["spec"]["hard"]["requests.cpu"] = "1e30"
+        prev[QUOTA_FILE] = yaml.safe_dump(rq, sort_keys=False)
+        row.plan = {**row.plan, "prev": prev}
+    assert client.post(f"/api/v1/requests/{low}:revert", headers=auth(keys, "opal", **OPAL)).status_code == 200
+    assert Worker(ctx, "w").run_one()
+    after = view(world, low)
+    opened = [e["note"] for e in after["events"] if e["event"] == "revert_opened"]
+    assert not opened, {k: v for k, v in stored_facts(world, opened[0]).items() if k.startswith("capacity")}
+    assert after["status"] == "sync_failed", after["status"]
+    assert any(e["event"] == "error" and "open_revert" in e["note"] and f"requests.cpu of ResourceQuota {OWN}" in e["note"]
+               for e in after["events"]), after["events"]
+
+
+def test_submit_keeps_unknown_when_the_cluster_cannot_be_counted(world, monkeypatch):
+    """What is left of R1 once no unread quantity is restored: `unknown` can only come from the check itself, here from
+    another namespace's quota that cmapi cannot count. Submit asks the same check for the same increase (reserve_check), so
+    it answers unknown again and the stored facts keep it. No flag on the hold is needed for that."""
+    client, ctx, git, kube, validator, keys = world
+    low = lowered_then_sync_failed(world)
+    seed(kube, "other", {"requests.cpu": "1e30"}, {})           # no status.used: the cluster's commitment is not known
+    load(ctx)
+    rechecked = []
+    reserve_check = ctx.pipeline.capacity.reserve_check
+
+    def spy(session, cluster_id, environment, hold, **kw):
+        cap = reserve_check(session, cluster_id, environment, hold, **kw)
+        rechecked.append((float(hold.cpu), float(hold.memory), cap.status, cap.fresh))
+        return cap
+
+    monkeypatch.setattr(ctx.pipeline.capacity, "reserve_check", spy)
+    assert client.post(f"/api/v1/requests/{low}:revert", headers=auth(keys, "opal", **OPAL)).status_code == 200
+    assert Worker(ctx, "w").run_one()
+    opened = [e["note"] for e in view(world, low)["events"] if e["event"] == "revert_opened"]
+    assert len(opened) == 1, view(world, low)["events"]
+    assert rechecked == [(24.0, 48.0 * 2**30, "unknown", False)], "submit checked the hold of large over small"
+    facts = stored_facts(world, opened[0])
+    assert (facts["capacity"], facts["capacityFresh"]) == ("unknown", False), facts

@@ -133,11 +133,11 @@ class NamespaceEfficiency(Api):
     day: date = Field(description="The day of the usage sweep that measured it", examples=["2026-12-01"])
     cpu: ResourceEfficiency = Field(description="CPU")
     memory: ResourceEfficiency = Field(description="Memory")
-    efficiency: float | None = Field(description="The higher of the CPU and memory ratios: how much of its quota the namespace "
-                                                 "uses at its peak. Null when neither is measured, and when cmapi "
-                                                 "cannot read the CPU or the memory quota, which may be the higher one: "
-                                                 "the namespace's row of GET /api/v1/quotas names the quantity",
-                                     examples=[0.31])
+    efficiency: float | None = Field(
+        description=("The higher of the CPU and memory ratios: how much of its quota the namespace uses at its peak. "
+                     "Null when neither is measured, or when the sweep could not read the CPU or memory quota. "
+                     "The unread resource may have the higher ratio."),
+        examples=[0.31])
 
 
 class QuotaEfficiencyReport(Api):

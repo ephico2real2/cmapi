@@ -8,9 +8,10 @@ that it took on #1174.
 | `171a95e7` the fix of #1189 | Codex gpt-6.3-astra (high) | Opus 5.5, which corrected it in `e2343f07` |
 | `e2343f07` the correction of #1189 | Opus 5.5 | Reviewer 1: Codex gpt-6.3-astra. Reviewer 2: Fable 5.2 |
 | `557de9f1` the fix of #1196 | Opus 5.5 | Fable 5.2 (reviewer 2). Codex has not read it |
-| `2110fbc0` the limit, the rulings, the tests of #1196 | Fable 5.2 (reviewer 2) | Not reviewed yet: it needs another model family (Codex gpt-6.3-astra) |
-| `0097df09` the portal check Q-A1 | Fable 5.2 | Not reviewed yet |
-| The commit of this record: the contract, the API types, docs/02, docs/03, docs/17, the citations | Fable 5.2 | Not reviewed yet |
+| `2110fbc0` the limit, the rulings, the tests of #1196 | Fable 5.2 (reviewer 2) | Codex gpt-6.3-astra (high), its second review: changes asked for, R1 to R3 below |
+| `0097df09` the portal check Q-A1 | Fable 5.2 | Codex gpt-6.3-astra, the same review: confirmed |
+| `cd5e3bc7` this record, the contract, the API types, docs/02, docs/03, docs/17, the citations | Fable 5.2 | Codex gpt-6.3-astra, the same review |
+| The commit after the second review: the refusal of a revert (R1, R2), the report's description (R3) | Fable 5.2 | Not reviewed yet |
 
 ## The question
 
@@ -91,7 +92,7 @@ key needs a maximum"), so a catalog can leave `requests.cpu` without one. That c
 | `capacity/advice.py`, `capacity/rightsizing.py` | Both read through `read_quantity`, so the quiet period and the stale check use the same limit (F2) |
 | `capacity/advice.py`, `quota_changed` | A stored plan whose YAML the reader refuses today counts as a change (O2) |
 | `capacity/verdicts.py`, `judge` | With no usage data, a resource whose quota is unread gets both reasons and `quotaUnread` (F3) |
-| `core/pipeline.py`, `restore_facts` | A revert to a quota with a hard value that cmapi cannot read is not sized: capacity answers unknown, as #1174's comment asked |
+| `core/pipeline.py`, `restore_facts` | A revert does not restore a quota with a hard value that cmapi cannot read: 422 `validation-failed` names the key and the quota (`refuse_unread_quota`). Until the second review it answered unknown; see "The second review" |
 | `plugins/quotas/__init__.py`, `core/models.py` | The quota list's sentence: "a quantity does not parse, or is above 2^63-1" |
 | `plugins/reports/router.py` | The descriptions of the quota-efficiency report name an unread CPU or memory quota (F4) |
 
@@ -102,7 +103,7 @@ key needs a maximum"), so a catalog can leave `requests.cpu` without one. That c
 | F1 (High): an oversized pods value can still stop the sweep | Accepted. Fixed by the limit, not by a second reader | Reproduced: `decimal.Overflow` in the tier match. One reader with one limit leaves no key outside it |
 | F2 (Medium): the quiet period compares oversized values by number | Accepted. The same limit | `_comparable` reads through `read_quantity`, so `1e301` and `10e300` are two texts |
 | F3 (Medium): with no usage data the unread quantity is not named | Accepted | The verdict gives both reasons, in one line of `judge` |
-| F4 (Medium): the efficiency report's text is wrong | Accepted for the texts. The new `quotaUnread` field of the report is declined | The row of `GET /api/v1/quotas` already names the quantity; a second field for it is not needed |
+| F4 (Medium): the efficiency report's text is wrong | Accepted for the texts. The new `quotaUnread` field of the report is declined | The usage verdict of the resource names the quantity and the quota (F3), so a second field for it is not needed. Corrected after R3: the first reason given here, that the row of `GET /api/v1/quotas` names it, holds only for a quota that cmapi manages |
 | F5 (Low): the sentence names quotas that are not at fault | Accepted | The lines were being rewritten for the limit |
 | Test gaps | Five added: the sweep's own evidence drives the report, a live analysis keeps the stored recommendation, the pods limit, oversized plan values, missing usage with an unread quota. Declined: the database test of a bad middle cluster | A cluster with an unread quota is now swept like any other, so it loses no result; the stored verdicts are read back through the API after the sweep job (`test_the_usage_sweep_job_judges_the_other_namespaces`, `test_the_stored_and_the_live_analysis_name_the_unread_quantity`) |
 | O1: an unread `cpu` or `memory` alias is not seen by the analysis | Left to #1197 | It predates this pull request. The pull request's text now says that its claim covers `requests.cpu` and `requests.memory` |
@@ -128,7 +129,8 @@ Its two database tests failed in CI on `557de9f1`, for two faults of the test he
 - Both faults of the #1196 test helper above.
 - The one cause behind F1, F2 and #1174, and that #1174 could be closed here.
 - A node's allocatable goes through the same reader: `1e5000` cores were taken as the node's size, a number that Python
-  cannot write out. Now that node's CPU does not count.
+  cannot write out. Now that node does not count, its readable memory included: a node counts when both are reported
+  (`counts`, `core/clients/nodes.py`).
 - `restore_facts` summed a quota's totals and did not look at `uncounted`.
 - The quota list's sentence, "or used over hard is out of range", described a case that can no longer occur.
 
@@ -148,7 +150,7 @@ database) where a test needs one. No cluster was used.
 |---|---|---|
 | `test_one_limit_1174.py` (new), `test_quota_now_1189.py` and `test_stale_reason_1196.py`, the cases that need no database | 72 failed, 43 passed | 118 passed (three control cases were added since) |
 | `test_one_limit_1174.py` and the three older files whose tests changed (`test_review_1177.py`, `test_quota_list_bad_row_1159_1167.py`, `test_unread_quota_headroom_1175.py`), with the database | 64 failed, 76 passed. 58 of the failures are in the new file, among them `POST /capacity:check` and `GET /api/v1/capacity` through the API with `1e400` and `1e5000`, and the revert | Passed, in the 48 files below |
-| The two cases of `test_stale_reason_1196.py` that failed in CI | `StopIteration` in the helper; after its first fix, 412 | The file's 12 database cases passed |
+| The two cases of `test_stale_reason_1196.py` that failed in CI | `StopIteration` in the helper; after its first fix, 412 | All 12 cases passed, including the two database cases |
 | The portal's `portal-quotas.test.mjs` in Chromium 156, on the test API of the suite | Q-A1 failed in CI | 48 checks passed, Q-A1 among them |
 | 48 service files with the database: these, #1193's `test_capacity_check_ledger_1180.py`, and the files of the ledger, the reservations, the placements, the plans, the revert, the quota list, the reports, the usage analysis and the contract | | 1,160 passed in 24 min 36 s, at a load of 11.8 with another suite running beside it |
 | Four files of `tests/core`: the tiers, the verdicts, the local ledger, a quota below the requests | | 160 passed |
@@ -170,15 +172,56 @@ The contract is the one the code serves (`test_api_docs.py -k committed_contract
 `api-examples-doc.py --check`, `api-types.mjs --check`, `tsc --noEmit` and `doc-citations.py --check` pass. The recorded
 samples were not written again: a new recording differed in dates and ids only.
 
+## The second review
+
+Reviewer 1, Codex gpt-6.3-astra (high), read `2110fbc0..cd5e3bc7` and asked for changes. Its report is
+`review-1189/codex-review-2.md` in the pull request's notes. It confirmed the limit, the audit of every caller of
+`read_quantity`, the rulings on F1 to F5 and O2, the Q-A1 correction and the 12 mutants. It found three things.
+
+| Finding | Ruling | Why |
+|---|---|---|
+| R1 (High): `restore_facts` answers unknown for a restored quota with an unread value, and `submit` replaces it with `fits`, fresh | Accepted. Fixed by the refusal of R2. Codex's `partial` flag on the hold is not taken | Reproduced through the worker on `cd5e3bc7`: the revert of a request whose stored folder holds `1e30` cores beside 64Gi opened a request with `capacity: fits`, `capacityFresh: true`. After the refusal no unread quantity reaches a hold. `unknown` then comes from the check alone, and `submit` asks the same check for the same increase (`reserve_check`), so it answers unknown again: `test_submit_keeps_unknown_when_the_cluster_cannot_be_counted` passes on both heads |
+| R2 (High): a restored value that is too large or does not parse still raises | Accepted. Fixed as the coordinator ruled: the revert is refused, 422 `validation-failed`, with the key and the quota named. Codex's `MAX_EMAX`, `localcontext` and `float_info.max` code is not taken | Reproduced on `cd5e3bc7` in `restore_facts`: `1e400` and `1e5000` raise `OverflowError` (`capacity/usage.py:443`), `1e999999` and thirty nines with `e999970` raise `decimal.Overflow` (`core/tiers.py:809`, `:808`), `12x` raises `ValueError` (`core/tiers.py:65`). One check before any reader is plainer than a guard in each reader, and it is the direction of #1211 |
+| R3 (Low): the efficiency description promises that the quota list names the quantity | Accepted as written | The list's `quantity-unreadable` problem is for a quota that cmapi manages (`quota_facts`); the sweep reads every unscoped quota of the namespace. The row's verdict reason is the headline's, and it is hidden in the shadow period |
+
+**What the refusal covers.** `refuse_unread_quota` in `core/pipeline.py`, called first in `restore_facts`. It looks at the
+quotas that `restore_facts` reads in the folder to restore: the namespace's own, and each that carries
+`cmapi.net/managed`. Every key of `spec.hard`, as `stale_reason` does (#1196). A quota in the folder that is neither is
+not looked at: nothing is sized from it. The block that answered unknown is removed, since no unread value reaches it.
+
+**What happens to the revert.** The `open_revert` job fails as it does for `capacity-exceeded`: no request is opened, the
+reverted request stays `sync_failed`, and its events name the key. The worker tries the job five times. The text that a
+revert restores is the request's stored plan (`row.plan["prev"]`, `jobs/open_pr.py`), and not what Git holds now. So a
+correction in Git does not let the same revert pass, and `:retry` is the way on. A branch with such a quota is not rebuilt:
+`core/rebuild.py` reports a 422 of the plan as `refused`. That path was read and not run with such a value.
+
+**Found and not fixed here, for #1211.** Git's side of a revert is not covered: the folder that Git holds now, which the
+restore is compared with. Measured on this head in `restore_facts`: with `requests.cpu` or `pods` of `12x` there,
+`ValueError` (`core/tiers.py:65`); with `requests.cpu` of `1e400`, `OverflowError` (`capacity/usage.py:443`). With `1e30`
+or 2⁶³ there the restore is sized as a lowering: `fits`, no hold. `open_revert` reads that folder with
+`git.read_folder` and not with `Pipeline._read_folder`, so a refusal at the folder read has to cover both. A LimitRange
+`default.cpu` of `12x`, `1e400` or `1e30`, restored or held, raised nothing with the suite's catalog.
+
+| What | Before, on `cd5e3bc7` | After |
+|---|---|---|
+| The revert cases of `test_one_limit_1174.py` (17), with the database | 14 failed, 3 passed. The three are the controls: a readable quota, a quota that is not cmapi's, and unknown kept at submit | 17 passed |
+| `test_efficiency_does_not_promise_a_live_quota_problem` (Codex's test of R3) | Failed on the description | Passed |
+| 53 service files with the database: the 48 above, and the files of the revert (`test_revert_hardening.py`, `test_revert_initiator_807.py`, `test_revert_inverse_policy.py`, `test_revert_plan_815_816.py`) and the rebuild (`test_reconcile_rebuild_762.py`); then the four files of `tests/core` | | 1,243 passed in 26 min 10 s, at a load of 8.2 to 8.5 with no other suite running; 160 passed |
+| Three mutants of `refuse_unread_quota`, each alone with the database: only the own quota looked at, every quota of the folder looked at, only the CPU and memory keys looked at | | 3 killed |
+
+Codex's test file for R1 and R2 was not added as written. Its cases expect unknown for a large value, where the ruling is a
+refusal, and they replace the capacity check with a mock; the cases here run the pipeline and the worker of the suite. The
+contract and the API types were written again for R3, and the same checks as above pass.
+
 ## Not done, and not tested
 
 - No cluster was used. What an API server stores for a quantity was measured with apimachinery v0.34.0 on this Mac, and
   read in the validation code; it was not tried on kind or CRC.
 - The full service suite was not run here: CI is that gate. The mutants cover the lines this review changed, and not the
   database line of `restore_facts`, which has a test that fails before it.
-- `2110fbc0` has had no review by another model family.
+- The commit after the second review has had no review by another model family.
 - A catalog with no `custom.max` for a sizable key, and a request that asks for a quantity above 2⁶³−1 there.
-- Found and not fixed here, for an issue of its own: a quota in Git that cmapi cannot read fails the plan of every change of
+- Found and not fixed here, filed as #1211: a quota in Git that cmapi cannot read fails the plan of every change of
   its namespace. Measured on the merged head with the suite's app: with `requests.cpu`, `pods` or `requests.storage` of
   `12x` or `1e1000000`, `PATCH` of a label with `?dryRun=true` answers 500 (`ValueError` from `qty`, `core/pipeline.py:631`,
   `_plan_namespace`); with `requests.cpu` of `1e400` or more, 500 (`OverflowError`, `capacity/usage.py:443`, `_whole`). A

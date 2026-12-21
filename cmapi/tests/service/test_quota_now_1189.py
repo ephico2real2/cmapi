@@ -291,3 +291,17 @@ def test_the_stored_and_the_live_analysis_name_the_unread_quantity(world, key, u
         assert data["recommendation"] is None
         named = {v["resource"] for v in data["verdicts"] if v["reason"] == sentence(key, "second")}
         assert named == unread
+
+
+def test_efficiency_does_not_promise_a_live_quota_problem(cluster):
+    """Review of PR #1199, reviewer 1's R3. The sweep reads every unscoped quota of a managed namespace; the quota list's
+    problem is only for a quota that cmapi manages (quota_facts). So the list can lack what made the efficiency null."""
+    from cmapi.core.capacity_ledger import quota_facts
+    from cmapi.plugins.reports.router import NamespaceEfficiency
+    second_quota(cluster.kube, "orders", {"requests.memory": "1e30"})
+    quota = cluster.kube.objects["ResourceQuota", "orders", "second"]
+    assert quota_facts(quota) is None
+    assert quota_now(cluster.cache)["orders"].unread == {"memory": sentence("requests.memory", "second")}
+    description = NamespaceEfficiency.model_fields["efficiency"].description
+    assert "could not read" in description
+    assert "GET /api/v1/quotas" not in description
