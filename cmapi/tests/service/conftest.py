@@ -26,6 +26,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.dependencies import models as fastapi_dependencies
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
@@ -652,6 +653,27 @@ def build_world(config_dir: Path, keys: Keys, monkeypatch, *, instance_rate_limi
             yield client, ctx, git, kube, validator, keys
     finally:
         ctx.registry.stop()
+        free_ended_apps()
+
+
+def free_ended_apps() -> None:
+    """Drop FastAPI's references to the routes and dependencies of the apps built so far, so an app that ended is freed.
+
+    FastAPI 0.162.2 keeps each endpoint and dependency it classifies in three process-wide lru_caches of 4096 entries
+    (fastapi/dependencies/models.py:55-68 and :137-226), and through them every app of the run and its AppContext. By
+    test_operations_26 in a CI shard the heap held about 8 million objects, a full collection paused the process for 4.0 s
+    (measured locally), and one inside the first /readyz spent its 2.5 s deadline (#1228). A running app only classifies
+    its callables again. The names are FastAPI's own: an upgrade that renames them fails here, not silently."""
+    for cached in (fastapi_dependencies._is_gen_callable_cached, fastapi_dependencies._is_async_gen_callable_cached,
+                   fastapi_dependencies._is_coroutine_callable_cached):
+        cached.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _free_apps_after_each_test() -> Iterator[None]:
+    """The apps that a test builds without build_world (create_app, api_app, openapi_document) are freed too (#1228)."""
+    yield
+    free_ended_apps()
 
 
 @pytest.fixture

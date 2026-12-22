@@ -26,7 +26,11 @@ connections use the URI's connect_timeout.
 The readiness handler allows 2.5 seconds for the database checks and
 returns HTTP 503 when that deadline expires. A blocking database call
 can continue in its thread after the response. The probe pool limits
-simultaneous checked-out connections to two.
+simultaneous checked-out connections to two. The deadline counts
+wall-clock time, so a pause of the whole process, such as a long garbage
+collection, uses it up too, and that probe answers 503. The kubelet
+probes again after `periodSeconds`: 10 seconds for readiness, and up to
+24 tries 5 seconds apart for the startup probe (#1228).
 
 `/healthz` pings through the probe pool and reads the oldest due job through
 the ordinary pool. If either database operation fails, it returns HTTP 200
