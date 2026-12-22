@@ -1,10 +1,39 @@
 # cmapi: handover and resume
 
-**Resume here.** The top section is the current state, updated 2026-12-21 from `gh`, `git`, the run records and owner decisions. It supersedes
+**Resume here.** The top section is the current state, updated 2026-12-22 from `gh`, `git`, the run records and owner decisions. It supersedes
 every section below it, which is kept as history. The tracker is [`build-tracker.md`](build-tracker.md), the issues are
 [`issue-register.md`](issue-register.md), and the rules are [`CLAUDE.md`](CLAUDE.md).
 
-## State on 2026-12-21
+## State on 2026-12-22
+
+The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR bodies and the issue comments, read at 10:07Z; the coordinator checks it. Tables and sources are in the tracker's section "Current: 2026-12-22". This section wins where the ones below differ.
+
+- **`main`** is `e125b41b` (PR #1226, 2026-12-22T10:04:18Z). **No pull request is open.** Merged since `3f072d8d`, in order: #1208 (closes #1059), #1214 (records), #1215 (closes #1209), #1199 (closes #1189, #1174, #1196), #1217 (closes #1207), #1220 (closes #1216), #1222 (closes #1221; migration 0022), #1225 (closes #1211), #1229 (closes #1228), #1226 (closes #1223, #1227). The push runs for `9e3fe38a` to `750affed` are `success`; the one for `e125b41b` was `in_progress` at 10:04Z.
+- **What changed for a user or an operator.** An unreadable quota affects its own namespace only (#1199), and a Git folder whose quota cmapi cannot read is refused 409 when read (#1225). `/readyz` uses its own database pool and answers 503 itself after 2.5 s (#1217). A revert's hold and reservation are counted from its target (#1220, #1222). A change is refused for capacity only for a resource it raises that does not fit (#1226). The rest are tests and the load harness (#1208, #1215, #1229).
+- **Decision for the owner, not yet answered (#1226).** When no approval rule reads `capacity` for `exceeded`, the engine adds one approver of `defaults.group`. The shipped rules add one for `warn` only. The owner may drop the fallback. Source: the body of PR #1226.
+- **Filed since #1212:** #1213, #1218, #1219, #1224, #1230 (all Low, Backlog), and #1216, #1221, #1223, #1227, #1228 (closed by the PRs above).
+- **Stories: 15 of 17 closed.** **#16:** the alert fired on CRC and resolved on 2026-12-22 (`workbench/cmapi/out-16-proof/`); two console screenshots (the Alerts page with `CmapiWorkerNotLooping`, and the "cmapi: Fleet dependencies" dashboard) need Chrome signed in to the OpenShift console; then the owner's approval. **#28:** the owner's read-only deploy key for `cmapi-cluster-configs` and two answers; then the bootstrap install (`--environment crc`), the v1 freeze, the final walk and the owner's approval.
+- **CRC imports** (recovered 2026-12-22T02:22Z by the manual recovery of docs/02) are valid to **2026-12-29T02:22Z**. Renew by **2026-12-27** with `deploy/crc-reader-import.sh` and `deploy/crc-issuer-import.sh`. `KIND_CMAPI_TEST` is unreachable: its kind node has been stopped for 10 days.
+- **#952** (the live Claude Doc "Technical Design v2" behind its export `docs/02`) is open: re-sync it.
+- **Counts** of `issue-register.md` (2026-12-22T10:06Z): 838 issues, 306 open, 0 open without exactly one work tag. Open `sev:high`: #35, #60, #157, #764, #770, #1147.
+- **Before migration 0021 reaches a real instance**, measure the write pause on a production-sized copy (#1122). Migrations now run to 0022.
+
+**What a new session does first.**
+1. Read `CLAUDE.md` and this section. `git fetch origin`; check `git log origin/main -1` against `e125b41b`; `gh pr list --state open` (expect none).
+2. `gh run list --branch main --event push --limit 3` for the push run of `e125b41b`.
+3. `crc status` before any CRC step; do not export `KUBECONFIG` to CRC's file. Name a unique outputs folder in every brief; run long jobs in the background and wait for the notification.
+
+**Next, in order (the coordinator's plan; not an owner decision).**
+1. The owner's answer on the #1226 fallback.
+2. #16's two screenshots, then the owner's approval.
+3. #1203, then the Low batches.
+4. #952.
+5. By 2026-12-27: renew the CRC imports.
+6. #28: the deploy key and two answers, then `--environment crc` and the Argo CD walk, the v1 freeze and the final walk.
+7. Migration 0021's write pause (#1122).
+
+
+## State on 2026-12-21 (superseded by the section above)
 
 The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR and issue comments, the owner's decisions file, `workbench/cmapi/out-92-pr3/` and the review notes; the coordinator checks it. Tables and sources are in the tracker's section "Current: 2026-12-21". This section wins where the ones below differ.
 
