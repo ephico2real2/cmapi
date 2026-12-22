@@ -25,7 +25,8 @@ from cmapi.core.adoption import (ADOPT_PERMISSION, INSTANCE_LABEL, SYNC_OPTIONS_
                                  snapshot_hash, standing, unmanaged_phrase)
 from cmapi.core.approvals import BEYOND_FACTS, ApprovalLedger, Requirement
 from cmapi.core.capacity_backend import CapacityHold, SimulatedCapacity, capacity_exceeded
-from cmapi.core.capacity_ledger import REQUEST_KEYS, binding_hard, is_scoped, nano_units, quota_facts, read_quantity, totals_of
+from cmapi.core.capacity_ledger import (MANAGED, REQUEST_KEYS, binding_hard, is_scoped, nano_units, quota_facts, read_quantity,
+                                        totals_of)
 from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeError, uid_of
 from cmapi.core.config import InstanceConfig, environment_not_served
 from cmapi.core.db.models import ChangeRequestRow
@@ -465,6 +466,7 @@ class Pipeline:
         etag = folder_etag(prev_files)
         if action != "create":
             check_if_match(if_match, etag, "change")
+        quotas = refuse_unread_quota(prev_files, ns, current=True)
         cur_l, cur_a = self._kept_metadata(prev_ns, "label"), self._kept_metadata(prev_ns, "annotation")
         labels, anns = dict(body.get("labels") or {}), dict(body.get("annotations") or {})
         if body.get("replaceMetadata"):
@@ -497,7 +499,6 @@ class Pipeline:
         try:
             old_tier = (prev_ns or {}).get("metadata", {}).get("labels", {}).get("cmapi.net/tier")
             old_exp = (prev_ns or {}).get("metadata", {}).get("annotations", {}).get("cmapi.net/expires-at")
-            quotas = objects_of(prev_files, "ResourceQuota")
             old_rq = own_quota(quotas, ns)
             old_quota = _hard(old_rq)
             custom_before = bool(old_tier) and self.cfg.tiers.resolve(env, old_tier).custom
@@ -1174,6 +1175,7 @@ class Pipeline:
                 raise Problem.unprocessable("validation-failed", f"A delete removes every file of the folder of {ns}, and "
                                                                  "nothing else: the branch does not")
             return
+        refuse_unread_quota(prev, ns, current=True)
         target_ns = namespace_doc(files)
         old, new = metadata_of(prev_ns), metadata_of(target_ns)
         held = {kind: self._kept_metadata(prev_ns, kind) for kind in ("label", "annotation")}
@@ -1482,25 +1484,45 @@ def several_quotas(ns: str, quotas: list[dict[str, Any]], *, kept: bool) -> Prob
                             "leave one ResourceQuota in the folder in Git, then send the request again", resourceQuotas=names)
 
 
-def refuse_unread_quota(restored: Mapping[str, str | None], ns: str) -> None:
-    """Rejects an unread spec.hard value before a restore is sized: one that is not a Kubernetes quantity, or is above
-    2^63-1 (read_quantity). Checks the namespace's own quota and every quota labelled cmapi.net/managed=true, which are the
-    ones that restore_facts reads, and every key. Raises 422 validation-failed with the resource key and the quota's name.
+def quotas_with_paths(files: Mapping[str, str | None]) -> list[tuple[str, dict[str, Any]]]:
+    """Keep the source file of each quota, including those in multi-document manifests."""
+    return [(path, q) for path, text in sorted(files.items()) for q in objects_of({path: text}, "ResourceQuota")]
 
-    A revert reads the saved plan's prev folder on every attempt (jobs/open_pr.py, open_revert). Editing Git does not change
-    that saved folder. :retry resumes the original request, including pruning for a delete."""
-    quotas = objects_of(restored, "ResourceQuota")
+
+def quota_hard_and_unread(quota: Mapping[str, Any]) -> tuple[Mapping[str, Any] | None, list[str]]:
+    """Return the hard limits and all unread keys. None means spec.hard itself is malformed."""
+    spec = quota.get("spec", {})
+    hard = spec.get("hard", {}) if isinstance(spec, Mapping) else None
+    if not isinstance(hard, Mapping):
+        return None, []
+    return hard, sorted((k for k, v in hard.items() if read_quantity(v) is None), key=str)
+
+
+def refuse_unread_quota(files: Mapping[str, str | None], ns: str, *, current: bool = False) -> list[dict[str, Any]]:
+    """Check the namespace's own quota and all managed quotas before sizing a change. A bad value in Git now is a
+    conflict like folder-not-yaml (#1211). A saved folder cannot be fixed in Git and still fails validation (#1199)."""
+    located = quotas_with_paths(files)
+    quotas = [q for _, q in located]
     own = own_quota(quotas, ns)
-    for quota in quotas:
-        if quota is not own and quota_facts(quota) is None:
-            continue                                    # another's quota: restore_facts reads nothing of it
-        name = (quota.get("metadata") or {}).get("name")
-        for key, value in sorted((_hard(quota) or {}).items()):
-            if read_quantity(value) is None:
-                raise Problem.unprocessable(
-                    "validation-failed",
-                    f"{key} of ResourceQuota {name} is {value[:40]!r}, a quantity that cmapi cannot read (not a Kubernetes "
-                    "quantity, or above 2^63-1): the folder that holds it is not restored")
+    for path, quota in located:
+        meta = quota.get("metadata") or {}
+        if quota is not own and (meta.get("labels") or {}).get(MANAGED) != "true":
+            continue
+        hard, unread = quota_hard_and_unread(quota)
+        if hard is None:
+            key, reason = "spec.hard", "is not a mapping"
+        elif unread:
+            key = unread[0]
+            reason = (f"is {str(hard[key])[:40]!r}, a quantity that cmapi cannot read (not a Kubernetes quantity, "
+                      "or above 2^63-1)")
+        else:
+            continue
+        field = f"{key} of ResourceQuota {meta.get('name')}"
+        if current:
+            raise Problem.conflict("folder-quota-unreadable", f"cmapi cannot read {field} in {path}. Correct it in Git, "
+                                                              "then send the request again", paths=[path])
+        raise Problem.unprocessable("validation-failed", f"{field} {reason}: the folder that holds it is not restored")
+    return quotas
 
 
 def not_adoptable(ns: str, where: Standing) -> Problem:

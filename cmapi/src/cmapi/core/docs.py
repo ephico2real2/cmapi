@@ -77,6 +77,9 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "folder-not-yaml": (409, "The folder of payments-dev holds clusters/CRC/namespaces/payments-dev/namespace.yaml, which is not "
                              "YAML: expected ',' or '}', but got '<stream end>' at line 4, column 1. Correct it in Git, then send "
                              "the request again"),
+    "folder-quota-unreadable": (409, "cmapi cannot read requests.cpu of ResourceQuota payments-dev-quota in "
+                                    "clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml. "
+                                    "Correct it in Git, then send the request again"),
     "several-resource-quotas": (409, "The folder of payments-dev holds 2 ResourceQuotas, payments-dev-objects, payments-dev-quota: a "
                                      "change of the quota or the tier must name the object it changes, and a request cannot name "
                                      "one. Change only labels, annotations or the expiry, or leave one ResourceQuota in the folder "
@@ -266,6 +269,7 @@ PROBLEM_EXTRAS: dict[str, dict[str, Any]] = {
     "content-too-large": {"maxBytes": DEFAULT_MAX_REQUEST_BODY_BYTES},
     "folder-not-utf8": {"paths": ["clusters/CRC/namespaces/payments-dev/caf\\xe9.yaml"]},
     "folder-not-yaml": {"paths": ["clusters/CRC/namespaces/payments-dev/namespace.yaml"]},
+    "folder-quota-unreadable": {"paths": ["clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml"]},
     "several-resource-quotas": {"resourceQuotas": ["payments-dev-objects", "payments-dev-quota"]},
     "grant-exists": {"grant": "payments-deployer-edit"},
     "config-invalid": {"problems": ["tiers.yaml: tier medium: requests.cpu is not above small's"]},

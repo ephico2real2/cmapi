@@ -37,13 +37,12 @@ from sqlalchemy.orm import Session
 from cmapi.capacity.advice import OPT_IN_LABEL, OPT_IN_VALUE, RecommendationRepo
 from cmapi.capacity.recommend import EXPIRES_AFTER_DAYS, QUOTA_KEYS, RESOURCES, decrease_only
 from cmapi.capacity.sweep import VerdictRepo, shadow_until
-from cmapi.core.capacity_ledger import read_quantity
 from cmapi.core.channels import notifier_for
 from cmapi.core.db.models import RecommendationRow
 from cmapi.core.db.repo import AuditRepo, JobRepo, RequestRepo, fingerprint
 from cmapi.core.errors import Problem
 from cmapi.core.observability import log
-from cmapi.core.pipeline import RIGHTSIZING_REQUESTER, folder_etag, namespace_doc
+from cmapi.core.pipeline import RIGHTSIZING_REQUESTER, folder_etag, namespace_doc, quota_hard_and_unread, quotas_with_paths
 from cmapi.core.render.manifests import objects_of, own_quota
 from cmapi.core.tiers import TierError, binding_hard, qty
 
@@ -71,9 +70,8 @@ def justification(r: RecommendationRow) -> str:
             f"{'; '.join(ev.get('guardrails') or []) or 'none applied'}.")[:2000]
 
 
-def git_quota(files: Mapping[str, str], ns: str) -> dict[str, Decimal] | None:
+def git_quota(hard: Mapping[str, Any]) -> dict[str, Decimal] | None:
     """The binding requests.cpu and requests.memory of the namespace's own ResourceQuota in Git, in cores and bytes."""
-    hard = ((own_quota(objects_of(files, "ResourceQuota"), ns) or {}).get("spec") or {}).get("hard")
     if not hard:
         return None
     b = binding_hard(hard)
@@ -93,12 +91,16 @@ def stale_reason(r: RecommendationRow, files: Mapping[str, str], tiers: Any, env
     were checked on)."""
     if namespace_doc(files) is None:
         return f"{r.namespace} is no longer managed in Git"
-    hard = ((own_quota(objects_of(files, "ResourceQuota"), r.namespace) or {}).get("spec") or {}).get("hard") or {}
+    located = quotas_with_paths(files)
+    quota = own_quota([q for _, q in located], r.namespace)
+    hard, unread = quota_hard_and_unread(quota or {})
+    if hard is None:
+        path = next(path for path, q in located if q is quota)
+        return f"cmapi cannot read spec.hard in {path} for {r.namespace}"
     # Every key, not only the three compared below: the plan of the change reads them all (#1196).
-    unread = sorted(k for k, v in hard.items() if read_quantity(v) is None)
     if unread:
-        return f"cmapi cannot read the quantity of {', '.join(unread)} in the quota that Git holds for {r.namespace}"
-    now = git_quota(files, r.namespace)
+        return f"cmapi cannot read the quantity of {', '.join(map(str, unread))} in the quota that Git holds for {r.namespace}"
+    now = git_quota(hard)
     made = (r.current_size or {}).get("quota") or {}
     for res in RESOURCES:
         was = made.get(QUOTA_KEYS[res])

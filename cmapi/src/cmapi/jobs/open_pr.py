@@ -66,7 +66,7 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
     """A :revert on a sync_failed request: a new request that restores the folder as it was before the plan."""
     from cmapi.core.identity.checks import Requester, initiator_facts, with_initiator
     from cmapi.core.identity.claims import Identity
-    from cmapi.core.pipeline import Plan, CapacityResult, metadata_of, namespace_doc
+    from cmapi.core.pipeline import Plan, CapacityResult, metadata_of, namespace_doc, refuse_unread_quota
     from cmapi.core.access_plan import ACCESS_PLUGINS, restored_access_facts
 
     repo, jobs = RequestRepo(s), JobRepo(s)
@@ -77,6 +77,8 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
         return
     prev = row.plan.get("prev") or {}
     now_files, base_sha = ctx.git.read_folder(folder(row.cluster_id, row.namespace))
+    if prev:  # Reverting a create only deletes the folder and sizes no quota.
+        refuse_unread_quota(now_files, row.namespace, current=True)
     # A revert of a create is a delete, and a delete removes every file of the folder, at any depth (#616). A submodule cannot
     # be removed inside the folder: push_branch then finds the folder is not the plan's, and the revert ends superseded.
     listed = {} if prev else ctx.git.list_folder(folder(row.cluster_id, row.namespace), base_sha)[0]
