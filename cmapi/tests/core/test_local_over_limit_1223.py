@@ -65,3 +65,21 @@ def test_a_raise_of_a_resource_over_its_limit_is_refused(small, body, memory, re
     with pytest.raises(small.Problem) as refused:
         update(small, body)
     assert refused.value.code == "capacity-exceeded" and refused.value.detail == f"{resource} would exceed the cluster"
+
+
+# The change is sized from the quota that Git holds, as the service sizes it (core/pipeline.py, #710): not from today's catalog
+# (Codex's review of #1223, finding 2).
+def test_a_label_change_that_renders_a_grown_tier_is_refused_for_the_raise(small, monkeypatch):
+    """The catalog's small grew to 9 cores since Git's 8: the label change renders 9, a raise of 1 core over the limit."""
+    committed(small, "132", "100Gi")
+    monkeypatch.setitem(small.CFG.tiers.resolve("dev", "small").quota, "requests.cpu", "9")
+    with pytest.raises(small.Problem) as refused:
+        update(small, {"labels": {"cmapi.net/cost-center": "cc-9000"}})
+    assert refused.value.code == "capacity-exceeded" and refused.value.detail == "cpu would exceed the cluster"
+
+
+def test_lowering_an_existing_custom_quota_is_planned_over_the_limit(small):
+    small.GIT.read_folder.return_value = (dict(update(small, custom("8", "20Gi"))["files"]), "sha")
+    committed(small, "132", "324Gi")
+    plan = update(small, custom("4", "8Gi"))
+    assert plan["facts"]["capacity"] == "exceeded"

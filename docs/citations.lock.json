@@ -4610,7 +4610,7 @@
   "    ...",
   "  insecure: \"false\"                        # \"true\" is refused unless the cluster's environment allows it"
  ],
- "docs/24-cluster-onboarding.md|examples/local/app.py|66-66": [
+ "docs/24-cluster-onboarding.md|examples/local/app.py|67-67": [
   "        \"clusters/OCP_LOCAL/namespaces/.keep\": \"\","
  ]
 }
