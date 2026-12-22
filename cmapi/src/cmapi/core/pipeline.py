@@ -1490,9 +1490,16 @@ def quotas_with_paths(files: Mapping[str, str | None]) -> list[tuple[str, dict[s
 
 
 def quota_hard_and_unread(quota: Mapping[str, Any]) -> tuple[Mapping[str, Any] | None, list[str]]:
-    """Return the hard limits and all unread keys. None means spec.hard itself is malformed."""
-    spec = quota.get("spec", {})
-    hard = spec.get("hard", {}) if isinstance(spec, Mapping) else None
+    """Return the hard limits and all unread keys. None means spec.hard itself is malformed. A null `spec` or `spec.hard`
+    is one left out, as Kubernetes reads JSON null for an omitted field: no hard limits, as _hard read it before #1211."""
+    spec = quota.get("spec")
+    if spec is None:
+        spec = {}
+    if not isinstance(spec, Mapping):
+        return None, []
+    hard = spec.get("hard")
+    if hard is None:
+        hard = {}
     if not isinstance(hard, Mapping):
         return None, []
     return hard, sorted((k for k, v in hard.items() if read_quantity(v) is None), key=str)
