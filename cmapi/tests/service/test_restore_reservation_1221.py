@@ -17,6 +17,8 @@ import yaml
 
 from cmapi.core.capacity_backend import CapacityHold, held
 from cmapi.core.db.models import ChangeRequestRow
+from cmapi.core.db.repo import RequestRepo
+from cmapi.core.lifecycle import Event as E
 from cmapi.worker import Worker
 from test_capacity_reservations_62 import holds
 from test_catalog_drift_710 import NAME, OWN, QUOTA_FILE, created, patch
@@ -247,3 +249,31 @@ def test_0022_adds_restore_as_false_for_the_rows_held_and_the_downgrade_drops_it
     with psycopg.connect(empty_schema, autocommit=True) as conn:
         assert "restore" not in columns(conn)
         assert conn.execute("SELECT count(*) FROM capacity_reservations").fetchone() == (2,)
+
+
+# ---- :retry (reviewer 2 of #1221)
+
+def test_a_retry_of_a_revert_sizes_its_increase_from_the_target_again(world):
+    """failed releases the revert's hold, and :retry takes it again (ReservationRepo.reacquire) and checks it (`confirm`).
+    The hold taken again must still be a restore's: large was live at submit, so the stored increase is 0, and counted as a
+    plan's it would let the retry commit 132 of 128 cores. 80 + 8 + 24 = 112 fits; then the other namespace grows to 100."""
+    client, ctx, _, kube, _, keys = world
+    rid = revert_opened_while_large_is_live(world)
+    answers = approve_until_decided(world, rid)
+    assert answers[-1][1] == 200 and view(world, rid)["status"] == "approved", answers
+    with ctx.db.session() as s:
+        repo = RequestRepo(s)
+        repo.move(repo.get(rid), E.PR_FAILED, "worker", "test")
+    assert holds(ctx) == []
+    seed(kube, "other", {"requests.cpu": "100"}, {})
+    load(ctx)
+    r = client.post(f"/api/v1/requests/{rid}:retry", headers=auth(keys, "opal", **OPAL))
+    assert r.status_code == 422 and r.json()["code"] == "capacity-exceeded", r.text
+    assert view(world, rid)["status"] == "failed"
+    seed(kube, "other", {"requests.cpu": "80"}, {})
+    load(ctx)
+    r = client.post(f"/api/v1/requests/{rid}:retry", headers=auth(keys, "opal", **OPAL))
+    assert r.status_code == 200 and r.json()["status"] == "approved", r.text
+    [hold] = holds(ctx)
+    assert (hold.request_id, hold.restore, hold.cpu) == (rid, True, 0)
+    assert ctx.pipeline.capacity.check("CRC", "dev", 0, 0).detail["reserved"]["cpu"] == 24.0

@@ -270,7 +270,10 @@ server certificate's name is the one the pods will connect to (`verify-full` che
   <https://www.postgresql.org/docs/16/sql-altertable.html>, fetched 2026-12-21). The rows already held keep `false` and
   count as before. A pod of the release before still inserts its holds, which take the default, so an image rollback
   can use the new schema; until every pod is new, the hold of a revert that an old pod reads or writes counts its
-  stored amount, as before #1221. `cmapi-migrate 0021 --downgrade` drops the column and keeps the rows.
+  stored amount, as before #1221. One difference: a restore's target is now stored rounded up to the millicore and the
+  byte, so an old pod (or the release before, after a downgrade) keeps counting the stored amount of a restore whose
+  target has a finer fraction, even once that quota is live, until the request releases the hold.
+  `cmapi-migrate 0021 --downgrade` drops the column and keeps the rows.
 
 - **Limits to watch.** `max_connections` on the server against the pods' pools (10 each, 12 for an api pod), and the `lock_timeout`: a
   migration queued behind a long transaction gives up after 30 s and the pod restarts, which is the right behaviour.
