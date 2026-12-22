@@ -1087,7 +1087,12 @@ class Pipeline:
         if plan.hold is not None:
             # The cluster as it is now, under its lock, with every hold taken since the plan (#62): what the rules decide on.
             # A request that no longer fits is refused here and nothing is recorded.
-            cap = self.capacity.reserve_check(repo.s, plan.cluster_id, plan.env, plan.hold, placement_id=plan.placement_id)
+            hold = plan.hold
+            cap = self.capacity.reserve_check(repo.s, plan.cluster_id, plan.env, hold, placement_id=plan.placement_id)
+            if hold.recheck_target:
+                # Reserve exactly what the locked check counted. An unknown answer sized nothing, so keep the estimate.
+                increase = cap.increase or {"cpu": hold.cpu, "memory": hold.memory}
+                plan.hold = CapacityHold.of(hold.namespace, increase, {"cpu": hold.target_cpu, "memory": hold.target_memory})
             moved = (cap.status, cap.fresh) != (plan.capacity.status, plan.capacity.fresh)
             plan.capacity = cap
             plan.facts.update(capacity=cap.status, capacityFresh=cap.fresh)
@@ -1300,13 +1305,16 @@ class Pipeline:
         # one or neither, so the restore is sized over the live quota that the ledger counts: over Git's, the revert of a
         # lowering whose sync did not finish counted the quota still live twice (#718, reviewer 1's H1).
         committed = totals_of(f for q in objects_of(restored, "ResourceQuota") if (f := quota_facts(q)) is not None).committed
-        live = self._live_committed(cluster_id, ns, current)
-        deltas = {k: committed[k] - live[k] for k in ("cpu", "memory")}
-        cap = self.capacity.check(cluster_id, env, max(float(deltas["cpu"]), 0), max(float(deltas["memory"]), 0),
-                                  session=session, namespace=ns)
+        cap = self.capacity.check(cluster_id, env, 0, 0, session=session, namespace=ns, target=committed)
         if cap.status == "exceeded":
             raise capacity_exceeded(cap)
-        hold = CapacityHold.of(ns, deltas, {k: committed[k] if committed[k] > 0 else None for k in ("cpu", "memory")})
+        deltas = cap.increase
+        if deltas is None:
+            # An unknown check has no snapshot to size from. Keep the existing estimate until submit can check again.
+            live = self._live_committed(cluster_id, ns, current)
+            deltas = {k: committed[k] - live[k] for k in ("cpu", "memory")}
+        hold = CapacityHold.of(ns, deltas, {k: committed[k] if committed[k] > 0 else None for k in ("cpu", "memory")},
+                               recheck_target=True)
         before, after = (metadata_of(namespace_doc(f)) for f in (current, restored))
         old_tier, tier = before["label"].get("cmapi.net/tier"), after["label"].get("cmapi.net/tier")
         # Beyond the tier as a plan judges it: each restored value that today's tier does not give (TierCatalog.beyond). An

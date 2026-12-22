@@ -102,15 +102,22 @@ class CapacityHold:
     pods: int
     target_cpu: Decimal | None
     target_memory: Decimal | None
+    recheck_target: bool = False
 
     @staticmethod
-    def of(namespace: str, deltas: Mapping[str, Decimal], target: Mapping[str, Decimal | None]) -> CapacityHold | None:
+    def of(namespace: str, deltas: Mapping[str, Decimal], target: Mapping[str, Decimal | None], *,
+           recheck_target: bool = False) -> CapacityHold | None:
         """The hold of a plan, or None when it raises neither CPU nor memory: a decrease, a delete or a label change holds
-        nothing. `deltas` are the ones the check was asked about, `target` the binding hard values after the change."""
+        nothing. `deltas` are the ones the check was asked about, `target` the binding hard values after the change.
+
+        `recheck_target`: the hold of a restore (a revert, a rebuild), whose increase is over the live quota and not over
+        Git's. Submit sizes it again from `target` under the cluster's lock (reserve_check). So it is kept until then even
+        when the increase is 0: a watch event can still lower the live quota (#1216)."""
         cpu, memory = max(deltas.get("cpu", Decimal(0)), Decimal(0)), max(deltas.get("memory", Decimal(0)), Decimal(0))
-        if cpu <= 0 and memory <= 0:
+        if cpu <= 0 and memory <= 0 and not (recheck_target and any(target.values())):
             return None
-        return CapacityHold(namespace, cpu, memory, max(int(deltas.get("pods", 0)), 0), target.get("cpu"), target.get("memory"))
+        return CapacityHold(namespace, cpu, memory, max(int(deltas.get("pods", 0)), 0), target.get("cpu"), target.get("memory"),
+                            recheck_target)
 
 
 def _ceil(value: Decimal, places: int) -> Decimal:
@@ -177,8 +184,8 @@ class SimulatedCapacity:
         outcome is 32 or 16 (#725, CI's recorded plan). A placement's hold has no namespace until a create claims it, so it
         always counts here.
 
-        `target`: the cores and bytes that `namespace` would commit after the change, from a caller that has no delta of its
-        own (POST /capacity:check). The check adds the increase from what the namespace commits now to `target`, and returns
+        `target`: the cores and bytes that `namespace` would commit after the change (POST /capacity:check or a restore).
+        The check adds the increase from what the namespace commits now to `target`, and returns
         it as `increase`. It reads what the namespace commits in the ledger snapshot that it sums: read by the caller
         beforehand, a quota event in between left an increase that did not match the total it was added to (#1180)."""
         if target is not None and namespace is None:
@@ -248,9 +255,14 @@ class SimulatedCapacity:
         Placement, "Reservations"). Raises 422 capacity-exceeded when it no longer fits. Returns the check, which the plan
         takes as its own: other holds may have been taken since the plan."""
         ReservationRepo(session).lock_cluster(cluster_id)
-        # A create that claims a placement is checked without the placement's hold: the hold becomes this request's own.
-        cap = self.check(cluster_id, environment, float(hold.cpu), float(hold.memory), session=session,
-                         exclude_placement=placement_id, namespace=hold.namespace)
+        if hold.recheck_target:
+            # A restore is sized over the live quota in the very snapshot this check sums (#718, #1216).
+            target = {"cpu": hold.target_cpu or Decimal(0), "memory": hold.target_memory or Decimal(0)}
+            cap = self.check(cluster_id, environment, 0, 0, session=session, namespace=hold.namespace, target=target)
+        else:
+            # A plan keeps its increase over Git (#710). A create claiming a placement replaces the placement's hold.
+            cap = self.check(cluster_id, environment, float(hold.cpu), float(hold.memory), session=session,
+                             exclude_placement=placement_id, namespace=hold.namespace)
         if cap.status == "exceeded":
             raise capacity_exceeded(cap)
         return cap
