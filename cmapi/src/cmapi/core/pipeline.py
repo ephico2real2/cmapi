@@ -641,7 +641,8 @@ class Pipeline:
         placement_id = self._placement(body, action, cluster_id, env, self.cfg.metadata.team_of(labels), target)
         cap = self.capacity.check(cluster_id, env, max(cpu_delta, 0), max(mem_delta, 0), exclude_placement=placement_id,
                                   namespace=ns)
-        if cap.status == "exceeded":
+        # Keep the cluster's status for approval even when this change adds nothing (#1223).
+        if cap.status == "exceeded" and (cpu_delta > 0 or mem_delta > 0):
             raise capacity_exceeded(cap)
         # What submit holds until the quota is live (#62): the increase just checked, and the binding quota it leads to.
         hold = CapacityHold.of(ns, {**deltas, "pods": qty(hard.get("pods", "0")) - qty(old_hard.get("pods", "0"))},
@@ -1314,13 +1315,13 @@ class Pipeline:
         # lowering whose sync did not finish counted the quota still live twice (#718, reviewer 1's H1).
         committed = totals_of(f for q in objects_of(restored, "ResourceQuota") if (f := quota_facts(q)) is not None).committed
         cap = self.capacity.check(cluster_id, env, 0, 0, session=session, namespace=ns, target=committed)
-        if cap.status == "exceeded":
-            raise capacity_exceeded(cap)
         deltas = cap.increase
         if deltas is None:
             # An unknown check has no snapshot to size from. Keep the existing estimate until submit can check again.
             live = self._live_committed(cluster_id, ns, current)
             deltas = {k: committed[k] - live[k] for k in ("cpu", "memory")}
+        if cap.status == "exceeded" and (deltas["cpu"] > 0 or deltas["memory"] > 0):
+            raise capacity_exceeded(cap)
         hold = CapacityHold.of(ns, deltas, {k: committed[k] if committed[k] > 0 else None for k in ("cpu", "memory")},
                                restore=True)
         before, after = (metadata_of(namespace_doc(f)) for f in (current, restored))

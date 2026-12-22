@@ -277,6 +277,8 @@ class SimulatedCapacity:
             # A restore is sized over the live quota in the very snapshot this check sums (#718, #1216).
             cap = self.check(cluster_id, environment, 0, 0, session=session, namespace=hold.namespace,
                              target=restore_target(hold))
+            if not any((cap.increase or {}).values()):
+                return cap  # Keep the target for approval even when the restore adds nothing now (#1221, #1223).
         else:
             # A plan keeps its increase over Git (#710). A create claiming a placement replaces the placement's hold.
             cap = self.check(cluster_id, environment, float(hold.cpu), float(hold.memory), session=session,
