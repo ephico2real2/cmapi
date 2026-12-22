@@ -26,5 +26,5 @@ spec:
     limits: {cpu: 500m, memory: 512Mi}
   postgresql:
     parameters:
-      max_connections: "60"        # each cmapi pod holds a pool of 5 plus 5 overflow
+      max_connections: "60"        # each cmapi pod holds a pool of 5 plus 5 overflow; an api pod 2 more for its probes
       shared_buffers: 64MB

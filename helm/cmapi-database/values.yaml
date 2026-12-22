@@ -13,7 +13,7 @@ database:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {cpu: 500m, memory: 512Mi}
   parameters:
-    # Each cmapi pod holds a pool of 5 plus 5 overflow.
+    # Each cmapi pod holds a pool of 5 plus 5 overflow; an api pod 2 more for its probes (#1207).
     max_connections: "60"
     shared_buffers: 64MB
 

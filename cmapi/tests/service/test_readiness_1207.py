@@ -60,7 +60,7 @@ def test_readyz_checks_database_each_time_without_loading_migrations_at_required
         with monkeypatch.context() as patch:
             patch.setattr(ctx.db, "ping", lambda: "ok")
             assert api.get("/readyz").status_code == 200
-        monkeypatch.setattr(ctx.db.engine, "connect", unreachable)
+        monkeypatch.setattr(ctx.db.probe_engine, "connect", unreachable)
         response = api.get("/readyz")
         assert response.status_code == 503
         assert response.json() == {"status": "degraded", "database": "ConnectionError", "schema": "unavailable"}
