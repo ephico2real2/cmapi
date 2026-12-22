@@ -19058,7 +19058,7 @@ export interface operations {
             /**
              * @description It conflicts with the current state of the object, of an open request or of the Idempotency-Key.
              *
-             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `namespace-exists`, `namespace-exists-unmanaged`.
+             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`, `namespace-exists`, `namespace-exists-unmanaged`.
              */
             409: {
                 headers: {
@@ -20037,7 +20037,7 @@ export interface operations {
             /**
              * @description It conflicts with the current state of the object, of an open request or of the Idempotency-Key.
              *
-             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `several-resource-quotas`.
+             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`, `several-resource-quotas`.
              */
             409: {
                 headers: {
@@ -20970,7 +20970,7 @@ export interface operations {
             /**
              * @description It conflicts with the current state of the object, of an open request or of the Idempotency-Key.
              *
-             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`.
+             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`.
              */
             409: {
                 headers: {
@@ -21338,7 +21338,7 @@ export interface operations {
             /**
              * @description It conflicts with the current state of the object, of an open request or of the Idempotency-Key.
              *
-             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`.
+             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`.
              */
             409: {
                 headers: {
@@ -21683,7 +21683,7 @@ export interface operations {
             /**
              * @description It conflicts with the current state of the object, of an open request or of the Idempotency-Key.
              *
-             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`.
+             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`.
              */
             409: {
                 headers: {
@@ -22308,7 +22308,7 @@ export interface operations {
             /**
              * @description It conflicts with the current state of the object, of an open request or of the Idempotency-Key.
              *
-             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `several-resource-quotas`.
+             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`, `several-resource-quotas`.
              */
             409: {
                 headers: {
@@ -22713,7 +22713,7 @@ export interface operations {
             /**
              * @description It conflicts with the current state of the object, of an open request or of the Idempotency-Key.
              *
-             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `several-resource-quotas`.
+             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`, `several-resource-quotas`.
              */
             409: {
                 headers: {
@@ -23286,7 +23286,7 @@ export interface operations {
             /**
              * @description It conflicts with the current state of the object, of an open request or of the Idempotency-Key.
              *
-             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `several-resource-quotas`.
+             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`, `several-resource-quotas`.
              */
             409: {
                 headers: {
@@ -23641,7 +23641,7 @@ export interface operations {
             /**
              * @description It conflicts with the current state of the object, of an open request or of the Idempotency-Key.
              *
-             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `several-resource-quotas`.
+             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`, `several-resource-quotas`.
              */
             409: {
                 headers: {
@@ -24224,7 +24224,7 @@ export interface operations {
             /**
              * @description It conflicts with the current state of the object, of an open request or of the Idempotency-Key.
              *
-             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `several-resource-quotas`.
+             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`, `several-resource-quotas`.
              */
             409: {
                 headers: {
@@ -24605,7 +24605,7 @@ export interface operations {
             /**
              * @description It conflicts with the current state of the object, of an open request or of the Idempotency-Key.
              *
-             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `several-resource-quotas`.
+             *     Codes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`, `several-resource-quotas`.
              */
             409: {
                 headers: {
@@ -24979,7 +24979,7 @@ export interface operations {
             /**
              * @description It conflicts with the current state of the object, of an open request or of the Idempotency-Key.
              *
-             *     Codes: `recommendation-not-open`, `recommendation-stale`, `several-resource-quotas`, `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`.
+             *     Codes: `recommendation-not-open`, `recommendation-stale`, `several-resource-quotas`, `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`.
              */
             409: {
                 headers: {
