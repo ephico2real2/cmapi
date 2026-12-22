@@ -125,11 +125,15 @@ def older_than_required(version: str) -> bool:
     four-digit convention with a higher number (a later release migrated; migrations are expand-only, so this
     code runs on it). ValueError for anything else: a known revision on a divergent branch, or garbage, which
     must never read as ready."""
+    # The usual /readyz case needs no ancestry check. Loading every migration on each probe
+    # can take seconds when CPU-bound requests compete for the GIL (#1207).
+    if version == REQUIRED_REVISION:
+        return False
     script = script_directory()
     if known_revision(version):
         ancestors = {r.revision for r in script.iterate_revisions(REQUIRED_REVISION, "base")}
         if version in ancestors:
-            return version != REQUIRED_REVISION
+            return True
         if REQUIRED_REVISION in {r.revision for r in script.iterate_revisions(version, "base")}:
             return False
         raise ValueError(f"schema revision {version} is on a divergent branch")

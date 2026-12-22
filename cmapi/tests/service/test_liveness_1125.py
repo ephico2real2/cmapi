@@ -138,8 +138,7 @@ def test_configured_liveness_answers_with_pool_and_loop_busy(probes, monkeypatch
         assert full.wait(2)
         ready = api.portal.start_task_soon(get_api, "/readyz")
         pending.append(ready)
-        with pytest.raises(TimeoutError):
-            ready.result(timeout=container["readinessProbe"]["timeoutSeconds"])
+        assert ready.result(timeout=container["readinessProbe"]["timeoutSeconds"]).status_code == 200
         hold_loop(api, release)
         timeout = probe["timeoutSeconds"]
         started = time.monotonic()
