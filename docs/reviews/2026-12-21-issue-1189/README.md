@@ -11,7 +11,8 @@ that it took on #1174.
 | `2110fbc0` the limit, the rulings, the tests of #1196 | Fable 5.2 (reviewer 2) | Codex gpt-6.3-astra (high), its second review: changes asked for, R1 to R3 below |
 | `0097df09` the portal check Q-A1 | Fable 5.2 | Codex gpt-6.3-astra, the same review: confirmed |
 | `cd5e3bc7` this record, the contract, the API types, docs/02, docs/03, docs/17, the citations | Fable 5.2 | Codex gpt-6.3-astra, the same review |
-| The commit after the second review: the refusal of a revert (R1, R2), the report's description (R3) | Fable 5.2 | Not reviewed yet |
+| `de3a228e` after the second review: the refusal of a revert (R1, R2), the report's description (R3) | Fable 5.2 | Codex gpt-6.3-astra (high), its third review: changes asked for, F1 and F2 of "The third review" |
+| The commit after the third review: the warning on a refused revert of a delete (F2), this record | Fable 5.2, with Codex's code and test for F2 | Not reviewed yet |
 
 ## The question
 
@@ -180,7 +181,7 @@ Reviewer 1, Codex gpt-6.3-astra (high), read `2110fbc0..cd5e3bc7` and asked for 
 
 | Finding | Ruling | Why |
 |---|---|---|
-| R1 (High): `restore_facts` answers unknown for a restored quota with an unread value, and `submit` replaces it with `fits`, fresh | Accepted. Fixed by the refusal of R2. Codex's `partial` flag on the hold is not taken | Reproduced through the worker on `cd5e3bc7`: the revert of a request whose stored folder holds `1e30` cores beside 64Gi opened a request with `capacity: fits`, `capacityFresh: true`. After the refusal no unread quantity reaches a hold. `unknown` then comes from the check alone, and `submit` asks the same check for the same increase (`reserve_check`), so it answers unknown again: `test_submit_keeps_unknown_when_the_cluster_cannot_be_counted` passes on both heads |
+| R1 (High): `restore_facts` answers unknown for a restored quota with an unread value, and `submit` replaces it with `fits`, fresh | Accepted. Fixed by the refusal of R2. Codex's `partial` flag on the hold is not taken | Reproduced through the worker on `cd5e3bc7`: the revert of a request whose stored folder holds `1e30` cores beside 64Gi opened a request with `capacity: fits`, `capacityFresh: true`. After the refusal no unread quantity reaches a hold, and `unknown` comes from the check alone. While the ledger does not change between `restore_facts` and `submit`, `reserve_check` gets the same increase and the same totals, and answers unknown again: `test_submit_keeps_unknown_when_the_cluster_cannot_be_counted` passes on both heads. Corrected after the third review: this row said "the same increase, so the same answer" with no condition. When the namespace's live quota drops between the two, the kept increase is too small and `submit` can answer `fits`. That is so on main too; see "The third review", F1 |
 | R2 (High): a restored value that is too large or does not parse still raises | Accepted. Fixed as the coordinator ruled: the revert is refused, 422 `validation-failed`, with the key and the quota named. Codex's `MAX_EMAX`, `localcontext` and `float_info.max` code is not taken | Reproduced on `cd5e3bc7` in `restore_facts`: `1e400` and `1e5000` raise `OverflowError` (`capacity/usage.py:443`), `1e999999` and thirty nines with `e999970` raise `decimal.Overflow` (`core/tiers.py:809`, `:808`), `12x` raises `ValueError` (`core/tiers.py:65`). One check before any reader is plainer than a guard in each reader, and it is the direction of #1211 |
 | R3 (Low): the efficiency description promises that the quota list names the quantity | Accepted as written | The list's `quantity-unreadable` problem is for a quota that cmapi manages (`quota_facts`); the sweep reads every unscoped quota of the namespace. The row's verdict reason is the headline's, and it is hidden in the shadow period |
 
@@ -189,11 +190,11 @@ quotas that `restore_facts` reads in the folder to restore: the namespace's own,
 `cmapi.net/managed`. Every key of `spec.hard`, as `stale_reason` does (#1196). A quota in the folder that is neither is
 not looked at: nothing is sized from it. The block that answered unknown is removed, since no unread value reaches it.
 
-**What happens to the revert.** The `open_revert` job fails as it does for `capacity-exceeded`: no request is opened, the
-reverted request stays `sync_failed`, and its events name the key. The worker tries the job five times. The text that a
-revert restores is the request's stored plan (`row.plan["prev"]`, `jobs/open_pr.py`), and not what Git holds now. So a
-correction in Git does not let the same revert pass, and `:retry` is the way on. A branch with such a quota is not rebuilt:
-`core/rebuild.py` reports a 422 of the plan as `refused`. That path was read and not run with such a value.
+**What happens to the revert.** `:revert` returns 200 when queued. The worker rejects an unread hard value in the saved folder with an internal 422 `validation-failed`. Its error event names the key and quota. If the refusal persists through five attempts, the job ends and the request remains `sync_failed`. Editing Git does not change the saved folder. Use `:retry` only to continue the original change. For a delete, this resumes pruning. If the namespace must be kept, seek operator review.
+
+The saved folder is the request's stored plan (`row.plan["prev"]`, `jobs/open_pr.py`). This paragraph first said that
+`:retry` is the way on; the third review corrected it (F2). A branch with such a quota is not rebuilt: `core/rebuild.py`
+reports a 422 of the plan as `refused`. That path, and the five attempts, were read and not run.
 
 **Found and not fixed here, for #1211.** Git's side of a revert is not covered: the folder that Git holds now, which the
 restore is compared with. Measured on this head in `restore_facts`: with `requests.cpu` or `pods` of `12x` there,
@@ -213,13 +214,49 @@ Codex's test file for R1 and R2 was not added as written. Its cases expect unkno
 refusal, and they replace the capacity check with a mock; the cases here run the pipeline and the worker of the suite. The
 contract and the API types were written again for R3, and the same checks as above pass.
 
+## The third review
+
+Reviewer 1, Codex gpt-6.3-astra (high), read `de3a228e` and asked for changes: `review-1189/codex-review-3.md` in the pull
+request's notes. It reported no defect in R2, R3 or the plainness of the code. It ran no test. Two findings.
+
+| Finding | Ruling | Why |
+|---|---|---|
+| F1 (High, inferred from the code): the claim above, "the same increase, so the same answer", is false when the namespace's live quota changes between `restore_facts` and `submit`. The hold keeps the increase sized over the old live quota, and `reserve_check` does not size it again from the target | Confirmed by a run. Not caused by this pull request, so not fixed here: an issue of its own, drafted for the coordinator. The claim is corrected | Codex's test fails on `de3a228e`: the revert opens where 132 of 128 cores would be committed. The same fault is on main (`9eb67471`); see below |
+| F2 (Medium): "`:retry` is the way on" can send an operator back into a delete, since `:retry` of a `sync_failed` delete queues the prune (`routers/requests.py`) | Accepted, with Codex's code, wording and test | `test_refused_delete_revert_warns_that_retry_resumes_delete` fails before on the missing warning and passes after |
+
+**F1 on both heads.** The file is `test_f1_recheck_probe.py` in the notes; it is not in the suite, since it fails. Each case
+changes the live quota inside `submit`'s `reserve_check`, as a watch event between the two checks would.
+
+| Case | `de3a228e` | main, `9eb67471` |
+|---|---|---|
+| Codex's test as written: live 32 cores with memory of `1e30` and no `status.used`, another namespace at 100 cores; the watch then shows 8 cores, 16Gi | Fails: the revert is opened | Fails earlier, for another reason: main reads `1e30` and refuses with "memory would exceed the cluster" |
+| The same with memory of `12x`, which main cannot read either | Fails: the revert is opened | Fails the same way: the revert is opened |
+| Every quantity readable: live 32 cores, 16Gi, another namespace at 80 cores, the restore to 32 cores, 64Gi is 112 of 128 cores, `warn`; the watch then shows 8 cores | Fails: the first check answers `warn`, `submit` stores `fits` | Fails the same way |
+
+So the unknown start is one way in, and not the only one. With readable quantities and that one change, `submit` can
+lower `warn` to `fits`; it cannot hide an `exceeded`, because the first check counted the same total. With an unknown
+first check nothing was counted, and `submit`'s `fits` can stand for a restore that does not fit. Only the restore path
+sizes its increase over the live quota (`restore_facts`, for a revert and a rebuild; #718). A plan sizes it over Git's
+quota (`_plan_namespace`), so a plan's hold does not go stale this way.
+
+**F2.** `refuse_unread_quota`'s docstring is Codex's. `open_revert` puts "Revert refused. :retry resumes the delete. To
+keep the namespace, seek operator review." before the detail when the reverted request is a delete, since the event
+keeps the start of the error. docs/02, the pull request's text and "What happens to the revert" above carry Codex's
+wording.
+
+Runs after the third review, each alone on reviewer 2's database: `test_one_limit_1174.py`, 92 passed (load 8.0 to 8.6);
+then the five revert files, `test_prune_uid_1051.py`, `test_catalog_drift_710.py`, `test_reconcile_rebuild_762.py`,
+`test_doc_citations.py` and `test_quota_now_1189.py`, 162 passed in 7 min 33 s (load 8.5 to 10.7). No other suite ran
+beside them. The 53 files of the second review were not run again.
+
 ## Not done, and not tested
 
 - No cluster was used. What an API server stores for a quantity was measured with apimachinery v0.34.0 on this Mac, and
   read in the validation code; it was not tried on kind or CRC.
 - The full service suite was not run here: CI is that gate. The mutants cover the lines this review changed, and not the
   database line of `restore_facts`, which has a test that fails before it.
-- The commit after the second review has had no review by another model family.
+- The commit after the third review has had no review by another model family.
+- F1 of the third review, the increase that a revert's hold keeps: not fixed here, for an issue of its own.
 - A catalog with no `custom.max` for a sizable key, and a request that asks for a quantity above 2⁶³−1 there.
 - Found and not fixed here, filed as #1211: a quota in Git that cmapi cannot read fails the plan of every change of
   its namespace. Measured on the merged head with the suite's app: with `requests.cpu`, `pods` or `requests.storage` of

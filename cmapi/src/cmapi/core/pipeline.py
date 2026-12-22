@@ -1475,15 +1475,12 @@ def several_quotas(ns: str, quotas: list[dict[str, Any]], *, kept: bool) -> Prob
 
 
 def refuse_unread_quota(restored: Mapping[str, str | None], ns: str) -> None:
-    """Refuses, with 422 validation-failed, a folder to restore whose quota holds a quantity that cmapi cannot read: one that
-    is not a Kubernetes quantity, or is above 2^63-1 (read_quantity). The quotas looked at are the ones that restore_facts
-    reads: the namespace's own (own_quota), and each that carries cmapi.net/managed (quota_facts). Every key of their
-    spec.hard, since the approval facts read them all.
+    """Rejects an unread spec.hard value before a restore is sized: one that is not a Kubernetes quantity, or is above
+    2^63-1 (read_quantity). Checks the namespace's own quota and every quota labelled cmapi.net/managed=true, which are the
+    ones that restore_facts reads, and every key. Raises 422 validation-failed with the resource key and the quota's name.
 
-    Such a quota has no size that the capacity check, the approval rules or the cluster's hold could take, so the restore
-    is not made, where a check answered `unknown` would still open a request (review of PR #1199, R1 and R2). A revert
-    restores the text of the request's stored plan (jobs/open_pr.py, open_revert), so a new :revert meets the same quantity:
-    the way on is :retry, which takes up the request's own change again."""
+    A revert reads the saved plan's prev folder on every attempt (jobs/open_pr.py, open_revert). Editing Git does not change
+    that saved folder. :retry resumes the original request, including pruning for a delete."""
     quotas = objects_of(restored, "ResourceQuota")
     own = own_quota(quotas, ns)
     for quota in quotas:

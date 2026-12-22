@@ -26,8 +26,9 @@ from cmapi.plugins.capacity.router import cluster_view
 from cmapi.worker import Worker
 from test_capacity_ledger_302 import ledger_of, quota
 from test_catalog_drift_710 import BASE, NAME, OWN, QUOTA_FILE, created, stored_facts
-from test_flow import OLA, OPAL, auth
+from test_flow import OLA, OPAL, auth, run_jobs
 from test_ob3_capacity_302 import connected
+from test_prune_uid_1051 import confirm_prune, delete_awaiting_prune, replace_namespace
 from test_quota_list_bad_row_1159_1167 import load, seed
 from test_revert_sizing import lowered_then_sync_failed, view
 
@@ -267,10 +268,36 @@ def test_the_revert_job_opens_no_request_for_such_a_quota_and_names_the_quantity
                for e in after["events"]), after["events"]
 
 
+def test_refused_delete_revert_warns_that_retry_resumes_delete(world):
+    """Review of PR #1199, reviewer 1's third report, F2. The reverted request is a delete whose prune was confirmed and then
+    refused: the namespace was made again, with a new UID. Its stored folder holds 1e30 cores, so the revert is refused. The
+    other action, :retry, queues the prune again (routers/requests.py), so the error says so. It named the quantity only."""
+    client, ctx, git, kube, validator, keys = world
+    rid = delete_awaiting_prune(world)
+    replace_namespace(kube)
+    confirm_prune(world)
+    run_jobs(ctx, limit=5)
+    assert view(world, rid)["status"] == "sync_failed"
+    with ctx.db.session() as s:
+        row = s.get(ChangeRequestRow, rid)
+        prev = dict(row.plan["prev"])
+        rq = yaml.safe_load(prev[QUOTA_FILE])
+        rq["spec"]["hard"]["requests.cpu"] = "1e30"
+        prev[QUOTA_FILE] = yaml.safe_dump(rq, sort_keys=False)
+        row.plan = {**row.plan, "prev": prev}
+    assert client.post(f"/api/v1/requests/{rid}:revert", headers=auth(keys, "opal", **OPAL)).status_code == 200
+    assert Worker(ctx, "w").run_one()
+    after = view(world, rid)
+    assert after["status"] == "sync_failed"
+    assert any(e["event"] == "error" and ":retry resumes the delete" in e["note"] and "requests.cpu" in e["note"]
+               and OWN in e["note"] for e in after["events"]), after["events"]
+
+
 def test_submit_keeps_unknown_when_the_cluster_cannot_be_counted(world, monkeypatch):
-    """What is left of R1 once no unread quantity is restored: `unknown` can only come from the check itself, here from
-    another namespace's quota that cmapi cannot count. Submit asks the same check for the same increase (reserve_check), so
-    it answers unknown again and the stored facts keep it. No flag on the hold is needed for that."""
+    """`unknown` from the check itself, here from another namespace's quota that cmapi cannot count. While the ledger does
+    not change between the two, submit's check of the hold (reserve_check) gets the same increase and the same totals, so it
+    answers unknown again and the stored facts keep it. When the namespace's live quota drops in between, the kept increase
+    is too small; that is so on main too, and it has its own issue (the review record, "The third review")."""
     client, ctx, git, kube, validator, keys = world
     low = lowered_then_sync_failed(world)
     seed(kube, "other", {"requests.cpu": "1e30"}, {})           # no status.used: the cluster's commitment is not known
