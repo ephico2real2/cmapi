@@ -515,3 +515,14 @@ def test_swagger_ui_loads_the_bundles_stylesheet_through_cmapis(bundles, test_co
     assert css.text.startswith('@import url("/static/swagger/swagger-ui.css");\n')
     assert ".opblock-section > .table-container > table > tbody > tr > td:last-child {\n  overflow-wrap: anywhere;\n}" in css.text
     assert ".responses-inner {\n  overflow-x: auto;\n}" in css.text
+
+
+# ---------------------------------------------------------------- #1227: `exceeded` is not a refusal by itself
+
+def test_exceeded_is_not_an_unconditional_plan_refusal(world):
+    """Since #1223 a plan on a cluster over its limit is refused only for a resource that it raises: the contract says so."""
+    spec = world[0].get("/openapi.json").json()
+    status = spec["components"]["schemas"]["CapacityCheck"]["properties"]["status"]
+    operation = spec["paths"]["/api/v1/capacity:check"]["post"]
+    for description in (status["description"], operation["description"]):
+        assert "only when it raises that resource" in description, description

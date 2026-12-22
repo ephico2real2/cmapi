@@ -3140,6 +3140,29 @@ try {
     await changeCard(page).getByRole("button", { name: "Plan change" }).click();
   };
 
+  // #1223: the API plans a change that raises nothing over the limit (a lowering here) on a cluster over its limit, and keeps
+  // `exceeded` for the approval rules. The plan passed, so the page shows a warning, not a capacity-exceeded failure.
+  await check("1223 Quotas change: an accepted lowering on a cluster over its limit shows a warning, not a failure", async () => {
+    const { context, page, errors } = await quotaFresh();
+    const plan = api.state.planUpdate;
+    api.state.planUpdate = { ...plan, capacity: { ...plan.capacity, status: "exceeded", cpu: 1.031 } };
+    try {
+      await manage(page, target);
+      const card = changeCard(page);
+      await card.getByRole("group", { name: "New size" }).getByRole("button", { name: /^custom/ }).click();
+      await card.getByLabel("requests.cpu (cores)").fill("4");
+      await planOf(page);
+      const line = card.locator("li").filter({ hasText: "Capacity on" });
+      await line.waitFor();
+      assert.match(await line.innerText(), /^!\s*Capacity on \S+\s+Cluster over its limit\. This change fits\./);
+      assert.doesNotMatch(await line.innerText(), /capacity-exceeded/);
+      assert.deepEqual(errors, []);
+    } finally {
+      api.state.planUpdate = plan;
+      await context.close();
+    }
+  });
+
   // The stand-in answers the dry run with the recorded one (standin.mjs, planUpdate), whose capacity fractions differ from one
   // recording to the next: the samples test holds them by shape only (#792). So they are read from it, rounded as plan.ts does.
   const recordedCapacity = SAMPLES.operations["namespaces_update_namespace:dryRun"].response.body.capacity;

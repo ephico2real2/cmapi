@@ -314,4 +314,5 @@ class SimulatedCapacity:
         worst = max(ratios, key=ratios.get)
         r = float(ratios[worst])
         status = "exceeded" if r > 1 else "warn" if r >= float(settings.warn) else "fits"
-        return CapacityResult(status, True, worst, {k: round(float(v), 3) for k, v in ratios.items()})
+        over = tuple(k for k, v in ratios.items() if float(v) > 1)
+        return CapacityResult(status, True, worst, {k: round(float(v), 3) for k, v in ratios.items()}, over=over)

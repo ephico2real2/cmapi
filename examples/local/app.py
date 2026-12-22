@@ -48,8 +48,9 @@ from cmapi.core.identity.owners import OwnerUnknown
 from cmapi.core.naming import check_name, check_not_unmanaged
 from cmapi.core.lifecycle import Event as E, State as S, transition
 from cmapi.core.listquery import Lister, ListQuery, Sorts
-from cmapi.core.render.manifests import ManifestRenderer, NamespaceSpec, diff_files, folder, objects_of, plan_hash
-from cmapi.core.tiers import TierError, qty
+from cmapi.core.render.manifests import (ManifestRenderer, NamespaceSpec, diff_files, folder, objects_of, own_quota,
+                                         plan_hash)
+from cmapi.core.tiers import TierError, binding_hard, qty
 from cmapi.plugins.expiration.rules import ExpiryInfo
 
 HERE = Path(__file__).resolve().parent
@@ -320,12 +321,20 @@ def plan_namespace(who: Identity, cluster_id: str, body: dict[str, Any], *, acti
                                        [{"code": f.rule, "source": f.source, "detail": f.message} for f in findings])
     old_hard = {k: v for k, v in (CFG.tiers.quota_for(env, old_tier) if old_tier and
                                   not CFG.tiers.resolve(env, old_tier).custom else {}).items()}
-    cpu_delta = float(qty(hard["requests.cpu"]) - qty(old_hard.get("requests.cpu", "0")))
-    mem_delta = float(qty(hard["requests.memory"]) - qty(old_hard.get("requests.memory", "0")))
+    # As the service (core/pipeline.py, #710): the change is sized from the quota that Git holds, not from today's catalog,
+    # and a short name (`cpu`) is the same resource as its long one, the smaller binding (binding_hard).
+    git_quota = own_quota(objects_of(prev_files, "ResourceQuota"), ns)
+    git_hard = binding_hard(git_quota.get("spec", {}).get("hard") if git_quota else {})
+    new_hard = binding_hard(hard)
+    cpu_delta = float(qty(new_hard.get("requests.cpu", "0")) - qty(git_hard.get("requests.cpu", "0")))
+    mem_delta = float(qty(new_hard.get("requests.memory", "0")) - qty(git_hard.get("requests.memory", "0")))
     cap = CAPACITY.check(cluster_id, env, max(cpu_delta, 0), max(mem_delta, 0))
-    if cap.status == "exceeded":
-        raise Problem.unprocessable("capacity-exceeded", f"{cap.binding_resource} would exceed the cluster",
-                                    capacity=dict(cap.detail))
+    # As the service (core/capacity_backend.py, refuse_raised, #1223): refused only for a resource that the change raises and
+    # that the cluster would commit over its limit. The plan keeps the cluster's status for the approval rules.
+    raised = {"cpu": cpu_delta, "memory": mem_delta}
+    for res in cap.over:
+        if raised[res] > 0:
+            raise Problem.unprocessable("capacity-exceeded", f"{res} would exceed the cluster", capacity=dict(cap.detail))
     facts = {"plugin": "namespaces", "action": action, "environment": env, "namespace": ns, "clusterId": cluster_id,
              "team": labels.get("cmapi.net/team"), "tier": tier, "capacity": cap.status, "capacityFresh": cap.fresh,
              "automated": requester.automated, "requesterClient": who.client_id if who.kind == "service" else None,

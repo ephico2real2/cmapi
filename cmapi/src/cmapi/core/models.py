@@ -2683,8 +2683,9 @@ class CapacityCheck(Api):
     namespace: str | None = Field(description="The namespace checked, when one was sent", examples=[None])
     status: Literal["fits", "warn", "exceeded", "unknown"] = Field(
         description="The plan's own check: `fits`; `warn` (at or above the environment's warn target: an approval reason); "
-                    "`exceeded` (a plan would be 422 capacity-exceeded); `unknown` (no size, or the committed quota is not "
-                    "known: auto-approval waits)", examples=["fits"])
+                    "`exceeded` (a resource is over its limit: a plan is 422 capacity-exceeded only when it raises that "
+                    "resource, #1223); `unknown` (no size, or the committed quota is not known: auto-approval waits)",
+        examples=["fits"])
     fresh: bool = Field(description="The size and the committed quota are current", examples=[True])
     binding_resource: Literal["cpu", "memory"] | None = Field(description="The resource with the higher commitment",
                                                               examples=["memory"])

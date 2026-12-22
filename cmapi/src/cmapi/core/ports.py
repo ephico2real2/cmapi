@@ -45,6 +45,9 @@ class CapacityResult:
     # The increase that a check with `target` sized and counted, in cores and bytes. None for a check without `target`, and
     # while the status is unknown: no increase was sized then.
     increase: Mapping[str, Decimal] | None = None
+    # The resources the cluster would commit over their limit, each against its own: `exceeded` names one or more. A change is
+    # refused only for a resource that it raises (capacity_backend.refuse_raised, #1223).
+    over: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

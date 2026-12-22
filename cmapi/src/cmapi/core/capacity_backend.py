@@ -239,12 +239,13 @@ class SimulatedCapacity:
         worst = max(ratios, key=ratios.get)
         r = float(ratios[worst])                                   # compared as before #302, in floats
         status = "exceeded" if r > 1 else "warn" if r >= float(env.warn) else "fits"
+        over = tuple(res for res in RESOURCES if float(ratios[res]) > 1)
         return CapacityResult(status, True, worst, {k: round(float(v), 3) for k, v in ratios.items()} |
                               # Reported rounded up: a restore's hold can be a fraction of a millicore or of a byte, and
                               # a hold that counts is never shown as 0 (the review of #1221, F2). The sum above is exact.
                               {"reserved": {"cpu": float(_ceil(reserved["cpu"], 3)),
                                             "memory": int(_ceil(reserved["memory"], 0))},
-                               "source": basis, "clusterId": cluster_id}, increase)
+                               "source": basis, "clusterId": cluster_id}, increase, over)
 
     def _holds(self, cluster_id: str, session: Session | None, exclude: str | None,
                exclude_placement: str | None = None) -> list[CapacityReservationRow]:
@@ -270,19 +271,19 @@ class SimulatedCapacity:
                       placement_id: str | None = None) -> CapacityResult:
         """The check of a hold against the cluster as it is now, under the cluster's lock in the caller's transaction, which
         then takes the hold (`reserve`) before it commits: so a concurrent submit waits, and then counts it (docs/02,
-        Placement, "Reservations"). Raises 422 capacity-exceeded when it no longer fits. Returns the check, which the plan
-        takes as its own: other holds may have been taken since the plan."""
+        Placement, "Reservations"). Raises 422 capacity-exceeded when a resource it raises no longer fits (refuse_raised).
+        Returns the check, which the plan takes as its own: other holds may have been taken since the plan."""
         ReservationRepo(session).lock_cluster(cluster_id)
         if hold.restore:
             # A restore is sized over the live quota in the very snapshot this check sums (#718, #1216).
             cap = self.check(cluster_id, environment, 0, 0, session=session, namespace=hold.namespace,
                              target=restore_target(hold))
+            refuse_raised(cap, cap.increase)
         else:
             # A plan keeps its increase over Git (#710). A create claiming a placement replaces the placement's hold.
             cap = self.check(cluster_id, environment, float(hold.cpu), float(hold.memory), session=session,
                              exclude_placement=placement_id, namespace=hold.namespace)
-        if cap.status == "exceeded":
-            raise capacity_exceeded(cap)
+            refuse_raised(cap, {"cpu": hold.cpu, "memory": hold.memory})
         return cap
 
     def reserve(self, session: Session, request_id: str, cluster_id: str, hold: CapacityHold, term: timedelta, *,
@@ -313,8 +314,8 @@ class SimulatedCapacity:
     def confirm(self, session: Session, request_id: str, cluster_id: str, environment: str) -> CapacityResult | None:
         """The check again for a request that enters approved ("The count is met (auto or :approve) and capacity still
         fits", docs/01; "checked again when approved", docs/01, Quota changes): its own hold against the cluster as it is
-        now. Raises 422 capacity-exceeded, and the caller's transaction, the approval or the :retry with it, is undone. None
-        when the request holds nothing.
+        now. Raises 422 capacity-exceeded when a resource the request raises no longer fits (refuse_raised), and the caller's
+        transaction, the approval or the :retry with it, is undone. None when the request holds nothing.
 
         A restore is sized again here, as at submit: its increase from the quota that is live now to its target (#1221).
         One that raises nothing now is not refused, as before #1221, when it held nothing: it adds nothing to the cluster."""
@@ -329,20 +330,24 @@ class SimulatedCapacity:
             # As reserve_check: the check leaves out the hold on this namespace and adds the increase to the target instead.
             cap = self.check(cluster_id, environment, 0, 0, session=session, namespace=own.namespace,
                              target=restore_target(own))
-            if not any((cap.increase or {}).values()):
-                return cap
+            refuse_raised(cap, cap.increase)
         else:
             # Its own hold is active (RequestRepo.move took it again if it had lapsed): counted with every other hold, in the
             # check's one snapshot, and not counted a second time as a delta.
             cap = self.check(cluster_id, environment, 0, 0, session=session)
-        if cap.status == "exceeded":
-            raise capacity_exceeded(cap)
+            refuse_raised(cap, {"cpu": own.cpu, "memory": own.memory})
         return cap
 
     def release(self, session: Session, request_id: str, why: str) -> int:
         return ReservationRepo(session).release(request_id, why)
 
 
-def capacity_exceeded(cap: CapacityResult) -> Problem:
-    return Problem.unprocessable("capacity-exceeded", f"{cap.binding_resource} would exceed the cluster",
-                                 capacity=dict(cap.detail))
+def refuse_raised(cap: CapacityResult, raised: Mapping[str, Decimal] | None) -> None:
+    """422 capacity-exceeded when the change raises a resource that the cluster would commit over its limit. `raised`: what
+    the change adds per resource (None: nothing sized). Each resource is judged on its own, as Kubernetes' quota admission
+    does: it compares the new usage, masked to the resources that the request increases, with each one's own hard limit
+    (apiserver, admission/plugin/resourcequota/controller.go, v1.35.0, L611-L617). So on a cluster over its limit, a change
+    that raises nothing, or raises only resources that still fit, is not refused; its check still says exceeded (#1223)."""
+    for res in cap.over:
+        if (raised or {}).get(res, 0) > 0:
+            raise Problem.unprocessable("capacity-exceeded", f"{res} would exceed the cluster", capacity=dict(cap.detail))

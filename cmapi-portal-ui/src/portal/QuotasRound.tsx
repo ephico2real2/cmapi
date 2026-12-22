@@ -217,7 +217,8 @@ function ApplyRound({ r, where, etag, reread, close }: { r: Recommendation; wher
       text: need ? `${need} approval${need > 1 ? "s" : ""} in cmapi from ${groups}.` : auto ? `Auto-approved by ${auto}: the request is approved at once.` : `No approval needed: ${plan.approval.rule} needs none, and the request is approved at once.`,
       list: [
         check("pass", "If-Match matches the ETag", plan.etag ?? ""),
-        check(cap.status === "fits" ? "pass" : cap.status === "exceeded" ? "fail" : "warn", `Capacity on ${row.clusterId}`, `${cap.status}${r.direction === "decrease" ? ": a decrease frees quota" : ""}`),
+        // A check that passed on a cluster over its limit raised nothing over it (#1223): a warning, as plan.ts capacityCheck.
+        check(cap.status === "fits" ? "pass" : "warn", `Capacity on ${row.clusterId}`, `${cap.status}${r.direction === "decrease" ? ": a decrease frees quota" : ""}`),
         check("pass", "New quota vs 14-day peak", ratio),
         check(need ? "warn" : "pass", "Approval", `${plan.approval.rule}: ${need ? `${need} from ${groups}` : "none needed"}`)
       ],

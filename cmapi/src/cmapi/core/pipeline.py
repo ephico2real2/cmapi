@@ -24,7 +24,7 @@ from cmapi.core.adoption import (ADOPT_PERMISSION, INSTANCE_LABEL, SYNC_OPTIONS_
                                  actionable_count, adopted_files, held_owned_keys, object_findings, snapshot,
                                  snapshot_hash, standing, unmanaged_phrase)
 from cmapi.core.approvals import BEYOND_FACTS, ApprovalLedger, Requirement
-from cmapi.core.capacity_backend import CapacityHold, SimulatedCapacity, capacity_exceeded
+from cmapi.core.capacity_backend import CapacityHold, SimulatedCapacity, refuse_raised
 from cmapi.core.capacity_ledger import (MANAGED, REQUEST_KEYS, binding_hard, is_scoped, nano_units, quota_facts, read_quantity,
                                         totals_of)
 from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeError, uid_of
@@ -635,14 +635,14 @@ class Pipeline:
         # Git; a custom value that Git holds was approved, so no bound is checked again (#214). A short name (`cpu`, `memory`)
         # is the same resource as its long one, and the smaller binds (binding_hard, #393).
         old_hard = binding_hard(old_quota) if action != "create" and not quotas_held else {}
-        deltas = {k: qty(hard.get(f"requests.{k}", "0")) - qty(old_hard.get(f"requests.{k}", "0")) for k in ("cpu", "memory")}
-        cpu_delta, mem_delta = float(deltas["cpu"]), float(deltas["memory"])
         target = binding_hard(hard)
+        deltas = {k: qty(target.get(f"requests.{k}", "0")) - qty(old_hard.get(f"requests.{k}", "0")) for k in ("cpu", "memory")}
+        cpu_delta, mem_delta = float(deltas["cpu"]), float(deltas["memory"])
         placement_id = self._placement(body, action, cluster_id, env, self.cfg.metadata.team_of(labels), target)
         cap = self.capacity.check(cluster_id, env, max(cpu_delta, 0), max(mem_delta, 0), exclude_placement=placement_id,
                                   namespace=ns)
-        if cap.status == "exceeded":
-            raise capacity_exceeded(cap)
+        # Refused only for a resource it raises; the cluster's status stays in the facts for approval (#1223).
+        refuse_raised(cap, deltas)
         # What submit holds until the quota is live (#62): the increase just checked, and the binding quota it leads to.
         hold = CapacityHold.of(ns, {**deltas, "pods": qty(hard.get("pods", "0")) - qty(old_hard.get("pods", "0"))},
                                {k: qty(target[f"requests.{k}"]) if f"requests.{k}" in target else None
@@ -1314,13 +1314,12 @@ class Pipeline:
         # lowering whose sync did not finish counted the quota still live twice (#718, reviewer 1's H1).
         committed = totals_of(f for q in objects_of(restored, "ResourceQuota") if (f := quota_facts(q)) is not None).committed
         cap = self.capacity.check(cluster_id, env, 0, 0, session=session, namespace=ns, target=committed)
-        if cap.status == "exceeded":
-            raise capacity_exceeded(cap)
         deltas = cap.increase
         if deltas is None:
             # An unknown check has no snapshot to size from. Keep the existing estimate until submit can check again.
             live = self._live_committed(cluster_id, ns, current)
             deltas = {k: committed[k] - live[k] for k in ("cpu", "memory")}
+        refuse_raised(cap, deltas)
         hold = CapacityHold.of(ns, deltas, {k: committed[k] if committed[k] > 0 else None for k in ("cpu", "memory")},
                                restore=True)
         before, after = (metadata_of(namespace_doc(f)) for f in (current, restored))

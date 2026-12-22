@@ -170,7 +170,7 @@ mkdir -p "$CONFIG_REPO/clusters/$ID/namespaces"
 touch "$CONFIG_REPO/clusters/$ID/namespaces/.keep"
 ```
 
-Publish that folder through the config repository's review process. For a cluster-local Argo CD, adapt the shipped root Application. Set its repoURL, name, namespace and AppProject to the site's values. Set `spec.source.path` to `clusters/OCP_EXAMPLE/namespaces`, `spec.source.targetRevision` to the instance’s `CMAPI_GIT_DEFAULT_BRANCH` (default `main`), and `spec.source.directory.recurse` to `true`. Match the instance's configured root Application name. Apply the reviewed manifest on the target. See `examples/local/app.py:66`, `examples/cluster-configs/clusters/OCP_GF15/argocd/root-application.yaml:1-28` and `jobs/watch_sync.py:312-315`.
+Publish that folder through the config repository's review process. For a cluster-local Argo CD, adapt the shipped root Application. Set its repoURL, name, namespace and AppProject to the site's values. Set `spec.source.path` to `clusters/OCP_EXAMPLE/namespaces`, `spec.source.targetRevision` to the instance’s `CMAPI_GIT_DEFAULT_BRANCH` (default `main`), and `spec.source.directory.recurse` to `true`. Match the instance's configured root Application name. Apply the reviewed manifest on the target. See `examples/local/app.py:67`, `examples/cluster-configs/clusters/OCP_GF15/argocd/root-application.yaml:1-28` and `jobs/watch_sync.py:312-315`.
 
 ```bash
 root="$CONFIG_REPO/clusters/$ID/argocd/root-application.yaml"
