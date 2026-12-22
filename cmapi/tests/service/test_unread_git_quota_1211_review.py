@@ -88,3 +88,91 @@ def test_another_managed_quota_that_the_change_does_not_size(world):
     response = patch(world, LABEL, dry_run=True)
     assert response.status_code == 200, response.text
     assert path not in response.json()["changes"]
+
+
+@pytest.mark.parametrize("spec", [
+    {"hard": {"requests.cpu": "12x"}},
+    {"hard": ["pods"]},
+    None,
+])
+def test_rerender_does_not_compare_a_kept_quota(spec):
+    """Codex's review of the review, finding 1: a quota that the plan keeps, moved only from the old file layout, is not
+    compared with the live use by the tiers-rerender step (ops._below_use)."""
+    from types import SimpleNamespace
+
+    from cmapi.ops import _below_use
+    from test_catalog_drift_710 import BASE, NAME
+    from test_review_479_expiry import planner
+
+    pipe = planner()
+    quota = {
+        "apiVersion": "v1",
+        "kind": "ResourceQuota",
+        "metadata": {"name": OWN, "namespace": NAME},
+        "spec": spec,
+    }
+    text = yaml.safe_dump(quota)
+    plan = SimpleNamespace(
+        prev={BASE + "resourcequota.yaml": text},
+        files={QUOTA_FILE: text},
+        env="dev",
+        spec=SimpleNamespace(tier="custom"),
+    )
+    pipe.registry.cache.return_value.all.return_value = [{
+        "metadata": quota["metadata"],
+        "status": {"used": {"requests.cpu": "1"}},
+    }]
+
+    assert _below_use(pipe, plan, "CRC", NAME) == []
+
+
+@pytest.mark.parametrize("spec", [
+    ["invalid"],
+    {"hard": ["pods"]},
+])
+def test_label_change_skips_overrides_of_a_kept_custom_quota(world, spec):
+    """Codex's finding 2: a custom namespace whose quotas a label change keeps reads no override from them."""
+    from test_catalog_drift_710 import BASE
+
+    created(world)
+    git = world[2]
+    adopted_quota(git)
+    main = git.branches["main"]
+    path = BASE + "namespace.yaml"
+    namespace = yaml.safe_load(main[path])
+    namespace["metadata"]["labels"]["cmapi.net/tier"] = "custom"
+    main[path] = yaml.safe_dump(namespace, sort_keys=False)
+
+    quota = yaml.safe_load(main[QUOTA_FILE])
+    quota["metadata"]["annotations"]["cmapi.net/beyond-tier"] = "pods"
+    quota["spec"] = spec
+    main[QUOTA_FILE] = yaml.safe_dump(quota, sort_keys=False)
+    git._sha("main")
+
+    response = patch(world, LABEL, dry_run=True)
+    assert response.status_code == 200, response.text
+    assert QUOTA_FILE not in response.json()["changes"]
+
+
+@pytest.mark.parametrize("hard", [["pods"], {"requests.cpu": "1e400"}])
+def test_restore_without_a_ledger_reads_another_managed_quota_as_it_can(world, monkeypatch, hard):
+    """Codex's finding 3: with no ledger, restore_facts estimates the namespace's commitment from every managed quota in
+    Git's current folder (_live_committed). quota_facts indexed a list `hard` (TypeError). It now reads a spec.hard that
+    is not a mapping as no quota, as it reads an unread quantity as unknown, and the estimate goes on: submit checks the
+    capacity again, and with a ledger nothing reads this quota at all, so a revert is not refused for it."""
+    from cmapi.core.capacity_ledger import quota_facts
+    from test_catalog_drift_710 import BASE, NAME
+    from test_one_limit_1174 import restored_with, second_quota
+
+    ctx = world[1]
+    current, restored = restored_with(world, {"requests.memory": "32Gi"})
+    other = yaml.safe_load(second_quota({}, managed=True))
+    other["spec"]["hard"] = hard
+    current[BASE + "resourcequota-second.yaml"] = yaml.safe_dump(other, sort_keys=False)
+
+    cache = ctx.registry.cache("CRC")
+    monkeypatch.setattr(ctx.registry, "quota_watch", lambda cluster_id: (cache, None))
+
+    cap, facts, *_ = ctx.pipeline.restore_facts("CRC", "dev", NAME, current, restored)
+    assert facts["capacity"] == cap.status
+    assert (quota_facts(other) is None) == isinstance(hard, list)

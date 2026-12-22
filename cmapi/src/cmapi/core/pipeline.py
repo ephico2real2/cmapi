@@ -570,8 +570,9 @@ class Pipeline:
                 raise TierError("limits-with-named-tier", f"Tier {tier} fixes its container limits", tier=tier)
             # The custom values that Git holds: the sizable keys, and each key that the objects name as beyond the tier.
             # A change merges the request over them, key by key, so a change of one label keeps the approved sizes (#214).
+            # A quota kept as Git holds it is read by nothing (#1211): its overrides are kept with it, not read.
             approved: dict[str, str] = {}
-            if custom_before:
+            if custom_before and not quotas_held:
                 approved = {**{k: v for k, v in held_sizes.items() if k in self.cfg.tiers.sizable},
                             **self.cfg.tiers.rendered_overrides(old_rq, held_limits)}
             if resolved.custom and custom_before:

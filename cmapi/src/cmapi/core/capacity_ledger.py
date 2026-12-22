@@ -161,7 +161,10 @@ def quota_facts(obj: Mapping[str, Any]) -> QuotaFacts | None:
     if (meta.get("labels") or {}).get(MANAGED) != "true":
         return None
     spec = obj.get("spec") or {}
-    hard, used = spec.get("hard") or {}, (obj.get("status") or {}).get("used") or {}
+    hard = (spec.get("hard") or {}) if isinstance(spec, Mapping) else None
+    if not isinstance(hard, Mapping):
+        return None                  # a spec.hard that is not a mapping bounds nothing: Kubernetes refuses such a quota
+    used = (obj.get("status") or {}).get("used") or {}
     keys = ("requests.cpu", "cpu", "requests.memory", "memory", "pods")
     parsed_hard = {k: read_quantity(hard[k]) for k in keys if k in hard}
     parsed_used = {k: read_quantity(used[k]) for k in keys if k in used}
