@@ -29,16 +29,28 @@ def test_a_pause_longer_than_the_deadline_answers_503(world, monkeypatch):
     """The 503 itself is right: the deadline counts wall-clock time, a pause of the whole process too, so /readyz answers
     before the kubelet's timeoutSeconds. A sleep on the event loop stands in for the collection."""
     client, *_ = world
-    monkeypatch.setattr(health, "READY_DEADLINE_SECONDS", 0.2)
     real_ctx = health.ctx
 
     def paused(request):
         time.sleep(0.3)
         return real_ctx(request)
 
+    # The short deadline is for the paused probe only: the next probe runs at the real one (Codex's review).
     with monkeypatch.context() as patch:
+        patch.setattr(health, "READY_DEADLINE_SECONDS", 0.2)
         patch.setattr(health, "ctx", paused)
         response = client.get("/readyz")
     assert response.status_code == 503
     assert response.json() == {"status": "degraded", "database": "TimeoutError", "schema": "unavailable"}
     assert client.get("/readyz").status_code == 200
+
+
+def test_recovery_allows_normal_database_latency(world, monkeypatch):
+    """Codex's finding on #1228: the probe after the pause runs at the real deadline, so a healthy database that takes
+    350 ms still answers 200."""
+    def healthy_database(ctx):
+        time.sleep(0.35)
+        return "ok", "ok"
+
+    monkeypatch.setattr(health, "_database_status", healthy_database)
+    test_a_pause_longer_than_the_deadline_answers_503(world, monkeypatch)
