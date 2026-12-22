@@ -90,3 +90,45 @@ The six files for #1213 and #1218 ran separately against `codex_low`. After the 
 the retries used `CMAPI_MIGRATE_WAIT_SECONDS=0`. Eight tests passed. Two direct connections and 62 fixture
 setups were blocked by “Operation not permitted” at `127.0.0.1:55432`. The disposal test uses the real application
 lifespan with a failed gauge read. It does not establish successful connections to the database.
+
+## Reviewer 1 · Opus 5.5 · 2026-12-22
+
+The six database files the sandbox could not reach ran on the coordinator's machine against `rl_1222` on
+`127.0.0.1:55432` (PostgreSQL 16), one file at a time.
+
+| Run | Result |
+|---|---|
+| `test_kpis.py`, 10 times in a row | 10 × 15 passed |
+| `test_kpis.py::test_a_transaction_in_another_database_of_the_server_is_not_cmapis`, 50 times | 50 passed, 0 failed |
+| That test with `OLDEST_TRANSACTION` missing `datname = current_database()`, then missing `pid <> pg_backend_pid()` | each failed |
+| `test_gauges_unmeasured_1110.py`, `test_idempotency_caller_592.py`, `test_idempotency_release2_603.py`, `test_reject_decision_779_780.py`, `test_usage_verdicts_310.py` | 5, 18, 13, 8 and 12 passed |
+| `test_failed_gauge_read_leaves_both_app_engines_for_shutdown` with `database_down` set by `monkeypatch.setattr` (the pattern before #1218) | failed: `ctx.db` was still the substitute |
+| `test_capacity_ratio_1224.py`, `test_lowering_over_limit_1223.py`, `test_capacity_302.py`, `test_capacity_check_ledger_1180.py`, `test_capacity_unknown_393.py`, `test_api_capacity_1126.py`, `test_restore_reservation_1221.py` | 4, 15, 29, 28, 11, 41 and 13 passed |
+| `test_capacity_ratio_1224.py` and `test_plain_manifests.py` on `e125b41b` | 3 failed: the two near-boundary cases and the startup probe's timeout |
+| `test_plain_manifests.py`, `test_loadtest_run_92.py` | 83 and 85 passed |
+| `deploy/tests/loadtest-stack-test.sh`, `loadtest-run-test.sh`; the new stack test on `e125b41b`'s `up.sh` | both passed; it failed on `e125b41b` |
+
+**#1213, cause.** A sampler read `pg_stat_activity` 600 times while the capacity files ran, for any backend other than a
+client with a transaction open. It found none, so autovacuum is not shown to be the session CI saw. The cause of
+0.01134 s stays unknown; the test no longer depends on it.
+
+**#1224, types.** `CapacitySettings._number` returns `Decimal(str(value))`, so `env.warn` is a `Decimal` and the
+comparison is `Decimal` with `Decimal`, as `core/capacity.py` `level()` already does for the Capacity tab. `over` and
+`status` come from the same exact ratios, so `exceeded` holds exactly when `over` is not empty. The response, the plan's
+facts and `refuse_raised` still get floats rounded to three places and a tuple of names; no caller sees a `Decimal`.
+
+**#1219, the local image.** `up.sh` creates only the kind cluster `cmapi-load`, with a kubeconfig of its own, refuses
+when that cluster exists, and loads the image into the node it labelled. The chart renders `localhost/cmapi-load/...`
+with `imagePullPolicy: Never` or fails. Nothing pushes the image, and no CRC script reads `CMAPI_LOCAL_IMAGE`. A
+local build therefore cannot reach CRC (#545). A live run on `cmapi-load` was not done.
+
+**Finding R1-1 (Low): the idle gate's pattern missed suites.** The documented pattern
+`^([^ ]*/)?([Pp]ython[0-9.]* (-m |[^ ]*/)?)?pytest .*tests/service` misses a suite started with a flag before `-m`:
+`python -W ignore -m pytest`, `python -X dev -m pytest` and `python -I -m pytest` (checked with `grep -E`; Apple's
+pgrep man page: patterns "are used as extended regular expressions"). It is also hard to read. The gate now keeps the
+processes whose arguments name the suite and whose program (`ps -o comm=`) is Python. On this Mac, with a `node`
+process whose arguments were a prompt naming `python -m pytest tests/service`, the old gate listed the node process
+and the running suite; the new one listed only the suite.
+
+**Not changed.** The portal gate `pgrep -f "[n]pm test"` matches a prompt that mentions `npm test` in the same way.
+To be filed Low by the coordinator.
