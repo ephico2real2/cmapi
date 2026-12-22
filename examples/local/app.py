@@ -323,9 +323,12 @@ def plan_namespace(who: Identity, cluster_id: str, body: dict[str, Any], *, acti
     cpu_delta = float(qty(hard["requests.cpu"]) - qty(old_hard.get("requests.cpu", "0")))
     mem_delta = float(qty(hard["requests.memory"]) - qty(old_hard.get("requests.memory", "0")))
     cap = CAPACITY.check(cluster_id, env, max(cpu_delta, 0), max(mem_delta, 0))
-    if cap.status == "exceeded":
-        raise Problem.unprocessable("capacity-exceeded", f"{cap.binding_resource} would exceed the cluster",
-                                    capacity=dict(cap.detail))
+    # As the service (core/capacity_backend.py, refuse_raised, #1223): refused only for a resource that the change raises and
+    # that the cluster would commit over its limit. The plan keeps the cluster's status for the approval rules.
+    raised = {"cpu": cpu_delta, "memory": mem_delta}
+    for res in cap.over:
+        if raised[res] > 0:
+            raise Problem.unprocessable("capacity-exceeded", f"{res} would exceed the cluster", capacity=dict(cap.detail))
     facts = {"plugin": "namespaces", "action": action, "environment": env, "namespace": ns, "clusterId": cluster_id,
              "team": labels.get("cmapi.net/team"), "tier": tier, "capacity": cap.status, "capacityFresh": cap.fresh,
              "automated": requester.automated, "requesterClient": who.client_id if who.kind == "service" else None,
