@@ -161,15 +161,19 @@ def oldest_transaction(client, keys) -> float:
     return r.json()["database"]["oldestTransactionSeconds"]
 
 
-def test_a_transaction_in_another_database_of_the_server_is_not_cmapis(world):
-    """#974: pg_stat_activity has a row for each process of the server. On a server that cmapi shares (docs/12), a transaction
-    open in another database is not cmapi's, and the read's own transaction is not counted either: the figure is 0."""
-    client, ctx, git, kube, validator, keys = world
+def test_a_transaction_in_another_database_of_the_server_is_not_cmapis():
+    """#974, #1213: isolate the foreign transaction and the read itself. A concurrent local writer legitimately counts
+    in the server-wide view, so a live API read cannot be assumed to return zero."""
     other = "template1" if conninfo_to_dict(libpq()).get("dbname") == "postgres" else "postgres"
-    with open_transaction(other) as held:
-        time.sleep(HELD_SECONDS)
-        assert held.info.transaction_status == psycopg.pq.TransactionStatus.INTRANS
-        assert oldest_transaction(client, keys) == 0.0
+    with open_transaction(other) as held, open_transaction() as writer, psycopg.connect(libpq()) as reader:
+        writer.execute("CREATE TEMP TABLE kpi_writer AS SELECT 1 AS n")
+        pids = (held.info.backend_pid, writer.info.backend_pid)
+        active = reader.execute("SELECT pid FROM pg_stat_activity WHERE pid IN (%s, %s) AND xact_start IS NOT NULL", pids)
+        assert {row[0] for row in active} == set(pids)
+        assert reader.execute(kpi_mod.OLDEST_TRANSACTION).fetchone()[0] is not None
+        # The same activity snapshot, restricted to the two sessions the production query must exclude.
+        scope = "WITH pg_stat_activity AS (SELECT * FROM pg_catalog.pg_stat_activity WHERE pid IN (%s, pg_backend_pid())) "
+        assert reader.execute(scope + kpi_mod.OLDEST_TRANSACTION, (held.info.backend_pid,)).fetchone()[0] is None
 
 
 def test_an_idle_transaction_in_cmapis_database_is_reported_with_its_age(world):

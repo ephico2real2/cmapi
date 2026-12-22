@@ -2,7 +2,15 @@
 set -euo pipefail
 # shellcheck source=SCRIPTDIR/state.sh
 source "$(dirname "$0")/state.sh"
-[[ ${CMAPI_IMAGE:-} =~ ^ghcr\.io/ephico2real2/cmapi@sha256:[a-f0-9]{64}$ ]] || die "CMAPI_IMAGE requires the published GHCR digest"
+api_pin=${CMAPI_IMAGE:-}
+if [[ -n ${CMAPI_LOCAL_IMAGE:-} ]]; then
+  [[ -z $api_pin ]] || die "set only one of CMAPI_IMAGE and CMAPI_LOCAL_IMAGE"
+  # Resolve a PR build once, before creating the cluster. The tag may move during setup.
+  api_pin=$(podman image inspect --format '{{.ID}}' -- "$CMAPI_LOCAL_IMAGE")
+  [[ $api_pin =~ ^[a-f0-9]{64}$ ]] || die "expected a full local image ID"
+else
+  [[ $api_pin =~ ^ghcr\.io/ephico2real2/cmapi@sha256:[a-f0-9]{64}$ ]] || die "CMAPI_IMAGE requires the published GHCR digest"
+fi
 [[ ${PORTAL_IMAGE:-} =~ ^ghcr\.io/ephico2real2/cmapi-portal@sha256:[a-f0-9]{64}$ ]] || die "PORTAL_IMAGE requires the published GHCR digest"
 : "${CNPG_MANIFEST:?path to cnpg-1.30.1.yaml from deploy/kind-test.sh}"
 sum=$(shasum -a 256 "$CNPG_MANIFEST")
@@ -69,15 +77,17 @@ uid=$(k get ns kube-system -o jsonpath='{.metadata.uid}')
 publish_receipt "$STATE/cluster.uid" "$uid"
 rm "$STATE/creation.nonce"
 owned
-cmapi_tag=localhost/cmapi-load/cmapi:${CMAPI_IMAGE##*:}
+cmapi_tag=localhost/cmapi-load/cmapi:${api_pin##*:}
 portal_tag=localhost/cmapi-load/cmapi-portal:${PORTAL_IMAGE##*:}
 load_image() {
   local pin=$1 tag=$2 digests
-  if ! podman image exists "$pin"; then
-    podman pull "$pin"
+  if [[ $pin == ghcr.io/* ]]; then
+    if ! podman image exists "$pin"; then
+      podman pull "$pin"
+    fi
+    digests=$(podman image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$pin")
+    grep -Fxq "$pin" <<<"$digests" || die "RepoDigests lacks $pin"
   fi
-  digests=$(podman image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$pin")
-  grep -Fxq "$pin" <<<"$digests" || die "RepoDigests lacks $pin"
   podman tag "$pin" "$tag"
   podman save -o "$work/image.tar" "$tag"
   owned
@@ -85,7 +95,7 @@ load_image() {
   printf '%s\t%s\n' "$tag" "$pin" >>"$STATE/images.tsv"
   rm "$work/image.tar"
 }
-load_image "$CMAPI_IMAGE" "$cmapi_tag"
+load_image "$api_pin" "$cmapi_tag"
 load_image "$PORTAL_IMAGE" "$portal_tag"
 k apply --server-side -f "$CNPG_MANIFEST" >/dev/null
 k -n cnpg-system rollout status deploy/cnpg-controller-manager --timeout=180s
@@ -143,7 +153,7 @@ PY
 k -n openshift-user-workload-monitoring create configmap load-prom --from-file="$HERE/prometheus.yaml" --from-file="$work/rules.yaml"
 k create -f "$HERE/monitor.yaml"
 values=(-f "$ROOT/helm/values/loadtest.yaml" --set-file "trustedCA.certificates=$work/ca.crt"
-  --set-string "cmapi.digest=${CMAPI_IMAGE#*@}"
+  --set-string "cmapi.digest=sha256:${api_pin##*:}"
   --set-string "cmapi_portal.digest=${PORTAL_IMAGE#*@}")
 owned
 "$IMPORT/helm.sh" install cmapi "$ROOT/deploy/helm/cmapi" -n cmapi --kubeconfig "$LOADTEST_KUBECONFIG" \

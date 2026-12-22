@@ -29,13 +29,16 @@ can continue in its thread after the response. The probe pool limits
 simultaneous checked-out connections to two. The deadline counts
 wall-clock time, so a pause of the whole process, such as a long garbage
 collection, uses it up too, and that probe answers 503. The kubelet
-probes again after `periodSeconds`: 10 seconds for readiness, and up to
-24 tries 5 seconds apart for the startup probe (#1228).
+allows 3 seconds for each `/readyz` request during both startup and
+readiness. That leaves half a second for the response (#1230). The
+startup probe runs every 5 seconds with a limit of 24 consecutive
+failures. After startup succeeds, the readiness probe has a 10-second
+period (#1228).
 
 `/healthz` pings through the probe pool and reads the oldest due job through
 the ordinary pool. If either database operation fails, it returns HTTP 200
 with `status` set to `degraded` and `oldestDueJobSeconds` set to null.
-The kubelet uses `/livez` for liveness and `/readyz` for readiness.
+The kubelet uses `/livez` for liveness.
 
 ## 2. On the server
 

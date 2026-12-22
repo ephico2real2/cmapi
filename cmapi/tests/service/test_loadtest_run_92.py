@@ -224,6 +224,37 @@ def ramp_point(step, route, value, metric="http_req_duration", status="200"):
     return json.dumps(dict(type="Point", metric=metric, data=dict(value=value, tags=tags)))
 
 
+def test_retry_after_share_counts_all_503s_and_only_503s():
+    code = (HERE / "reads.js").read_text()
+    code = "\n".join(line for line in code.splitlines() if not line.startswith("import ")).replace("export ", "")
+    harness = """
+const open = () => 'token', __ENV = {}, exec = {scenario: {name: 'quotas_measure', iterationInTest: 0}};
+const samples = [], Counter = class {
+    constructor(name) { this.name = name; }
+    add(value) { if (this.name === 'retry_after_on_503') samples.push(value); }
+};
+const replies = [
+    {status: 503, body: 'overloaded', headers: {'Retry-After': '1'}},
+    {status: 503, body: 'unavailable', headers: {}},
+    {status: 429, body: '', headers: {'Retry-After': '1'}},
+];
+const http = {get: () => replies.shift()};
+"""
+    script = harness + code + "\nread(); read(); read(); console.log(JSON.stringify(samples));"
+    samples = json.loads(subprocess.check_output(["node", "-e", script]))
+    assert samples == [1, 0]
+    metric = "retry_after_on_503"
+    ramp = [ramp_point(1, "quotas", 10, status="503"), ramp_point(1, "quotas", 10, status="503")]
+    steps = ramp_summary(ramp + [ramp_point(1, "quotas", v, metric) for v in samples])["steps"]
+    assert steps[1]["retryAfterOn503Share"] == 0.5
+    assert steps[0]["retryAfterOn503Share"] is None
+    incomplete = ramp_summary(ramp + [ramp_point(1, "quotas", 1, metric)])
+    assert incomplete["steps"][1]["retryAfterOn503Share"] is None
+    budget = request("quotas", 10, "503") * 2 + [point("quotas", v, metric) for v in samples]
+    rows = raw_budget(budget, 0, 0)["routes"]
+    assert rows["quotas"]["retryAfterOn503Share"] == rows["pages"]["retryAfterOn503Share"] == 0.5
+
+
 def test_ramp_finds_the_first_step_over_budget_and_the_first_overloaded():
     lines = [json.dumps({"type": "Metric", "metric": "overloaded"}),
              json.dumps(dict(type="Point", metric="vus", data=dict(value=1, tags={})))]

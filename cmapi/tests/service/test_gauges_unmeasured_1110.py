@@ -16,14 +16,17 @@ the code before the fix.
 from __future__ import annotations
 
 import math
+from contextlib import contextmanager
 from datetime import date
 
 import pytest
 import structlog
 import structlog.testing
 from prometheus_client import REGISTRY
+from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
 
+import conftest
 from cmapi.capacity.reports import ReportRepo
 from cmapi.core.db import Database
 from cmapi.core.db.models import ChangeRequestRow
@@ -61,6 +64,42 @@ def measured_world(ctx) -> None:
         JobRepo(s).enqueue("git_reconcile", delay=GIT_RECONCILE_EVERY, payload={"every": GIT_RECONCILE_EVERY, "stalled": 2})
 
 
+@contextmanager
+def database_down(ctx, monkeypatch):
+    """Restore the app's database before its lifespan ends, even if the gauge read raises (#1218)."""
+    down = Database(UNREACHABLE)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(ctx, "db", down)
+            yield
+    finally:
+        down.dispose()
+
+
+def test_failed_gauge_read_leaves_both_app_engines_for_shutdown(test_config, keys, monkeypatch):
+    disposed = []
+    pools = {}
+
+    def watch(db):
+        for engine in (db.engine, db.probe_engine):
+            pools[engine] = engine.pool  # dispose replaces it with a new empty pool
+            event.listen(engine, "engine_disposed", disposed.append)
+
+    with conftest.build_world(test_config, keys, monkeypatch) as (_, ctx, *_):
+        app = ctx.db
+        watch(app)
+        worker = Worker(ctx, "worker-1218")
+        with pytest.raises(OperationalError), database_down(ctx, monkeypatch):
+            assert ctx.db is not app
+            watch(ctx.db)
+            worker.gauges()
+        assert ctx.db is app
+        assert app.engine not in disposed and app.probe_engine not in disposed
+    for engine, pool in pools.items():
+        assert disposed.count(engine) == 1
+        assert pool.checkedin() == pool.checkedout() == 0
+
+
 def test_a_read_that_fails_leaves_no_figure_of_an_earlier_read(world, monkeypatch):
     """One good read, then a database that refuses every connection: each labelled gauge has no series and each gauge with no
     labels is NaN. The error still reaches the loop, which logs gauges_failed."""
@@ -75,13 +114,8 @@ def test_a_read_that_fails_leaves_no_figure_of_an_earlier_read(world, monkeypatc
         (("environment", "dev"), ("status", state)) for state in ("applied", "merge_failed", "sync_failed")}
     assert [series(name)[()] for name in UNLABELLED] == [1, 2, 4]
 
-    down = Database(UNREACHABLE)
-    monkeypatch.setattr(ctx, "db", down)
-    try:
-        with pytest.raises(OperationalError):
-            worker.gauges()
-    finally:
-        down.engine.dispose()
+    with database_down(ctx, monkeypatch), pytest.raises(OperationalError):
+        worker.gauges()
     for name in LABELLED:
         assert series(name) == {}, f"{name} kept the values of the read before the outage"
     for name in UNLABELLED:
@@ -93,15 +127,8 @@ def test_the_figures_come_back_with_the_database(world, monkeypatch):
     _, ctx, *_ = world
     measured_world(ctx)
     worker = Worker(ctx, "worker-1110")
-    up = ctx.db
-    down = Database(UNREACHABLE)
-    monkeypatch.setattr(ctx, "db", down)
-    try:
-        with pytest.raises(OperationalError):
-            worker.gauges()
-    finally:
-        down.engine.dispose()
-    monkeypatch.setattr(ctx, "db", up)
+    with database_down(ctx, monkeypatch), pytest.raises(OperationalError):
+        worker.gauges()
     worker.gauges()
     assert series("cmapi_requests_in_state")[(("state", "merge_failed"),)] == 1
     assert series("cmapi_jobs_pending")[(("kind", "git_reconcile"),)] == 1
@@ -123,12 +150,8 @@ def test_the_loop_logs_the_failed_read_and_goes_on(world, monkeypatch):
     passes: list[bool] = []
     monkeypatch.setattr(worker, "ensure_recurring", lambda: None)
     monkeypatch.setattr(worker, "run_one", lambda: passes.append(True) or worker.stop() or False)   # one pass, no job
-    down = Database(UNREACHABLE)
-    monkeypatch.setattr(ctx, "db", down)
-    try:
+    with database_down(ctx, monkeypatch):
         worker.loop()
-    finally:
-        down.engine.dispose()
     assert passes == [True], "the pass went on to its job after the failed read"
     assert [e["log_level"] for e in capture.entries if e["event"] == "gauges_failed"] == ["warning"], capture.entries
     assert series("cmapi_requests_in_state") == {} and math.isnan(series("cmapi_auto_approval_paused")[()])

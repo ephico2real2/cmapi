@@ -759,8 +759,10 @@ the rulings and merges on green.
 
 ### 4. How to run things here (lessons of 2026-11-23)
 
-- **The idle gate.** Gate a test run on two things: no other suite running (`pgrep -f "[p]ytest.*tests/service"` and
-  `pgrep -f "[n]pm test"` find nothing), and the 1-minute load under **16**. The old limit of 8 sat below the CRC VM's
+- **The idle gate.** Start a test run when no other suite is running and the 1-minute load is under **16**.
+  Check for a service suite with `pgrep -f '^([^ ]*/)?([Pp]ython[0-9.]* (-m |[^ ]*/)?)?pytest .*tests/service'`
+  and for the portal with `pgrep -f "[n]pm test"`. The service pattern starts at the executable so a Codex prompt
+  mentioning `pytest tests/service` does not block the run (#1219). The old limit of 8 sat below the CRC VM's
   own floor (9 to 12 with no suite running), so three agents waited 50 to 108 minutes. Check each agent at its due time;
   a gate wait longer than one suite (about 35 minutes) is a stall.
 - **The Bash tool is zsh:** `for x in $LIST` and `set -- $b` do not word-split. Use arrays, or a script file run with bash.

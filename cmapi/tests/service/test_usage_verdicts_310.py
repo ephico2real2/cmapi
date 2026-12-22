@@ -329,4 +329,4 @@ def test_a_database_at_0009_is_behind_this_code(monkeypatch):
     try:
         assert db.schema_status() == f"behind: at 0009, needs {REQUIRED_REVISION}"
     finally:
-        db.engine.dispose()
+        db.dispose()
