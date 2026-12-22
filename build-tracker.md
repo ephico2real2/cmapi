@@ -1,7 +1,7 @@
 # cmapi build tracker
 
 What is done, what is in progress, what remains, and which cluster proved each thing. The next-step instructions are in
-[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-21 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
+[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-22 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
 
 **2026-11-15, 05:00Z.** `main` is at `08f7fe5`. The PRs merged since, the CRC state and the next steps are in the handover's section "State on 2026-11-15". In short:
 
@@ -19,7 +19,64 @@ What is done, what is in progress, what remains, and which cluster proved each t
 Mac, **CRC** is OpenShift Local. "None" means it has not run anywhere. A kind pass never counts as a CRC pass.
 
 
-## Current: 2026-12-21
+## Current: 2026-12-22
+
+The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR bodies and the issue comments, read at 10:07Z; the coordinator checks it. Times are UTC and come from `gh` (`mergedAt`). It adds to "Previous: 2026-12-21" below, which holds the #1126 counting run, decisions 60 and 61 and the CRC stop; those are not repeated here.
+
+`main` is `e125b41b` (PR #1226, merged 2026-12-22T10:04:18Z). Its push run was `in_progress` at 10:04Z. The push runs for every merge commit below, from `9e3fe38a` to `750affed`, are `success`. **No pull request is open** (`gh pr list --state open`).
+
+**Merged since `3f072d8d`** (`gh pr view`; each merge commit is an ancestor of origin/main). The writer and the reviewers are those the PR body names.
+
+| PR | Merged | Closes | What changed for a user or an operator | Written by; reviewed by |
+|---|---|---|---|---|
+| #1208 | 12-21 23:56Z | #1059 | Portal tests only: the contrast scan (axe) reads a tooltip at rest, not while it fades (`9eb67471`) | Design from Codex gpt-6.3-astra's review; Opus 5.5 applied it and wrote the first version; Codex gpt-6.3-astra reviewed |
+| #1214 | 12-21 23:53Z | none | Records of 2026-12-21: tracker, handover, register; decision 60 in `CLAUDE.md` (`9e3fe38a`) | Sonnet 5.5 drafted; the coordinator (Opus 5.5) checked |
+| #1215 | 12-22 00:12Z | #1209 | The load test waits out a 503 `overloaded` from `/admin/kpi` and adds its own refused reads to the burst's availability counts (`6b0dad00`) | Codex gpt-6.3-astra (high) and Opus 5.5, each reviewing the other's commit; one reviewer, as a small fix |
+| #1199 | 12-22 00:52Z | #1189, #1174, #1196 | One quota that cmapi cannot read affects its own namespace only: usage, the daily sweep and right-sizing keep working. One limit, 2⁶³−1, holds for every quantity reader (`af0abd65`) | Codex gpt-6.3-astra (high), Opus 5.5 and Fable 5.2; reviewed by Opus 5.5, Codex gpt-6.3-astra (two reviews) and Fable 5.2 |
+| #1217 | 12-22 01:50Z | #1207 | `/readyz` no longer waits in the API's worker pool or the shared database pool: it uses the probes' own pool and answers 503 itself after 2.5 s, under the probe's 3 s (`d8d9b65f`) | Codex gpt-6.3-astra (high) and Opus 5.5; Opus 5.5 was reviewer 1 and Codex gpt-6.3-astra reviewer 2 |
+| #1220 | 12-22 02:48Z | #1216 | A restore's hold is checked again against its target under the cluster lock, so submit cannot store `fits` for a restore that warns or does not fit (`eeb23487`) | Codex gpt-6.3-astra (high); Fable 5.2 reviewed. Fable's own docs-only commit was not reviewed |
+| #1222 | 12-22 05:04Z | #1221 | A revert's reservation records its target and is counted from it at each read; migration 0022 (`56cc6ac1`) | Fable 5.2; reviewer 1 Codex gpt-6.3-astra, reviewer 2 Opus 5.5 |
+| #1225 | 12-22 05:46Z | #1211 | A Git folder whose own quota cmapi cannot read is refused 409 when it is read, where it answered 500 (`180a6bc5`) | Codex gpt-6.3-astra (high) and Opus 5.5; reviewed by Opus 5.5 and Codex gpt-6.3-astra |
+| #1229 | 12-22 09:23Z | #1228 | Service test suite only: each ended test world is freed, so a full garbage collection cannot pause `/readyz` past its deadline. `docs/12-existing-postgresql.md` says the deadline counts wall-clock time (`750affed`) | Opus 5.5; reviewed by Codex gpt-6.3-astra (one Medium finding, fixed) |
+| #1226 | 12-22 10:04Z | #1223, #1227 | A change is refused for capacity only for a resource it raises that the cluster would commit over its limit. On a cluster over its limit, a plan that raises neither CPU nor memory is no longer refused (`e125b41b`). See the owner's decision below | Codex gpt-6.3-astra (high) and Opus 5.5; reviewed by Opus 5.5 and Codex gpt-6.3-astra (five findings, all applied) |
+
+**Decision for the owner, not yet answered (#1226).** The capacity check says `exceeded` for a cluster over its limit. The shipped approval rules add an approver only for `capacity == "warn"`. Without a fallback, a change that passes on a cluster over its limit, in dev (count 0), was approved with nobody, where the same change near the limit needs one approver. So the engine adds one approver of `defaults.group` when no approval rule reads `capacity` for `exceeded`; a site rule that does (`add: 0` too) stands. The owner may drop this fallback. Source: the body of PR #1226, "Fix".
+
+**Issues filed since #1212** (`gh issue view`, read 2026-12-22):
+
+| Issue | State | Sev | Title (shortened) |
+|---|---|---|---|
+| #1213 | open, Backlog | low | Flaky: `test_kpis` saw 0.01134 where it expects 0.0 (push run 50586968848 on `9aa4ed2f`; cause not known) |
+| #1216 | closed by #1220 | medium | A revert's hold keeps an increase sized over the old live quota |
+| #1218 | open, Backlog | low | Service tests: dispose each `Database` once, with both its engines (#1207 follow-up) |
+| #1219 | open, Backlog | low | Load test: `up.sh` cannot run a pull request's image, and nothing records `Retry-After` on a 503 |
+| #1221 | closed by #1222 | medium | A revert's reservation is a fixed amount |
+| #1223 | closed by #1226 | medium | A change that lowers a quota is refused while the cluster is over its limit |
+| #1224 | open, Backlog | low | The capacity check compares the commitment ratio as a float: an excess under about 1 part in 10^16 of the limit reads as fits |
+| #1227 | closed by #1226 | low | Two API descriptions still say an exceeded capacity check means a plan answers 422 |
+| #1228 | closed by #1229 | medium | `/readyz` answered 503 after 5.9 s in CI on a fresh world |
+| #1230 | open, Backlog | low | The API's startupProbe on `/readyz` sets no `timeoutSeconds`, so the kubelet cuts a check off at 1 s that `/readyz` allows 2.5 s |
+
+Also closed by the PRs above: #1059, #1207, #1209, #1211, #1189, #1196 and #1174. #1200 and #1201 stay open, Backlog. Counts of `issue-register.md` (read 2026-12-22T10:06Z, at `e125b41b`): 838 issues, 306 open, 532 closed, 0 open without exactly one work tag, 621 with no parent. Open `sev:high`: #35, #60, #157, #764, #770, #1147.
+
+**Stories #13 to #29: 15 of 17 closed** (`gh issue view`: #16 and #28 open, both `In-Progress`).
+- **#16:** the alert is done. `CmapiWorkerNotLooping` fired on CRC and resolved on 2026-12-22 (comment of 02:27Z; evidence `workbench/cmapi/out-16-proof/`), and 9 of the fleet-dependencies dashboard's 11 panel queries return series. **Not done: two screenshots**, the console's Alerts page and the dashboard. They need Chrome signed in to `https://console-openshift-console.apps-crc.testing`; the extension was not connected for the run. Then the owner's approval.
+- **#28:** unchanged. It needs the owner's read-only deploy key for `cmapi-cluster-configs` and two answers (the proof namespace `abc-argoproof-dev`; whether Argo CD adopts the `cmap-live-*` folders). Then the bootstrap install with `--environment crc`, the Argo CD walk, the v1 freeze, the final walk and the owner's approval.
+
+**CRC imports.** Both imports had expired while CRC was off, so `CmapiClusterTokenExpiring` and `CmapiClusterUnreachable` had been firing since 2026-12-20. The coordinator ran the manual recovery at 02:22Z (docs/02, "Manual recovery"). The reader and issuer imports are valid to **2026-12-29T02:22Z**. **Renew by 2026-12-27** with `deploy/crc-reader-import.sh` and `deploy/crc-issuer-import.sh`. `KIND_CMAPI_TEST` stays unreachable: its kind node has been stopped for 10 days (comment on #16).
+
+**Still open.** #952 (the live Claude Doc "Technical Design v2" has fallen behind its export `docs/02`; Low, Backlog): re-sync it. #1147 (`kind create`): the cause is not proven. #1203 (the local demo; Medium, `In-Progress`).
+
+**Next, in order (the coordinator's plan; not an owner decision).**
+1. The owner's answer on the #1226 fallback.
+2. #16: the two console screenshots, then the owner's approval.
+3. #1203, then the Low batches (#1213, #1218, #1219, #1224, #1230, and the earlier ones in the 2026-12-21 list).
+4. #952: re-sync the live Claude Doc.
+5. By 2026-12-27: renew the CRC imports.
+6. #28: the owner's deploy key and two answers, then `--environment crc`, the Argo CD walk, the v1 freeze and the final walk.
+7. Measure migration 0021's write pause on a production-sized copy before any real instance (#1122).
+
+## Previous: 2026-12-21 (superseded by the section above)
 
 The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR and issue comments, the owner's decisions file, `workbench/cmapi/out-92-pr3/` and the review notes; the coordinator checks it. Times are UTC and come from `gh` (`mergedAt`, `closedAt`). It adds to the section below, which is history, and wins where they differ. "Proof" says where a result came from: CI is GitHub Actions, kind is a throwaway cluster on the Mac, CRC is OpenShift Local.
 
