@@ -601,7 +601,7 @@ class ReservationRepo:
         return self.hold(CapacityReservationRow(
             request_id=request_id, cluster_id=last.cluster_id, namespace=last.namespace, zone=last.zone, cpu=last.cpu,
             memory=last.memory, pods=last.pods, target_cpu=last.target_cpu, target_memory=last.target_memory,
-            created_at=now, expires_at=now + term))
+            restore=last.restore, created_at=now, expires_at=now + term))
 
     def reclaim(self, cluster_id: str) -> None:
         """docs/02's "expired reservations are reclaimed": mark the cluster's expired holds released. A hold that one reader's

@@ -100,7 +100,7 @@ class Database:
             return str(exc)
 
 
-REQUIRED_REVISION = "0021"    # request list and decision paging indexes (#1116, #1118)
+REQUIRED_REVISION = "0022"    # capacity_reservations.restore: a restore's hold follows the live quota (#1221)
 
 
 FUTURE_REVISION = re.compile(r"([0-9]{4})(?:_[a-z0-9_]+)?")   # the repository's convention: four digits, counting up

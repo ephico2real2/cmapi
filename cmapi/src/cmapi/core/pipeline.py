@@ -1096,10 +1096,10 @@ class Pipeline:
             # A request that no longer fits is refused here and nothing is recorded.
             hold = plan.hold
             cap = self.capacity.reserve_check(repo.s, plan.cluster_id, plan.env, hold, placement_id=plan.placement_id)
-            if hold.recheck_target:
-                # Reserve exactly what the locked check counted. An unknown answer sized nothing, so keep the estimate.
-                increase = cap.increase or {"cpu": hold.cpu, "memory": hold.memory}
-                plan.hold = CapacityHold.of(hold.namespace, increase, {"cpu": hold.target_cpu, "memory": hold.target_memory})
+            if hold.restore and cap.increase is not None:
+                # The row records what the locked check counted; an unknown answer sized nothing, so the estimate stays.
+                # The row is kept when that is 0: every later check counts the restore from its target (#1221).
+                plan.hold = replace(hold, cpu=cap.increase["cpu"], memory=cap.increase["memory"])
             moved = (cap.status, cap.fresh) != (plan.capacity.status, plan.capacity.fresh)
             plan.capacity = cap
             plan.facts.update(capacity=cap.status, capacityFresh=cap.fresh)
@@ -1322,7 +1322,7 @@ class Pipeline:
             live = self._live_committed(cluster_id, ns, current)
             deltas = {k: committed[k] - live[k] for k in ("cpu", "memory")}
         hold = CapacityHold.of(ns, deltas, {k: committed[k] if committed[k] > 0 else None for k in ("cpu", "memory")},
-                               recheck_target=True)
+                               restore=True)
         before, after = (metadata_of(namespace_doc(f)) for f in (current, restored))
         old_tier, tier = before["label"].get("cmapi.net/tier"), after["label"].get("cmapi.net/tier")
         # Beyond the tier as a plan judges it: each restored value that today's tier does not give (TierCatalog.beyond). An
