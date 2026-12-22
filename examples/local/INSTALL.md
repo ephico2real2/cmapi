@@ -338,7 +338,7 @@ cmapi labels everything it creates `cmapi.net/managed=true`.
   least these:
   - get, list, create, patch and delete on namespaces, resourcequotas, limitranges,
     serviceaccounts and rolebindings;
-  - `bind` on the ClusterRole `cmapi-token-issuer`, because the rendered `token-issuer-rolebinding.yaml` binds it.
+  - `bind` on the ClusterRole `cmapi-issuer`, because the rendered `token-issuer-rolebinding.yaml` binds it.
 
   The production read-only identity is in `examples/baseline/cmapi-reader-rbac.yaml`.
 - **OpenShift:** works the same way. The API only uses core Kubernetes objects.
@@ -456,7 +456,7 @@ $CMAPI_STACK/venv/bin/python demo.py | tee transcript.txt
    - a system key.
 
    Then `ola` plans `ledger-dev` for team `ledger`, with no team or prefix gate.
-4. A dry run.
+4. A dry run for `payments-dev` with an expiry 30 days from today.
 5. An auto-approved create, from submit to synced.
 6. A large namespace approved by `amy`, after `ola` and `opal` are refused.
 7. A pipeline request on behalf of employee 1001, and the same client in its own name.
@@ -466,7 +466,8 @@ $CMAPI_STACK/venv/bin/python demo.py | tee transcript.txt
 10. Expiry extensions: 40 days refused, 30 days accepted.
 11. A sensitive label change that needs platform-leads.
 12. The quota list.
-13. A delete held until `opal` confirms the prune.
+13. A delete held until `opal` confirms the prune. If the API refuses the prune, the demo prints the problem code
+    and detail and stops. See the confirmation outcomes in section 5.
 14. The Git history.
 
 | ![Refusals and an auto-approved create](screenshots/term-02-demo-submit.png) | ![Approvals, expiry, sensitive label](screenshots/term-03-demo-approvals.png) |
@@ -536,7 +537,7 @@ RID=$(curl -s -X DELETE $API/clusters/OCP_LOCAL/namespaces/payments-sandbox -H "
 curl -s -X POST "$API/requests/$RID:approve" -H "Authorization: Bearer $AMY" "${H[@]}" -d '{}' | jq .status
 waitfor $RID awaiting_prune
 curl -s -X POST $API/admin/prune:confirm -H "Authorization: Bearer $OPAL" "${H[@]}" \
-  -d '{"namespace":"payments-sandbox"}' | jq .status
+  -d '{"namespace":"payments-sandbox"}' | jq 'if .code then {status, code, detail} else .status end'
 ```
 
 The confirmation deletes the namespace that the delete was planned for, by its UID. Once the cluster has accepted the delete,
