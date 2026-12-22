@@ -592,7 +592,8 @@ def capacity_check(body: CapacityCheckRequest, who: Identity = Depends(require("
     core"), asked on its own and changing nothing: no request, no hold. The size is the tier's quota of the cluster's
     environment, or custom values with `tier: custom`, its binding `requests.cpu` and `requests.memory`. The check counts the
     cluster's committed quota and the holds of open requests and placements, against its size × overcommit (`status` as a plan
-    reads it: `exceeded` is what a plan answers 422 `capacity-exceeded` to). The answer is 200 whatever the status.
+    reads it: `exceeded` means a resource is over its limit, and a plan is 422 `capacity-exceeded`
+    only when it raises that resource, #1223). The answer is 200 whatever the status.
 
     With `namespace`, only the increase over what that namespace commits on the cluster now counts, and its own hold is left
     out. A namespace commits the smallest hard value of its managed, unscoped quotas, where `cpu` is the same resource as
