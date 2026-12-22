@@ -635,9 +635,9 @@ class Pipeline:
         # Git; a custom value that Git holds was approved, so no bound is checked again (#214). A short name (`cpu`, `memory`)
         # is the same resource as its long one, and the smaller binds (binding_hard, #393).
         old_hard = binding_hard(old_quota) if action != "create" and not quotas_held else {}
-        deltas = {k: qty(hard.get(f"requests.{k}", "0")) - qty(old_hard.get(f"requests.{k}", "0")) for k in ("cpu", "memory")}
-        cpu_delta, mem_delta = float(deltas["cpu"]), float(deltas["memory"])
         target = binding_hard(hard)
+        deltas = {k: qty(target.get(f"requests.{k}", "0")) - qty(old_hard.get(f"requests.{k}", "0")) for k in ("cpu", "memory")}
+        cpu_delta, mem_delta = float(deltas["cpu"]), float(deltas["memory"])
         placement_id = self._placement(body, action, cluster_id, env, self.cfg.metadata.team_of(labels), target)
         cap = self.capacity.check(cluster_id, env, max(cpu_delta, 0), max(mem_delta, 0), exclude_placement=placement_id,
                                   namespace=ns)

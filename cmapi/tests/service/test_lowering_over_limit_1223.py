@@ -166,3 +166,15 @@ def test_a_change_over_the_limit_waits_for_a_person(over_limit):
     response = patch(over_limit, LABEL, dry_run=False)
     assert response.status_code == 202, response.text
     assert response.json()["status"] == "pending_approval", response.json()
+
+
+def test_tighter_cpu_alias_does_not_turn_a_memory_raise_into_a_cpu_raise(over_on_cpu, monkeypatch):
+    """medium says `requests.cpu: 16` and `cpu: 8`: the smaller binds (binding_hard), so moving from 8 cores raises memory
+    alone (Codex's review of #1223, finding 1)."""
+    ctx = over_on_cpu[1]
+    medium = ctx.cfg.tiers.resolve("dev", "medium")
+    monkeypatch.setitem(medium.quota, "cpu", "8")
+    response = patch(over_on_cpu, {"tier": "medium"}, dry_run=False)
+    assert response.status_code == 202, response.text
+    [hold] = holds(ctx)
+    assert (hold.cpu, hold.memory) == (0, 16 * GI)
