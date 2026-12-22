@@ -293,11 +293,63 @@ def test_refused_delete_revert_warns_that_retry_resumes_delete(world):
                and OWN in e["note"] for e in after["events"]), after["events"]
 
 
+def test_delete_revert_warning_survives_long_quota_name(world, monkeypatch):
+    """Review of PR #1199, reviewer 1's fourth report. The event keeps the first 200 characters of the error while the job
+    is tried again and 300 on the fifth, the last attempt (worker.py). The warning comes first, so it is whole in each; a
+    long quota name is cut. A lone quota may have any name (own_quota), here 182 characters."""
+    client, ctx, git, kube, validator, keys = world
+    rid = delete_awaiting_prune(world)
+    replace_namespace(kube)
+    confirm_prune(world)
+    run_jobs(ctx, limit=5)
+    assert view(world, rid)["status"] == "sync_failed"
+    name = ".".join(["a" * 60] * 3)
+    with ctx.db.session() as s:
+        row = s.get(ChangeRequestRow, rid)
+        prev = dict(row.plan["prev"])
+        rq = yaml.safe_load(prev[QUOTA_FILE])
+        rq["metadata"]["name"] = name
+        rq["spec"]["hard"]["requests.cpu"] = "1e30"
+        prev[QUOTA_FILE] = yaml.safe_dump(rq, sort_keys=False)
+        row.plan = {**row.plan, "prev": prev}
+    monkeypatch.setattr("cmapi.worker.BACKOFF", (0,) * 5)
+    assert client.post(f"/api/v1/requests/{rid}:revert", headers=auth(keys, "opal", **OPAL)).status_code == 200
+    worker = Worker(ctx, "w")
+    for _ in range(5):
+        assert worker.run_one()
+    after = view(world, rid)
+    assert after["status"] == "sync_failed"
+    warning = "Revert refused. :retry resumes the delete. To keep the namespace, seek operator review."
+    prefix = f"Problem: {warning} requests.cpu of ResourceQuota {name}"
+    notes = [e["note"] for e in after["events"] if e["event"] == "error" and warning in e["note"]]
+    assert notes.count(f"open_revert: {prefix[:200]}; retrying") == 4
+    assert notes.count(prefix[:300]) == 1
+
+
+def test_bookmark_can_change_unknown_without_changing_ledger(world):
+    """Review of PR #1199, reviewer 1's fourth report. `unknown` can also come from a quota watch that is stale. A BOOKMARK
+    makes the watch fresh again and changes no quota, so the check of the hold at submit answers `fits` with the same ledger
+    and the same increase. This is what the code does today: an unchanged ledger alone does not keep `unknown`."""
+    client, ctx, git, kube, validator, keys = world
+    current, restored = restored_with(world, {"requests.memory": "32Gi"})
+    cache, ledger = ctx.registry.quota_watch("CRC")
+    before = ledger.totals()
+    with cache._lock:
+        cache.state["ResourceQuota"].last_good = cache.clock() - cache.RELIST_SECONDS - 5
+    cap, _, _, _, hold = ctx.pipeline.restore_facts("CRC", "dev", NAME, current, restored)
+    assert (cap.status, cap.fresh) == ("unknown", False)
+    assert hold is not None
+    cache._event("ResourceQuota", {"type": "BOOKMARK", "object": {"metadata": {"resourceVersion": "123"}}})
+    assert ledger.totals() == before
+    with ctx.db.session() as s:
+        checked = ctx.pipeline.capacity.reserve_check(s, "CRC", "dev", hold)
+    assert (checked.status, checked.fresh) == ("fits", True)
+
+
 def test_submit_keeps_unknown_when_the_cluster_cannot_be_counted(world, monkeypatch):
-    """`unknown` from the check itself, here from another namespace's quota that cmapi cannot count. While the ledger does
-    not change between the two, submit's check of the hold (reserve_check) gets the same increase and the same totals, so it
-    answers unknown again and the stored facts keep it. When the namespace's live quota drops in between, the kept increase
-    is too small; that is so on main too, and it has its own issue (the review record, "The third review")."""
+    """Another namespace's quota remains uncountable through both checks. Submit rechecks the original increase and stores
+    unknown, fresh=False. A drop in the restored namespace's live quota can instead leave the increase too small, as recorded
+    in the third review, F1 (#1216)."""
     client, ctx, git, kube, validator, keys = world
     low = lowered_then_sync_failed(world)
     seed(kube, "other", {"requests.cpu": "1e30"}, {})           # no status.used: the cluster's commitment is not known
