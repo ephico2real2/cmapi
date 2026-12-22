@@ -114,8 +114,8 @@ def _unread_problem(quota: str, keys: tuple[str, ...], at_requests: tuple[str, .
     the quota, as a namespace can hold several and the row shows one (review of PR #1172, F3). `at_requests`: the resources
     that capacity counts at the namespace's live requests instead, as docs/02 says, "with a warning" (#1175). `waiting`:
     those it cannot count yet, for want of live requests that it can read (QuotaFacts)."""
-    detail = (f"cmapi cannot read {', '.join(keys)} of ResourceQuota {quota}: a quantity does not parse, or used over hard is "
-              "out of range. `used` leaves it out")
+    detail = (f"cmapi cannot read {', '.join(keys)} of ResourceQuota {quota}: a quantity does not parse, or is above "
+              "2^63-1. `used` leaves it out")
     if at_requests:
         detail += f". Capacity counts its {' and '.join(at_requests)} at the namespace's live requests (status.used)"
     if waiting:

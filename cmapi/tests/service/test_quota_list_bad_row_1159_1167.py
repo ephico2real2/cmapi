@@ -73,7 +73,7 @@ def test_a_quantity_that_cannot_be_read_marks_its_row_and_the_list_answers_200(g
     row = items["orders"]
     assert row["problems"] == [{"code": "quantity-unreadable",
                                 "detail": "cmapi cannot read requests.cpu of ResourceQuota q: a quantity does not parse, or "
-                                          "used over hard is out of range. `used` leaves it out. Capacity counts its cpu "
+                                          "is above 2^63-1. `used` leaves it out. Capacity counts its cpu "
                                           "at the namespace's live requests (status.used)"}]               # #1175
     assert row["used"] == 0.9                                       # the pods that it can read
     assert row["cpu"] == ["1", bad]                                 # as the cluster has it
@@ -91,8 +91,8 @@ def test_a_used_quantity_that_cannot_be_read_is_named_too(good):
 @pytest.mark.parametrize("key, hard, used", [("requests.cpu", "1", "1e400"), ("pods", "1n", "1e999999")],
                          ids=["past-a-float", "past-a-decimal"])
 def test_a_use_out_of_range_is_named_and_left_out(good, key, hard, used):
-    """Both quantities parse, and used over hard is past a float (`used` was inf, written as null against the schema) or
-    past Decimal's range (the list answered 500)."""
+    """Used over hard was past a float (`used` was inf, written as null against the schema) or past Decimal's range (the
+    list answered 500). Since #1174 such a use is above the largest quantity that cmapi reads, so the key is named for that."""
     client, ctx, kube, headers, before = good
     other = "requests.memory"
     seed(kube, "orders", {key: hard, other: "2Gi"}, {key: used, other: "1Gi"})
@@ -207,13 +207,16 @@ def test_a_row_that_cmapi_reads_in_full_has_no_problems_on_the_wire(good):
     assert "problems" not in rows_of(client, headers, EXPORT).text.splitlines()[0].split(",")
 
 
-def test_a_pods_ratio_that_main_read_is_still_read(good):
-    """F1: pods are never counted in nano-units, so a pods quantity that qty reads is read, as on main (used 1.0)."""
+@pytest.mark.parametrize("pods, read", [("9223372036854775807", True), ("1e999999", False)],
+                         ids=["the-largest-quantity", "above-it"])
+def test_a_pods_ratio_is_read_up_to_the_largest_quantity(good, pods, read):
+    """F1 of PR #1172 kept every pods value that qty reads. #1174 gave every reader one limit, 2**63-1, and pods with them:
+    up to it the ratio is read as on main (used 1.0), above it the key is named."""
     client, ctx, kube, headers, _ = good
-    seed(kube, "orders", {"pods": "1e999999"}, {"pods": "1e999999"})
+    seed(kube, "orders", {"pods": pods}, {"pods": pods})
     load(ctx)
     row = next(r for r in rows_of(client, headers).json()["items"] if r["name"] == "orders")
-    assert row["used"] == 1.0 and "problems" not in row
+    assert (row["used"], "problems" not in row) == ((1.0, True) if read else (0.0, False))
 
 
 @pytest.mark.parametrize("hard", [{"pods": "0"}, {}], ids=["zero-limit", "no-limit"])

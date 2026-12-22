@@ -768,8 +768,8 @@ class NamespaceList(Api):
 
 class QuotaRowProblem(Api):
     code: str = Field(description="`quantity-unreadable`: cmapi cannot read a quantity of requests.cpu, requests.memory, pods, "
-                                  "cpu or memory of the ResourceQuota that `detail` names, or its used over hard is out of "
-                                  "range, so `used` leaves that key out. When cmapi reads no hard value of CPU or memory of "
+                                  "cpu or memory of the ResourceQuota that `detail` names: it does not parse, or is above "
+                                  "2^63-1. `used` leaves that key out. When cmapi reads no hard value of CPU or memory of "
                                   "an unscoped quota, `detail` names the resources that capacity counts at the namespace's "
                                   "live requests (`status.used`), and those it cannot count yet. `tier-unknown`, "
                                   "`tier-not-offered` or `environment-not-served`: the catalog cannot resolve the namespace's "
@@ -2481,8 +2481,8 @@ class UsageWindowFigures(Api):
     requested: int | None = Field(description="The live pods' requests now (Thanos)", examples=[2000])
     limits: int | None = Field(description="The live pods' limits now (Thanos)", examples=[4000])
     quota: int | None = Field(description="The binding hard of the unscoped ResourceQuotas, from the API's watch; null with "
-                                          "none", examples=[8000])
-    quota_used: int | None = Field(description="Their `status.used`, from the API's watch", examples=[2000])
+                                          "none, and when cmapi cannot read it: `problems` then names it", examples=[8000])
+    quota_used: int | None = Field(description="Their `status.used`, from the API's watch; null as `quota` is", examples=[2000])
 
 
 class NamespaceUsageWindow(Api):
@@ -2500,6 +2500,13 @@ class NamespaceUsageWindow(Api):
     evaluated_at: datetime | None = Field(description="The one instant every query was evaluated at", examples=[None])
     cpu: UsageWindowFigures = Field(description="CPU, in millicores")
     memory: UsageWindowFigures = Field(description="Memory, in bytes")
+    problems: list[QuotaRowProblem] = Field(
+        default_factory=list, exclude_if=lambda v: not v,
+        description="The quantities of the namespace's quota that cmapi cannot read, each `quantity-unreadable`. `quota` and "
+                    "`quotaUsed` of that resource are then null, which is not the same as no quota; `state` and the usage "
+                    "figures stand. Present only when there is one (#1189)",
+        examples=[[{"code": "quantity-unreadable",
+                    "detail": "cmapi cannot read the quantity of requests.cpu in ResourceQuota payments-dev-quota."}]])
 
 
 class AnalysisVerdict(Api):

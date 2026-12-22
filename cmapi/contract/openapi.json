@@ -11166,7 +11166,7 @@
                 "type": "null"
               }
             ],
-            "description": "The higher of the CPU and memory ratios: how much of its quota the namespace uses at its peak. Null when neither is measured",
+            "description": "The higher of the CPU and memory ratios: how much of its quota the namespace uses at its peak. Null when neither is measured, or when the sweep could not read the CPU or memory quota. The unread resource may have the higher ratio.",
             "examples": [
               0.31
             ],
@@ -11806,6 +11806,22 @@
             ],
             "title": "Namespace",
             "type": "string"
+          },
+          "problems": {
+            "description": "The quantities of the namespace's quota that cmapi cannot read, each `quantity-unreadable`. `quota` and `quotaUsed` of that resource are then null, which is not the same as no quota; `state` and the usage figures stand. Present only when there is one (#1189)",
+            "examples": [
+              [
+                {
+                  "code": "quantity-unreadable",
+                  "detail": "cmapi cannot read the quantity of requests.cpu in ResourceQuota payments-dev-quota."
+                }
+              ]
+            ],
+            "items": {
+              "$ref": "#/components/schemas/QuotaRowProblem"
+            },
+            "title": "Problems",
+            "type": "array"
           },
           "reason": {
             "anyOf": [
@@ -15970,7 +15986,7 @@
             "title": "Median"
           },
           "notMeasured": {
-            "description": "Namespaces of the sweeps with no efficiency: no quota, or no usage figure",
+            "description": "Namespaces of the sweeps with no efficiency: no quota, no usage figure, or a CPU or memory quota that cmapi cannot read",
             "examples": [
               3
             ],
@@ -16541,7 +16557,7 @@
         "additionalProperties": false,
         "properties": {
           "code": {
-            "description": "`quantity-unreadable`: cmapi cannot read a quantity of requests.cpu, requests.memory, pods, cpu or memory of the ResourceQuota that `detail` names, or its used over hard is out of range, so `used` leaves that key out. When cmapi reads no hard value of CPU or memory of an unscoped quota, `detail` names the resources that capacity counts at the namespace's live requests (`status.used`), and those it cannot count yet. `tier-unknown`, `tier-not-offered` or `environment-not-served`: the catalog cannot resolve the namespace's live tier label in this cluster's environment. A change of the namespace checks the tier that Git holds",
+            "description": "`quantity-unreadable`: cmapi cannot read a quantity of requests.cpu, requests.memory, pods, cpu or memory of the ResourceQuota that `detail` names: it does not parse, or is above 2^63-1. `used` leaves that key out. When cmapi reads no hard value of CPU or memory of an unscoped quota, `detail` names the resources that capacity counts at the namespace's live requests (`status.used`), and those it cannot count yet. `tier-unknown`, `tier-not-offered` or `environment-not-served`: the catalog cannot resolve the namespace's live tier label in this cluster's environment. A change of the namespace checks the tier that Git holds",
             "examples": [
               "tier-unknown"
             ],
@@ -17952,7 +17968,7 @@
                 "type": "null"
               }
             ],
-            "description": "The quota's hard value in the same unit. Null for no quota",
+            "description": "The quota's hard value in the same unit. Null for no quota, and for one that cmapi cannot read",
             "examples": [
               16.0
             ],
@@ -20622,7 +20638,7 @@
                 "type": "null"
               }
             ],
-            "description": "The binding hard of the unscoped ResourceQuotas, from the API's watch; null with none",
+            "description": "The binding hard of the unscoped ResourceQuotas, from the API's watch; null with none, and when cmapi cannot read it: `problems` then names it",
             "examples": [
               8000
             ],
@@ -20637,7 +20653,7 @@
                 "type": "null"
               }
             ],
-            "description": "Their `status.used`, from the API's watch",
+            "description": "Their `status.used`, from the API's watch; null as `quota` is",
             "examples": [
               2000
             ],
@@ -34348,7 +34364,7 @@
     },
     "/api/v1/clusters/{cluster_id}/namespaces/{ns}/analysis": {
       "get": {
-        "description": "docs/03: \"Verdicts with evidence, the latest recommendation, the top workloads; ?live=true re-reads the namespace from\nThanos\". Each verdict carries the numbers and the threshold that produced it. The recommendation is the open one, else\nthe newest of any state. The workloads holding the most slack, and five of docs/03's verdicts, are not measured by this\nbuild: `notMeasured` names them.\n\n**Shadow period.** For analysis.yaml `shadowDays` (30) after a cluster's first sweep, its verdicts and recommendations\nreach platform leads only (`reports:read` in its environment): anyone else gets `state: shadow` with `shadowUntil`, no\nverdict and no recommendation (docs/03, \"Shadow period\").\n\nNeeds capacity:read in the cluster's environment; another cluster answers 404 `cluster-not-found`, and a namespace that\nis neither managed on the cluster nor judged by a sweep 404 `object-not-found`.\n\n**Requires** `capacity:read`.",
+        "description": "docs/03: \"Verdicts with evidence, the latest recommendation, the top workloads; ?live=true re-reads the namespace from\nThanos\". Each verdict carries the numbers and the threshold that produced it. The recommendation is the open one, else\nthe newest of any state. The workloads holding the most slack, and five of docs/03's verdicts, are not measured by this\nbuild: `notMeasured` names them. A resource whose quota cmapi cannot read is `insufficient-data`, its reason names the\nquantity, and the namespace gets no new recommendation.\n\n**Shadow period.** For analysis.yaml `shadowDays` (30) after a cluster's first sweep, its verdicts and recommendations\nreach platform leads only (`reports:read` in its environment): anyone else gets `state: shadow` with `shadowUntil`, no\nverdict and no recommendation (docs/03, \"Shadow period\").\n\nNeeds capacity:read in the cluster's environment; another cluster answers 404 `cluster-not-found`, and a namespace that\nis neither managed on the cluster nor judged by a sweep 404 `object-not-found`.\n\n**Requires** `capacity:read`.",
         "operationId": "capacity_namespace_analysis",
         "parameters": [
           {
@@ -53382,7 +53398,7 @@
     },
     "/api/v1/clusters/{cluster_id}/namespaces/{ns}/usage": {
       "get": {
-        "description": "Live usage, requests, limits and coverage (docs/03, \"Data model and API\"): now, the mean, p95 and peak over the window\nin 5-minute steps, the live pods' requests and limits, and the quota from the API's watch. Read from the cluster's Thanos\nQuerier at one instant, partial_response=false and deduplication on, with a 10-second timeout, and cached 10 minutes\n(docs/02). Missing is never zero: `state` is `insufficient-data` with no usage source or under 80% of the window's steps,\nand `unavailable` when Thanos did not answer; the usage figures are then null.\n\nNeeds capacity:read in the cluster's environment; another cluster answers 404 `cluster-not-found`, and a namespace that\nthe cluster's watch does not hold as managed 404 `object-not-found`.\n\n**Requires** `capacity:read`.",
+        "description": "Live usage, requests, limits and coverage (docs/03, \"Data model and API\"): now, the mean, p95 and peak over the window\nin 5-minute steps, the live pods' requests and limits, and the quota from the API's watch. Read from the cluster's Thanos\nQuerier at one instant, partial_response=false and deduplication on, with a 10-second timeout, and cached 10 minutes\n(docs/02). Missing is never zero: `state` is `insufficient-data` with no usage source or under 80% of the window's steps,\nand `unavailable` when Thanos did not answer; the usage figures are then null. A quota that cmapi cannot read is named in\n`problems`, and the usage figures stand.\n\nNeeds capacity:read in the cluster's environment; another cluster answers 404 `cluster-not-found`, and a namespace that\nthe cluster's watch does not hold as managed 404 `object-not-found`.\n\n**Requires** `capacity:read`.",
         "operationId": "capacity_namespace_usage",
         "parameters": [
           {
@@ -64204,7 +64220,7 @@
     },
     "/api/v1/reports/quota-efficiency": {
       "get": {
-        "description": "docs/17's quota efficiency, namespace by namespace, from each cluster's latest daily usage sweep (#310): the 14-day usage\npeak of CPU and of memory divided by the quota's hard value, and the higher of the two. A namespace with no quota or no\nusage figure is listed with a null efficiency, never 0. The median is over every measured namespace of the caller's\nenvironments where it holds `reports:read`, as the KPI is.\n\n**Requires** `reports:read`.",
+        "description": "docs/17's quota efficiency, namespace by namespace, from each cluster's latest daily usage sweep (#310): the 14-day usage\npeak of CPU and of memory divided by the quota's hard value, and the higher of the two. A namespace with no quota or no\nusage figure is listed with a null efficiency, never 0. So is one whose CPU or memory quota cmapi cannot read, even when\nthe other resource has a ratio: the unread one may be the higher. The median is over every measured namespace of the\ncaller's environments where it holds `reports:read`, as the KPI is.\n\n**Requires** `reports:read`.",
         "operationId": "reports_quota_efficiency_report",
         "parameters": [
           {

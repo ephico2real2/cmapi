@@ -126,7 +126,8 @@ def quota_efficiency(session: Any, environment_of: Mapping[str, str | None], env
     """docs/17's quota efficiency: for each namespace of each cluster's latest sweep (in [since, until]), the 14-day usage
     peak divided by the quota's hard value, per resource, from the sweep's evidence. A namespace's efficiency is the higher of
     CPU and memory: the resource it uses most of its quota for, as the quota list's severity takes a namespace's highest use
-    (core/listquery.py `severity`). A namespace with no quota or no usage figure is listed and not measured, never 0.
+    (core/listquery.py `severity`). A namespace with no quota or no usage figure is listed and not measured, never 0. Nor is
+    one with a quota that cmapi cannot read: that resource may be the higher one (#1189).
 
     `environment_of` maps a cluster to its environment now (the registry); a cluster the registry no longer has keeps the
     environment its sweep recorded."""
@@ -141,7 +142,8 @@ def quota_efficiency(session: Any, environment_of: Mapping[str, str | None], env
             continue
         per = {r: _ratio(evidence.get(r) or {}) for r in RESOURCES}
         ratios = [per[r]["ratio"] for r in RESOURCES if per[r]["ratio"] is not None]
-        efficiency = max(ratios) if ratios else None
+        unread = any(e.get("quotaUnread") for e in evidence.values())
+        efficiency = max(ratios) if ratios and not unread else None
         if efficiency is not None:
             measured.append(efficiency)
         out.append({"clusterId": cid, "namespace": ns, "environment": env, "day": day, **per, "efficiency": efficiency})

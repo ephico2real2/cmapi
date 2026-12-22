@@ -37,6 +37,8 @@ export function quotasRoundState() {
     analysisState: new Map(),
     /** "cluster/ns" → the usage window's state when it is not `ok`: { state, reason }. */
     usageState: new Map(),
+    /** "cluster/ns" → the sentence of a requests.cpu that cmapi cannot read (#1189): its quota and its use are null, with `problems`. */
+    cpuUnread: new Map(),
     /** "cluster/ns" → a function of the namespace's GET .../metadata answer, which returns the answer to give. */
     metadata: new Map(),
     /** "cluster/ns" → the namespace's LimitRange view overrides: { limitRange, live, overrides }. */
@@ -111,8 +113,10 @@ export function quotasRoundRoute(x) {
         const off = r.usageState.get(key);
         const figures = (f, quota, used, scale) => ({ ...(off ? { now: null, mean: null, p95: null, peak: null, requested: null, limits: null } : f),
           quota: quota === null ? null : Math.round(quota * scale), quotaUsed: used === null ? null : Math.round(used * scale) });
+        const unread = r.cpuUnread.get(key);
         return answer({ ...base, environment: row.env, state: off?.state ?? "ok", reason: off?.reason ?? null, coverage: off ? null : base.coverage,
-          cpu: figures(base.cpu, cpuHard, cpuUsed, 1000), memory: figures(base.memory, memHard, memUsed, 1) });
+          ...(unread ? { problems: [{ code: "quantity-unreadable", detail: unread }] } : {}),
+          cpu: figures(base.cpu, unread ? null : cpuHard, unread ? null : cpuUsed, 1000), memory: figures(base.memory, memHard, memUsed, 1) });
       }
       const base = renamed(SAMPLES.operations.capacity_namespace_analysis.response.body, ns, clusterId);
       const off = r.analysisState.get(key);

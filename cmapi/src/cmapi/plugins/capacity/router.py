@@ -34,7 +34,7 @@ from cmapi.capacity.advice import RecommendationRepo, freed_cores, recommendatio
 from cmapi.capacity.reports import ReportRepo, scoped
 from cmapi.capacity.rightsizing import body_of, expired, justification as justification_of, stale_reason
 from cmapi.capacity.snapshots import Latest, SnapshotRepo
-from cmapi.capacity.sweep import LEAD_PERMISSION, VerdictRepo, quota_now, shadow_reason, shadow_until
+from cmapi.capacity.sweep import LEAD_PERMISSION, NO_QUOTA, QuotaNow, VerdictRepo, quota_now, shadow_reason, shadow_until
 from cmapi.capacity.usage import NOT_CONFIGURED
 from cmapi.capacity.verdicts import VERDICTS, Verdict, headline, judge
 from cmapi.core.capacity import NOT_MEASURED, RESOURCES, bound_by, group_figures, resource_figures, worst
@@ -643,6 +643,11 @@ def _namespace_known(c: AppContext, st: ClusterState, ns: str, stored: bool = Fa
     return obj if managed else None
 
 
+def _quota_of(st: ClusterState, ns: str) -> QuotaNow:
+    cache = st.cache                    # once: the registry clears it when the cluster drops (#402)
+    return quota_now(cache).get(ns, NO_QUOTA) if cache is not None else NO_QUOTA
+
+
 def _shadow(c: AppContext, who: Identity, st: ClusterState, first: date | None) -> tuple[date | None, bool]:
     """The end of the cluster's shadow period while it lasts, and whether this caller must not see its verdicts (docs/03:
     "verdicts and recommendations run for 30 days before teams see them, and platform leads review the top 20")."""
@@ -663,14 +668,15 @@ def namespace_usage(cluster_id: ClusterId, ns: NamespaceName,
     in 5-minute steps, the live pods' requests and limits, and the quota from the API's watch. Read from the cluster's Thanos
     Querier at one instant, partial_response=false and deduplication on, with a 10-second timeout, and cached 10 minutes
     (docs/02). Missing is never zero: `state` is `insufficient-data` with no usage source or under 80% of the window's steps,
-    and `unavailable` when Thanos did not answer; the usage figures are then null.
+    and `unavailable` when Thanos did not answer; the usage figures are then null. A quota that cmapi cannot read is named in
+    `problems`, and the usage figures stand.
 
     Needs capacity:read in the cluster's environment; another cluster answers 404 `cluster-not-found`, and a namespace that
     the cluster's watch does not hold as managed 404 `object-not-found`."""
     st = _scoped_cluster(c, who, cluster_id)
     _namespace_known(c, st, ns)
     u = c.usage.window(cluster_id, ns, window)
-    requests_, quotas = quota_now(st.cache).get(ns, ({}, {})) if st.cache is not None else ({}, {})
+    quota = _quota_of(st, ns)
     figures = {}
     for r in RESOURCES:
         f = u.cpu if r == "cpu" else u.memory
@@ -678,9 +684,10 @@ def namespace_usage(cluster_id: ClusterId, ns: NamespaceName,
         figures[r] = {"now": _amount(r, f.now) if ok else None, "mean": _amount(r, f.mean) if ok else None,
                       "p95": _amount(r, f.p95) if ok else None, "peak": _amount(r, f.peak) if ok else None,
                       "requested": _amount(r, f.requested) if ok else None, "limits": _amount(r, f.limits) if ok else None,
-                      "quota": _amount(r, quotas.get(r)), "quotaUsed": _amount(r, requests_.get(r))}
+                      "quota": _amount(r, quota.quotas.get(r)), "quotaUsed": _amount(r, quota.requests.get(r))}
     return {"clusterId": cluster_id, "namespace": ns, "environment": st.environment, "window": window, "state": u.state,
-            "reason": u.reason, "coverage": u.coverage, "evaluatedAt": u.evaluated_at, **figures}
+            "reason": u.reason, "coverage": u.coverage, "evaluatedAt": u.evaluated_at, **figures,
+            "problems": [{"code": "quantity-unreadable", "detail": why} for why in quota.unread.values()]}
 
 
 def _verdict_views(verdicts: list[Verdict]) -> list[dict[str, Any]]:
@@ -712,7 +719,8 @@ def namespace_analysis(cluster_id: ClusterId, ns: NamespaceName,
     """docs/03: "Verdicts with evidence, the latest recommendation, the top workloads; ?live=true re-reads the namespace from
     Thanos". Each verdict carries the numbers and the threshold that produced it. The recommendation is the open one, else
     the newest of any state. The workloads holding the most slack, and five of docs/03's verdicts, are not measured by this
-    build: `notMeasured` names them.
+    build: `notMeasured` names them. A resource whose quota cmapi cannot read is `insufficient-data`, its reason names the
+    quantity, and the namespace gets no new recommendation.
 
     **Shadow period.** For analysis.yaml `shadowDays` (30) after a cluster's first sweep, its verdicts and recommendations
     reach platform leads only (`reports:read` in its environment): anyone else gets `state: shadow` with `shadowUntil`, no
@@ -743,9 +751,9 @@ def namespace_analysis(cluster_id: ClusterId, ns: NamespaceName,
     if hidden:
         return {**base, "state": "shadow", "reason": shadow_reason(until)}
     if live:
-        requests_, quotas = quota_now(st.cache).get(ns, ({}, {})) if st.cache is not None else ({}, {})
+        quota = _quota_of(st, ns)
         verdicts = judge(st.environment or "", c.analysis.of(st.environment or ""), c.usage.namespace(cluster_id, ns),
-                         requests_, quotas)
+                         quota.requests, quota.quotas, quota.unread)
         return {**base, "state": "live", "headline": _headline_view(verdicts), "verdicts": _verdict_views(verdicts),
                 "recommendation": reco_view}
     if not stored:

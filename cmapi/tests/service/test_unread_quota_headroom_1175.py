@@ -99,6 +99,6 @@ def test_an_unreadable_alias_is_named_on_its_row_with_how_capacity_counts_it(goo
     assert {k: items[k] for k in before} == before
     assert items["orders"]["problems"] == [
         {"code": "quantity-unreadable",
-         "detail": f"cmapi cannot read {key} of ResourceQuota q: a quantity does not parse, or used over hard is out of "
-                   f"range. `used` leaves it out. Capacity counts its {key} at the namespace's live requests (status.used)"}]
+         "detail": f"cmapi cannot read {key} of ResourceQuota q: a quantity does not parse, or is above 2^63-1. "
+                   f"`used` leaves it out. Capacity counts its {key} at the namespace's live requests (status.used)"}]
     assert items["orders"]["used"] == 0.5

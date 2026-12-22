@@ -132,8 +132,17 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
     if action != "delete":
         # What it writes back is a change of what Git holds now, sized and reviewed as any (#710). capacity-exceeded fails the
         # job as a Git outage does: the transaction is rolled back and the request stays sync_failed.
-        cap, restore_facts, usage, beyond, hold = ctx.pipeline.restore_facts(row.cluster_id, row.env, row.namespace, now_files,
-                                                                             prev, session=s)
+        try:
+            cap, restore_facts, usage, beyond, hold = ctx.pipeline.restore_facts(row.cluster_id, row.env, row.namespace,
+                                                                                 now_files, prev, session=s)
+        except Problem as exc:
+            if row.action == "delete" and exc.code == "validation-failed":
+                # The folder to restore holds a quantity that cmapi cannot read (refuse_unread_quota). The other action that
+                # a sync_failed delete offers is :retry, which queues the prune again (routers/requests.py): the recorded
+                # error says so first, since the event keeps the start of it.
+                raise Problem.unprocessable(exc.code, "Revert refused. :retry resumes the delete. To keep the namespace, "
+                                                      "seek operator review. " + exc.detail) from exc
+            raise
         facts.update(restore_facts, tier=labels.get("cmapi.net/tier"))
         # Whatever the plugin, the grants it gives back are judged as new ones, and the ServiceAccounts' keys it writes as a
         # change of them (restored_access_facts). The revert of a namespace's delete gives back every grant of the folder.

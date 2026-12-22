@@ -25,7 +25,7 @@ from cmapi.core.adoption import (ADOPT_PERMISSION, INSTANCE_LABEL, SYNC_OPTIONS_
                                  snapshot_hash, standing, unmanaged_phrase)
 from cmapi.core.approvals import BEYOND_FACTS, ApprovalLedger, Requirement
 from cmapi.core.capacity_backend import CapacityHold, SimulatedCapacity, capacity_exceeded
-from cmapi.core.capacity_ledger import REQUEST_KEYS, binding_hard, is_scoped, nano_units, quota_facts, totals_of
+from cmapi.core.capacity_ledger import REQUEST_KEYS, binding_hard, is_scoped, nano_units, quota_facts, read_quantity, totals_of
 from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeError, uid_of
 from cmapi.core.config import InstanceConfig, environment_not_served
 from cmapi.core.db.models import ChangeRequestRow
@@ -1288,8 +1288,10 @@ class Pipeline:
         change, from what Git holds now (#710) to what is restored: the capacity check, quotaIncreasePct and tierChange,
         networkExposure, beyondTier, the live usage of a quota that Git holds, and the metadata facts (sensitiveKeyChanged).
         Returns the check, the facts, the usage view, the values beyond the tier (beyond_view) and what the revert holds on
-        the cluster (#62). Raises capacity-exceeded as a plan does. `session`: the caller's transaction, which the check reads
-        the cluster's holds in (#696)."""
+        the cluster (#62). Raises capacity-exceeded as a plan does, and validation-failed for a restored quota that holds a
+        quantity cmapi cannot read (refuse_unread_quota). `session`: the caller's transaction, which the check reads the
+        cluster's holds in (#696)."""
+        refuse_unread_quota(restored, ns)
         (old_rq, old_lrs), (new_rq, new_lrs) = ((own_quota(objects_of(f, "ResourceQuota"), ns),
                                                  [d for d in objects_of(f, "LimitRange") if own_limit_range(d, ns)])
                                                 for f in (current, restored))
@@ -1470,6 +1472,27 @@ def several_quotas(ns: str, quotas: list[dict[str, Any]], *, kept: bool) -> Prob
                             f"The folder of {ns} holds {len(names)} ResourceQuotas, {', '.join(names)}: {what} must name the "
                             "object it changes, and a request cannot name one. Change only labels, annotations or the expiry, or "
                             "leave one ResourceQuota in the folder in Git, then send the request again", resourceQuotas=names)
+
+
+def refuse_unread_quota(restored: Mapping[str, str | None], ns: str) -> None:
+    """Rejects an unread spec.hard value before a restore is sized: one that is not a Kubernetes quantity, or is above
+    2^63-1 (read_quantity). Checks the namespace's own quota and every quota labelled cmapi.net/managed=true, which are the
+    ones that restore_facts reads, and every key. Raises 422 validation-failed with the resource key and the quota's name.
+
+    A revert reads the saved plan's prev folder on every attempt (jobs/open_pr.py, open_revert). Editing Git does not change
+    that saved folder. :retry resumes the original request, including pruning for a delete."""
+    quotas = objects_of(restored, "ResourceQuota")
+    own = own_quota(quotas, ns)
+    for quota in quotas:
+        if quota is not own and quota_facts(quota) is None:
+            continue                                    # another's quota: restore_facts reads nothing of it
+        name = (quota.get("metadata") or {}).get("name")
+        for key, value in sorted((_hard(quota) or {}).items()):
+            if read_quantity(value) is None:
+                raise Problem.unprocessable(
+                    "validation-failed",
+                    f"{key} of ResourceQuota {name} is {value[:40]!r}, a quantity that cmapi cannot read (not a Kubernetes "
+                    "quantity, or above 2^63-1): the folder that holds it is not restored")
 
 
 def not_adoptable(ns: str, where: Standing) -> Problem:

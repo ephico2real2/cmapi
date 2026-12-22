@@ -981,7 +981,8 @@ export interface paths {
          * @description docs/03: "Verdicts with evidence, the latest recommendation, the top workloads; ?live=true re-reads the namespace from
          *     Thanos". Each verdict carries the numbers and the threshold that produced it. The recommendation is the open one, else
          *     the newest of any state. The workloads holding the most slack, and five of docs/03's verdicts, are not measured by this
-         *     build: `notMeasured` names them.
+         *     build: `notMeasured` names them. A resource whose quota cmapi cannot read is `insufficient-data`, its reason names the
+         *     quantity, and the namespace gets no new recommendation.
          *
          *     **Shadow period.** For analysis.yaml `shadowDays` (30) after a cluster's first sweep, its verdicts and recommendations
          *     reach platform leads only (`reports:read` in its environment): anyone else gets `state: shadow` with `shadowUntil`, no
@@ -1743,7 +1744,8 @@ export interface paths {
          *     in 5-minute steps, the live pods' requests and limits, and the quota from the API's watch. Read from the cluster's Thanos
          *     Querier at one instant, partial_response=false and deduplication on, with a 10-second timeout, and cached 10 minutes
          *     (docs/02). Missing is never zero: `state` is `insufficient-data` with no usage source or under 80% of the window's steps,
-         *     and `unavailable` when Thanos did not answer; the usage figures are then null.
+         *     and `unavailable` when Thanos did not answer; the usage figures are then null. A quota that cmapi cannot read is named in
+         *     `problems`, and the usage figures stand.
          *
          *     Needs capacity:read in the cluster's environment; another cluster answers 404 `cluster-not-found`, and a namespace that
          *     the cluster's watch does not hold as managed 404 `object-not-found`.
@@ -2372,8 +2374,9 @@ export interface paths {
          * Get the quota efficiency of each namespace
          * @description docs/17's quota efficiency, namespace by namespace, from each cluster's latest daily usage sweep (#310): the 14-day usage
          *     peak of CPU and of memory divided by the quota's hard value, and the higher of the two. A namespace with no quota or no
-         *     usage figure is listed with a null efficiency, never 0. The median is over every measured namespace of the caller's
-         *     environments where it holds `reports:read`, as the KPI is.
+         *     usage figure is listed with a null efficiency, never 0. So is one whose CPU or memory quota cmapi cannot read, even when
+         *     the other resource has a ratio: the unread one may be the higher. The median is over every measured namespace of the
+         *     caller's environments where it holds `reports:read`, as the KPI is.
          *
          *     **Requires** `reports:read`.
          */
@@ -8027,7 +8030,7 @@ export interface components {
             day: string;
             /**
              * Efficiency
-             * @description The higher of the CPU and memory ratios: how much of its quota the namespace uses at its peak. Null when neither is measured
+             * @description The higher of the CPU and memory ratios: how much of its quota the namespace uses at its peak. Null when neither is measured, or when the sweep could not read the CPU or memory quota. The unread resource may have the higher ratio.
              * @example 0.31
              */
             efficiency: number | null;
@@ -8246,6 +8249,17 @@ export interface components {
              * @example payments-dev
              */
             namespace: string;
+            /**
+             * Problems
+             * @description The quantities of the namespace's quota that cmapi cannot read, each `quantity-unreadable`. `quota` and `quotaUsed` of that resource are then null, which is not the same as no quota; `state` and the usage figures stand. Present only when there is one (#1189)
+             * @example [
+             *       {
+             *         "code": "quantity-unreadable",
+             *         "detail": "cmapi cannot read the quantity of requests.cpu in ResourceQuota payments-dev-quota."
+             *       }
+             *     ]
+             */
+            problems?: components["schemas"]["QuotaRowProblem"][];
             /**
              * Reason
              * @description Why the state is not ok, in a sentence
@@ -10308,7 +10322,7 @@ export interface components {
             median: number | null;
             /**
              * Notmeasured
-             * @description Namespaces of the sweeps with no efficiency: no quota, or no usage figure
+             * @description Namespaces of the sweeps with no efficiency: no quota, no usage figure, or a CPU or memory quota that cmapi cannot read
              * @example 3
              */
             notMeasured: number;
@@ -10584,7 +10598,7 @@ export interface components {
         QuotaRowProblem: {
             /**
              * Code
-             * @description `quantity-unreadable`: cmapi cannot read a quantity of requests.cpu, requests.memory, pods, cpu or memory of the ResourceQuota that `detail` names, or its used over hard is out of range, so `used` leaves that key out. When cmapi reads no hard value of CPU or memory of an unscoped quota, `detail` names the resources that capacity counts at the namespace's live requests (`status.used`), and those it cannot count yet. `tier-unknown`, `tier-not-offered` or `environment-not-served`: the catalog cannot resolve the namespace's live tier label in this cluster's environment. A change of the namespace checks the tier that Git holds
+             * @description `quantity-unreadable`: cmapi cannot read a quantity of requests.cpu, requests.memory, pods, cpu or memory of the ResourceQuota that `detail` names: it does not parse, or is above 2^63-1. `used` leaves that key out. When cmapi reads no hard value of CPU or memory of an unscoped quota, `detail` names the resources that capacity counts at the namespace's live requests (`status.used`), and those it cannot count yet. `tier-unknown`, `tier-not-offered` or `environment-not-served`: the catalog cannot resolve the namespace's live tier label in this cluster's environment. A change of the namespace checks the tier that Git holds
              * @example tier-unknown
              */
             code: string;
@@ -11277,7 +11291,7 @@ export interface components {
             peak: number | null;
             /**
              * Quota
-             * @description The quota's hard value in the same unit. Null for no quota
+             * @description The quota's hard value in the same unit. Null for no quota, and for one that cmapi cannot read
              * @example 16
              */
             quota: number | null;
@@ -12634,13 +12648,13 @@ export interface components {
             peak: number | null;
             /**
              * Quota
-             * @description The binding hard of the unscoped ResourceQuotas, from the API's watch; null with none
+             * @description The binding hard of the unscoped ResourceQuotas, from the API's watch; null with none, and when cmapi cannot read it: `problems` then names it
              * @example 8000
              */
             quota: number | null;
             /**
              * Quotaused
-             * @description Their `status.used`, from the API's watch
+             * @description Their `status.used`, from the API's watch; null as `quota` is
              * @example 2000
              */
             quotaUsed: number | null;

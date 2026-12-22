@@ -3,7 +3,8 @@
 - F1: the check and placement decide on the ledger snapshot that they sum, so a quota that becomes uncounted after the first
   read stops the answer instead of showing headroom.
 - F2: a list whose admission fails midway leaves the cache and the ledger holding the same quotas, so nothing leaks.
-- F3: live requests above 2**63-1 are not taken as a commitment, and GET /api/v1/capacity answers.
+- F3: live requests above 2**63-1 are not taken as a commitment, and GET /api/v1/capacity answers. Since #1174 that is the
+  limit of every reader (capacity_ledger.LARGEST), not of the live requests alone.
 - F5: the row's warning says only what capacity did: counted at the live requests, or not counted yet; never for a scoped quota.
 - F7: where the two names of a resource report different uses, the larger counts.
 """
@@ -15,7 +16,7 @@ import pytest
 
 from cmapi.core.capacity import CapacitySettings
 from cmapi.core.capacity_backend import read_quotas
-from cmapi.core.capacity_ledger import LARGEST_LIVE, recount
+from cmapi.core.capacity_ledger import LARGEST, recount
 from cmapi.core.clients.kube import WatchCache
 from cmapi.core.db.repo import ReservationRepo
 from cmapi.core.placement import Ask, PlacementSettings, rank
@@ -138,8 +139,8 @@ def test_unsafe_live_value_cannot_take_down_capacity(good, key, used):
 
 
 @pytest.mark.parametrize("used,committed,uncounted", [
-    ({"cpu": str(LARGEST_LIVE)}, LARGEST_LIVE, 0),                       # the largest quantity that Kubernetes documents
-    ({"cpu": str(LARGEST_LIVE + 1)}, 0, 1),                              # one more: not taken, so not counted yet
+    ({"cpu": str(LARGEST)}, LARGEST, 0),                                 # the largest quantity that Kubernetes documents
+    ({"cpu": str(LARGEST + 1)}, 0, 1),                                   # one more: not taken, so not counted yet
     ({"cpu": "1e400", "requests.cpu": "3"}, 3, 0),                       # the other name is readable, and counts
     ({"cpu": "1e999999"}, 0, 1),                                         # past the ledger's nano-units (#1171)
 ])
@@ -150,11 +151,12 @@ def test_live_requests_count_up_to_the_largest_kubernetes_quantity(used, committ
     assert t == recount([q])
 
 
-def test_a_readable_hard_keeps_a_use_above_the_largest_quantity_as_main_did():
-    """The bound is for the new fallback only: a quota that cmapi reads is counted as before (its range is #1174)."""
+def test_a_readable_hard_beside_a_use_above_the_largest_quantity_is_committed_and_its_use_is_not_known():
+    """#1174 decided the range that this review left to it: the limit is every reader's, so such a use is one that cmapi
+    cannot read. The hard value is committed as before; the use was summed as 1e30 cores, and is now not known."""
     q = quota("a", {"cpu": "4"}, used={"cpu": "1e30"})
     t = ledger_of(q).totals()
-    assert (t.committed["cpu"], t.quota_used("cpu"), t.uncounted) == (4, Decimal("1e30"), 0)
+    assert (t.committed["cpu"], t.quota_used("cpu"), t.uncounted) == (4, None, 0)
 
 
 # F5

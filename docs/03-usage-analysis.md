@@ -70,6 +70,7 @@ OpenShift ClusterResourceQuotas are read too and reported at team level. Quota h
 - One evaluation instant per sweep, so all of a cluster's measures describe the same window.
 - Missing is not zero. Queries use partial\_response=false with deduplication on. A failed or warned query gives that cluster's namespaces insufficient-data for the day, never a zero.
 - Coverage: a namespace needs at least 80% of the window's steps, or it gets insufficient-data.
+- A quota that cmapi cannot read is not "no quota" (#1189). If one hard or used quantity of requests.cpu in the namespace's unscoped quotas does not parse, or is above 2⁶³−1, the largest quantity that cmapi reads (#1174), CPU gets insufficient-data and the reason names the quantity and the quota that holds it, also while the usage data is missing. Memory is judged as always, and the other way round. The namespace gets no recommendation, also when only its pods value cannot be read. GET .../usage keeps its state and its measured figures, gives null for that resource's quota, and names the quantity in `problems`.
 - Known limit: rate over 5 minutes under-counts pods that live less than about 5 minutes, such as short Jobs. Their namespaces are flagged short-lived-workloads, so a low reading is not trusted blindly.
 - Window statistics are taken directly on Thanos's 5-minute samples: p95, peak and mean. Memory sizing uses peak and CPU sizing uses p95, because memory cannot be squeezed while CPU can be throttled.
 

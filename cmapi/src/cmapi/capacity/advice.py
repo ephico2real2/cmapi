@@ -19,16 +19,19 @@ A failed sweep changes nothing: its namespaces are insufficient-data for the day
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any, Iterable, Mapping
 from uuid import UUID
 
+import yaml
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from cmapi.capacity.recommend import (EXPIRES_AFTER_DAYS, QUIET_DAYS, QUOTA_KEYS, RESOURCES, TIER_TOLERANCE, Proposal,
                                       Skipped, propose, same_proposal)
-from cmapi.capacity.sweep import ClusterSweep, quota_now
+from cmapi.capacity.sweep import ClusterSweep
 from cmapi.capacity.verdicts import AnalysisSettings
+from cmapi.core.capacity_ledger import read_quantity
 from cmapi.core.db.models import OPEN_STATES, ChangeRequestRow, RecommendationRow
 from cmapi.core.registry import ClusterState
 from cmapi.core.render.manifests import objects_of
@@ -39,9 +42,16 @@ OPT_IN_VALUE = "auto"
 RETENTION_DAYS = 395                        # kept 13 months, as the verdicts
 
 
+def _comparable(value: Any) -> Decimal | str:
+    """A quantity as a number, so 8 and 8000m are the same. One that cmapi cannot read stays text, the same only as itself:
+    any other text counts as a change, so the quiet period stands when cmapi cannot tell (#1189)."""
+    parsed = read_quantity(value)
+    return str(value) if parsed is None else parsed
+
+
 def _quota_hard(files: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
-    """Each ResourceQuota of a folder's files with its hard values as numbers, so 8 and 8000m are the same quota."""
-    return {q["metadata"]["name"]: {k: qty(str(v)) for k, v in ((q.get("spec") or {}).get("hard") or {}).items()}
+    """Each ResourceQuota of a folder's files with its hard values to compare."""
+    return {q["metadata"]["name"]: {k: _comparable(v) for k, v in ((q.get("spec") or {}).get("hard") or {}).items()}
             for q in objects_of(files or {}, "ResourceQuota")}
 
 
@@ -49,24 +59,16 @@ def quota_changed(plan: Mapping[str, Any], action: str) -> bool:
     """Whether a merged request changed the namespace's quota: a create sets its first one; any other request did when the
     ResourceQuotas it wrote are not the ones Git held before it (the plan's `files` and `prev`). The plan's facts cannot
     say it: quotaIncreasePct is one number, the largest change of any key (core/tiers.py, QuotaChange.facts), which is 0
-    for a decrease that leaves one key as it was."""
+    for a decrease that leaves one key as it was. A stored file that the YAML reader refuses today (it was stored before the
+    reader refused such a value, #1048) cannot be compared, so it counts as a change: the quiet period stands, as for a
+    quantity that cmapi cannot read."""
     if action in ("create", "adopt"):
         return True
     plan = plan or {}
-    return _quota_hard(plan.get("files")) != _quota_hard(plan.get("prev"))
-
-
-def _pods_hard(cache: Any) -> dict[str, str]:
-    """Each namespace's smallest unscoped `pods` hard, as Kubernetes quantity text, which a recommendation keeps as it is."""
-    out: dict[str, str] = {}
-    for q in cache.all("ResourceQuota"):
-        spec = q.get("spec") or {}
-        if spec.get("scopes") or spec.get("scopeSelector") or "pods" not in (spec.get("hard") or {}):
-            continue
-        ns, value = q["metadata"]["namespace"], str(spec["hard"]["pods"])
-        if ns not in out or qty(value) < qty(out[ns]):
-            out[ns] = value
-    return out
+    try:
+        return _quota_hard(plan.get("files")) != _quota_hard(plan.get("prev"))
+    except yaml.YAMLError:
+        return True
 
 
 def _opted_in(cache: Any) -> set[str]:
@@ -166,12 +168,12 @@ def recommend_cluster(session: Session, sweep: ClusterSweep, st: ClusterState, a
     held = repo.open_requests(sweep.cluster_id)
     dismissed = repo.dismissed_in_force(sweep.cluster_id, day)
     changed = repo.recently_changed(sweep.cluster_id, now - timedelta(days=QUIET_DAYS))
-    pods, opted = _pods_hard(cache), _opted_in(cache)
+    opted = _opted_in(cache)
     minimum, step = _custom_bounds(tiers, env)
     for ns, verdicts in sorted(sweep.verdicts.items()):
         if ns in held:
             continue                                # the open request decides first; its namespace's advice waits
-        requests, quotas = sweep.inputs.get(ns) or quota_now(cache).get(ns, ({}, {}))
+        quota = sweep.inputs[ns]
         usage = sweep.usage.get(ns)
         if usage is None:
             continue
@@ -181,13 +183,17 @@ def recommend_cluster(session: Session, sweep: ClusterSweep, st: ClusterState, a
             name = tiers.match(e, hard, TIER_TOLERANCE)
             return (name, tiers.quota_for(e, name)) if name is not None else None
 
-        p = propose(env, sizing, verdicts, usage, requests, quotas, pods.get(ns), snap=snap,
-                    quota_changed_recently=ns in changed, minimum=minimum, step=step)
+        p: Proposal | Skipped
+        if quota.unread:                            # pods too: a recommendation keeps the namespace's pods value (#1189)
+            p = Skipped(" ".join(quota.unread.values()))
+        else:
+            p = propose(env, sizing, verdicts, usage, quota.requests, quota.quotas, quota.pods, snap=snap,
+                        quota_changed_recently=ns in changed, minimum=minimum, step=step)
         if isinstance(p, Proposal) and p.proposed["tier"] is None:
             # A custom quota that the catalog would refuse (no pods value to keep, or past the custom maximum) could never
             # be applied, so it is not recommended. The pods value is the namespace's own, approved before.
             try:
-                tiers.quota_for(env, "custom", p.proposed["quota"], approved={"pods": pods[ns]} if ns in pods else None)
+                tiers.quota_for(env, "custom", p.proposed["quota"], approved={"pods": quota.pods} if quota.pods else None)
             except TierError as exc:
                 p = Skipped(f"the catalog refuses the custom quota: {exc}")
         old = opened.get(ns)
