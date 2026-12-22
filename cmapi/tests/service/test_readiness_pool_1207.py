@@ -67,3 +67,46 @@ def test_ping_gives_up_within_probe_timeout_when_server_never_answers():
         assert done.wait(PROBE["timeoutSeconds"]), f"no answer within {PROBE['timeoutSeconds']} s"
         assert answer == ["OperationalError"]
         database.dispose()
+
+
+def test_healthz_degrades_when_only_the_request_pool_times_out(world, monkeypatch):
+    from sqlalchemy.exc import TimeoutError
+
+    api, ctx, *_ = world
+
+    def exhausted():
+        raise TimeoutError("request pool exhausted")
+
+    monkeypatch.setattr(ctx.db.engine, "connect", exhausted)
+    assert api.get("/readyz").status_code == 200
+    response = api.get("/healthz")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "degraded"
+    assert body["database"] == "TimeoutError"
+    assert body["oldestDueJobSeconds"] is None
+
+
+def test_readyz_times_out_when_schema_read_stalls(world, monkeypatch):
+    api, ctx, *_ = world
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def stalled_schema():
+        entered.set()
+        try:
+            release.wait(10)
+            return db.REQUIRED_REVISION
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(ctx.db, "schema_version", stalled_schema)
+    with ThreadPoolExecutor(1) as client:
+        pending = client.submit(api.get, PROBE["httpGet"]["path"])
+        try:
+            assert entered.wait(2)
+            response = pending.result(timeout=PROBE["timeoutSeconds"])
+            assert response.status_code == 503
+            assert response.json() == {"status": "degraded", "database": "TimeoutError", "schema": "unavailable"}
+        finally:
+            release.set()
+            assert finished.wait(5)

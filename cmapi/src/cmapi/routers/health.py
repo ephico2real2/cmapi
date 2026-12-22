@@ -5,6 +5,7 @@ import asyncio
 import os
 
 from fastapi import APIRouter, Depends, Request, Response
+from sqlalchemy.exc import SQLAlchemyError
 
 from cmapi import __version__
 from cmapi.core.context import AppContext
@@ -18,6 +19,9 @@ from pydantic import Field
 # its route objects (FastAPI 0.137.0), and main.py's _serve_head_with_get adds HEAD to the app's own routes only (#654).
 router = APIRouter(tags=["health"])
 version_router = DocumentedRouter("core", prefix="/api/v1", **CORE)
+
+# Under the readiness probe's timeoutSeconds of 3 (#1207): past it, /readyz answers 503 itself, so the kubelet gets an answer.
+READY_DEADLINE_SECONDS = 2.5
 
 
 class Version(Api):
@@ -38,7 +42,12 @@ async def readyz(request: Request, response: Response) -> dict:
     being down does not make the API unready. During a rolling upgrade an older pod stays ready on a newer schema."""
     # A sync route or Depends(ctx) would queue behind API requests in AnyIO's worker pool.
     # Use asyncio's executor for the blocking database checks (#1207).
-    db, schema = await asyncio.to_thread(_database_status, ctx(request))
+    # The deadline ends the wait, not the thread: a stalled database call keeps running until the driver returns.
+    try:
+        async with asyncio.timeout(READY_DEADLINE_SECONDS):
+            db, schema = await asyncio.to_thread(_database_status, ctx(request))
+    except TimeoutError:
+        db, schema = "TimeoutError", "unavailable"
     ready = db == "ok" and schema == "ok"
     if not ready:
         response.status_code = 503
@@ -63,8 +72,12 @@ def _health(c: AppContext) -> dict:
     db = c.db.ping()
     due = None
     if db == "ok":
-        with c.db.session() as s:
-            due = JobRepo(s).oldest_due_seconds()
+        # The ping uses the probes' pool and this read the API's (#1207): a busy pool is degraded, not a 500.
+        try:
+            with c.db.session() as s:
+                due = JobRepo(s).oldest_due_seconds()
+        except SQLAlchemyError as exc:
+            db = type(exc).__name__
     return {"status": "ok" if db == "ok" else "degraded", "instance": c.cfg.name, "version": __version__, "issuer": c.issuer,
             "audience": c.audience, "database": db, "git": c.git.repository, "clusters": c.registry.status_map(),
             "oldestDueJobSeconds": due}

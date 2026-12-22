@@ -18,20 +18,42 @@ come from the code and from what the kind runs measured.
 | An advisory lock | `pg_advisory_lock(727364)` serialises migrators; `lock_timeout` 30 s (`CMAPI_MIGRATE_LOCK_TIMEOUT`) bounds each DDL wait | `core/db/migrations/env.py` |
 | Time to come up | the migrate initContainer waits up to 540 s (`CMAPI_MIGRATE_WAIT_SECONDS`) for a server that is not listening | `core/db/migrate.py` |
 
+Readiness waits up to 1 second for a probe connection. Probe connections
+use a 2-second connect_timeout even when the URI specifies a different
+value. Other URI parameters remain in effect. Ordinary application
+connections use the URI's connect_timeout.
+
+The readiness handler allows 2.5 seconds for the database checks and
+returns HTTP 503 when that deadline expires. A blocking database call
+can continue in its thread after the response. The probe pool limits
+simultaneous checked-out connections to two.
+
+`/healthz` pings through the probe pool and reads the oldest due job through
+the ordinary pool. If either database operation fails, it returns HTTP 200
+with `status` set to `degraded` and `oldestDueJobSeconds` set to null.
+The kubelet uses `/livez` for liveness and `/readyz` for readiness.
+
 ## 2. On the server
 
 As a superuser, once:
 
 ```sql
-CREATE ROLE cmapi LOGIN PASSWORD '<generated, never on a command line>' CONNECTION LIMIT 45;
+CREATE ROLE cmapi LOGIN PASSWORD '<generated, never on a command line>' CONNECTION LIMIT 49;
 CREATE DATABASE cmapi OWNER cmapi ENCODING 'UTF8';
 REVOKE ALL ON DATABASE cmapi FROM PUBLIC;
 ```
 
-`CONNECTION LIMIT 45` fits one api and one worker through a rolling update, when the old and the new pod of each hold a
-pool at once (4 × 10), plus two migrators and a margin; raise it with the replica count (20 per replica, 10 for the
-pod and 10 for its surge). The role owns the database, so the migrations need no further grant: Alembic creates the
-`alembic_version` table and every cmapi table under that ownership. Do not grant `SUPERUSER` or `CREATEDB`.
+`CONNECTION LIMIT 49` budgets one api and one worker through a rolling update.
+Two api pods can use 24 connections and two worker pods can use 20.
+That leaves five connections for migration, maintenance and other sessions.
+
+Budget 12 connections per api pod and 10 per worker pod, including surge pods.
+Allow additional room for terminating pods that still hold connections.
+Check the server's available connection slots as well as the role's limit.
+
+The role owns the database, so the migrations need no further grant. Alembic creates
+the `alembic_version` table and every cmapi table under that ownership.
+Do not grant `SUPERUSER` or `CREATEDB`.
 
 Require TLS from that role in `pg_hba.conf` (`hostssl cmapi cmapi <cluster cidr> scram-sha-256`), and make sure the
 server certificate's name is the one the pods will connect to (`verify-full` checks it).

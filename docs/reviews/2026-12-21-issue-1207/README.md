@@ -55,10 +55,11 @@ case (`test_pool_starvation_695.py`). Two tests on PostgreSQL 16 showed the rema
   `connect_timeout` is not set (`psycopg/conninfo.py`, `_DEFAULT_CONNECT_TIMEOUT = 130`).
 
 `ping` and `schema_version` now use a pool of their own: 1 connection and 1 overflow, a 1 s pool wait and a 2 s
-`connect_timeout`, psycopg's minimum. A busy API no longer makes the pod unready, and a database that does not answer
-fails the probe within 3 s. At most two probe threads can hang on a connection; the next probe waits 1 s and answers 503
-`TimeoutError`, so probes do not pile up threads in asyncio's default executor. An api pod holds up to 2 more
-connections; docs/12, the CNPG `cluster.yaml` and the Helm values say so.
+`connect_timeout`, psycopg's minimum. A busy API no longer makes the pod unready, and a server that never answers the
+connection fails the probe within 3 s. At most two probe connections are checked out at once; while both are held, the
+next probe waits 1 s for one and answers 503 `TimeoutError`. An api pod holds up to 2 more connections; docs/12, the CNPG
+`cluster.yaml` and the Helm values say so. Reviewer 2 found that these settings do not bound a connection that is
+established and then stalls; see below.
 
 Sources read 2026-12-21:
 
@@ -74,3 +75,38 @@ Sources read 2026-12-21:
 * [Python, concurrent.futures](https://docs.python.org/3/library/concurrent.futures.html): the default `max_workers` is
   `min(32, os.cpu_count() + 4)` (3.8 to 3.12; the image runs 3.12). `asyncio.to_thread` calls
   `loop.run_in_executor(None, ...)` (CPython `asyncio/threads.py`), the loop's default executor of that size.
+
+## Reviewer 2 (Codex gpt-6.3-astra) on `ddb3b5df`, and the coordinator's rulings
+
+The report is in `workbench/cmapi/notes-1207/codex-review-r2.md`. Reviewer 1 applied each accepted fix with its test.
+
+1. **Medium, accepted. The role's limit in docs/12 was too low.** `CONNECTION LIMIT 45` (4 × 10) no longer covered a
+   rolling update of one api pod (12 connections) and one worker pod (10). docs/12 now says 49: 2 × 12 + 2 × 10 = 44, and
+   5 to spare. The arithmetic was checked against `make_engine` and `Database.__init__`. Only the API calls `ping` and
+   `schema_version` (`routers/health.py`), and no manifest or chart sets `CMAPI_DATABASE_POOL_SIZE`.
+   `test_plain_manifests.py::test_existing_postgres_role_limit_covers_rollout_and_margin` failed on 45. The CI check
+   `deploy/tests/doc12-test.py` now uses the same arithmetic and fails on the old guide.
+2. **High, accepted; this PR caused it. `/healthz` could answer 500.** The ping went through the probe pool, but the
+   oldest-due-job read still used the API's pool. With that pool exhausted, the read's `TimeoutError` became a 500. Before
+   `ddb3b5df` the ping had failed first, so the answer was 200 `degraded`. `_health` now catches `SQLAlchemyError` and
+   answers 200 `degraded` with `oldestDueJobSeconds` null.
+   `test_readiness_pool_1207.py::test_healthz_degrades_when_only_the_request_pool_times_out` failed on `ddb3b5df` (500).
+3. **Medium, accepted. A stalled connection was not bounded.** `pool_timeout` bounds the wait for a pooled connection,
+   and `connect_timeout` bounds connecting. Neither bounds the pre-ping or a query on a connection that is already
+   established. `/readyz` now waits at most 2.5 s (`asyncio.timeout`) and then answers 503 `TimeoutError`. The deadline
+   ends the wait, not the thread: a stalled database call keeps running in its thread until the driver returns, and the
+   probe pool still caps checked-out probe connections at two. A `connect_timeout` in the URI is overridden for the
+   probe pool only: SQLAlchemy 2.1.8 merges `connect_args` over the URI's arguments (`engine/create.py:619`, read
+   locally), and psycopg's keyword arguments "override the ones specified in `conninfo`"
+   ([psycopg, Connection.connect](https://www.psycopg.org/psycopg3/docs/api/connections.html#psycopg.Connection.connect)).
+   docs/12 says so. `test_readiness_pool_1207.py::test_readyz_times_out_when_schema_read_stalls` failed on `ddb3b5df`
+   (no answer in 3 s).
+4. **Low, split.** In this PR:
+   - The session fixture `database` in `conftest.py` now disposes both engines. A one-off listener on `engine_disposed`
+     recorded nothing before the change and both engines after it. It is not committed, because no test inside a
+     session can see the session's teardown.
+   - The #654 regression in `test_framework_upgrade_651.py` now checks the probe engine too. It passes on `ddb3b5df` and
+     fails when `AppContext.shutdown` disposes the API's engine alone (mutation run).
+
+   The rest goes to a `sev:low` Backlog issue: the gauge test's monkeypatched `ctx.db`, the double `dispose` calls, and
+   `db.engine.dispose()` to `db.dispose()`.
