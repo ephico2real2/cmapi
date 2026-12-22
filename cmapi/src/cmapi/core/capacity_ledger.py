@@ -160,10 +160,20 @@ def quota_facts(obj: Mapping[str, Any]) -> QuotaFacts | None:
     meta = obj.get("metadata") or {}
     if (meta.get("labels") or {}).get(MANAGED) != "true":
         return None
-    spec = obj.get("spec") or {}
-    hard = (spec.get("hard") or {}) if isinstance(spec, Mapping) else None
+    namespace = str(meta.get("namespace") or "")
+    # A spec or spec.hard that is not a mapping is unknown, as an unread quantity is: the quota may still bind live, so the
+    # cluster's commitment is not known until it can be read (#1211). A null is a field left out.
+    spec = obj.get("spec")
+    if spec is None:
+        spec = {}
+    if not isinstance(spec, Mapping):
+        return QuotaFacts(namespace, False, 0.0, ("spec",), (None, None), waiting=RESOURCES)
+    hard = spec.get("hard")
+    if hard is None:
+        hard = {}
     if not isinstance(hard, Mapping):
-        return None                  # a spec.hard that is not a mapping bounds nothing: Kubernetes refuses such a quota
+        scoped = is_scoped(spec)
+        return QuotaFacts(namespace, scoped, 0.0, ("spec.hard",), (None, None), waiting=() if scoped else RESOURCES)
     used = (obj.get("status") or {}).get("used") or {}
     keys = ("requests.cpu", "cpu", "requests.memory", "memory", "pods")
     parsed_hard = {k: read_quantity(hard[k]) for k in keys if k in hard}
@@ -181,7 +191,7 @@ def quota_facts(obj: Mapping[str, Any]) -> QuotaFacts | None:
             waiting.append(resource)
         else:
             at_requests.append(resource)
-    return QuotaFacts(str(meta.get("namespace") or ""), scoped, *_list_usage(parsed_hard, parsed_used, scoped=scoped),
+    return QuotaFacts(namespace, scoped, *_list_usage(parsed_hard, parsed_used, scoped=scoped),
                       (bounds[0], bounds[1]), tuple(at_requests), tuple(waiting))
 
 

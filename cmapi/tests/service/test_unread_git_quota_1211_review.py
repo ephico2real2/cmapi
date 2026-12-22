@@ -154,25 +154,86 @@ def test_label_change_skips_overrides_of_a_kept_custom_quota(world, spec):
     assert QUOTA_FILE not in response.json()["changes"]
 
 
-@pytest.mark.parametrize("hard", [["pods"], {"requests.cpu": "1e400"}])
-def test_restore_without_a_ledger_reads_another_managed_quota_as_it_can(world, monkeypatch, hard):
-    """Codex's finding 3: with no ledger, restore_facts estimates the namespace's commitment from every managed quota in
-    Git's current folder (_live_committed). quota_facts indexed a list `hard` (TypeError). It now reads a spec.hard that
-    is not a mapping as no quota, as it reads an unread quantity as unknown, and the estimate goes on: submit checks the
-    capacity again, and with a ledger nothing reads this quota at all, so a revert is not refused for it."""
-    from cmapi.core.capacity_ledger import quota_facts
+@pytest.mark.parametrize("hard", [
+    ["requests.cpu"],
+    [],
+    {"requests.cpu": "1e400"},
+])
+def test_restore_refuses_an_unread_managed_quota_without_a_ledger(world, monkeypatch, hard):
+    """Codex's finding 3 (codex-review-3.md, 1): with no ledger, a revert estimates the namespace's commitment from every
+    managed quota in Git now (_live_committed). One that cmapi cannot read, which may still bind live, would leave its bound
+    out of the estimate that submit keeps: the revert is refused instead, naming the file."""
+    from cmapi.core.errors import Problem
     from test_catalog_drift_710 import BASE, NAME
     from test_one_limit_1174 import restored_with, second_quota
 
     ctx = world[1]
-    current, restored = restored_with(world, {"requests.memory": "32Gi"})
+    current, restored = restored_with(world, {"requests.cpu": "32"})
+    path = BASE + "resourcequota-second.yaml"
     other = yaml.safe_load(second_quota({}, managed=True))
     other["spec"]["hard"] = hard
-    current[BASE + "resourcequota-second.yaml"] = yaml.safe_dump(other, sort_keys=False)
+    current[path] = yaml.safe_dump(other, sort_keys=False)
 
     cache = ctx.registry.cache("CRC")
     monkeypatch.setattr(ctx.registry, "quota_watch", lambda cluster_id: (cache, None))
 
-    cap, facts, *_ = ctx.pipeline.restore_facts("CRC", "dev", NAME, current, restored)
-    assert facts["capacity"] == cap.status
-    assert (quota_facts(other) is None) == isinstance(hard, list)
+    with pytest.raises(Problem) as refused:
+        ctx.pipeline.restore_facts("CRC", "dev", NAME, current, restored)
+
+    assert (refused.value.status, refused.value.code) == (409, "folder-quota-unreadable")
+    assert refused.value.extra["paths"] == [path]
+    assert "second" in refused.value.detail
+
+
+@pytest.mark.parametrize("spec", [
+    ["invalid"],
+    {"hard": ["requests.cpu"]},
+    {"hard": []},
+    {"hard": False},
+    {"hard": 0},
+])
+def test_malformed_managed_quota_keeps_capacity_unknown(world, spec):
+    """Codex's codex-review-3.md, 2: a managed quota whose spec or spec.hard is not a mapping is unknown, as an unread
+    quantity is, never absent: the capacity check answers unknown until it is readable again."""
+    from cmapi.core.capacity_ledger import recount
+    from test_quota_list_bad_row_1159_1167 import load, seed
+
+    _, ctx, _, kube, _, _ = world
+    seed(kube, "orders", {"requests.cpu": "100"}, {})
+    load(ctx)
+    cache, ledger = ctx.registry.quota_watch("CRC")
+    assert ledger.namespace_committed("orders")["cpu"] == 100
+
+    key = ("ResourceQuota", "orders", "q")
+    bad = {**kube.objects[key], "spec": spec}
+    cache._event("ResourceQuota", {"type": "MODIFIED", "object": bad})
+
+    cap = ctx.pipeline.capacity.check("CRC", "dev", 1, 0)
+    assert (cap.status, cap.fresh) == ("unknown", False)
+    assert ledger.totals().uncounted == 1
+    assert ledger.totals() == recount(cache.all("ResourceQuota"))
+
+    cache._event("ResourceQuota", {"type": "MODIFIED", "object": kube.objects[key]})
+    assert ledger.totals().uncounted == 0
+    assert ledger.namespace_committed("orders")["cpu"] == 100
+
+
+@pytest.mark.parametrize("spec,field", [
+    (["invalid"], "spec"),
+    ({"hard": ["requests.cpu"]}, "spec.hard"),
+    ({"hard": []}, "spec.hard"),
+])
+def test_malformed_managed_quota_marks_its_list_row(world, spec, field):
+    """Codex's codex-review-3.md, 2: the quota list names the field that is not a mapping, and the page does not fail."""
+    from test_quota_list_bad_row_1159_1167 import load, rows_of, seed
+
+    client, ctx, _, kube, _, keys = world
+    seed(kube, "orders", {}, {})
+    kube.objects["ResourceQuota", "orders", "q"]["spec"] = spec
+    load(ctx)
+
+    response = rows_of(client, auth(keys, "ola", **OLA))
+    row = next(r for r in response.json()["items"] if r["name"] == "orders")
+    assert row["used"] == 0.0
+    assert row["problems"][0]["code"] == "quantity-unreadable"
+    assert field in row["problems"][0]["detail"]

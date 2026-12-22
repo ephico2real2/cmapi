@@ -1426,6 +1426,8 @@ class Pipeline:
             ledger = None
         if ledger is not None:
             return ledger.namespace_committed(ns)
+        # Summed from every managed quota in Git now: one that cmapi cannot read would leave its live bound out (#1211).
+        refuse_unread_quota(current, ns, current=True, include_managed=True)
         return totals_of(f for q in objects_of(current, "ResourceQuota") if (f := quota_facts(q)) is not None).committed
 
     def beyond_view(self, facts: Mapping[str, Any], beyond: Mapping[str, Mapping[str, str | None]]) -> dict[str, Any] | None:
@@ -1511,13 +1513,15 @@ def quota_hard_and_unread(quota: Mapping[str, Any]) -> tuple[Mapping[str, Any] |
     return hard, sorted((k for k, v in hard.items() if read_quantity(v) is None), key=str)
 
 
-def refuse_unread_quota(files: Mapping[str, str | None], ns: str, *, current: bool = False) -> None:
+def refuse_unread_quota(files: Mapping[str, str | None], ns: str, *, current: bool = False,
+                        include_managed: bool = False) -> None:
     """Refuse a quota that a change is sized from and whose spec.hard is not a mapping or holds a value that read_quantity
     cannot read, naming the quota and the key.
 
     `current`: Git's folder now, which a change is sized from by the namespace's own quota alone (old_hard in
     _plan_namespace and restore_facts). A bad value there is a conflict like folder-not-yaml, 409 folder-quota-unreadable,
-    that an edit of Git resolves (#1211). Otherwise the folder that a revert restores: the own quota and each quota
+    that an edit of Git resolves (#1211). `include_managed`: each managed quota of the current folder too, where a revert
+    with no ledger estimates the namespace's commitment from them (_live_committed). Otherwise the folder that a revert restores: the own quota and each quota
     labelled cmapi.net/managed=true, which restore_facts counts (quota_facts), 422 validation-failed (#1199). A revert
     reads the saved plan's prev folder on every attempt (jobs/open_pr.py, open_revert), and editing Git does not change it."""
     located = quotas_with_paths(files)
@@ -1526,7 +1530,7 @@ def refuse_unread_quota(files: Mapping[str, str | None], ns: str, *, current: bo
     for path, quota in located:
         meta = quota.get("metadata") or {}
         managed = (meta.get("labels") or {}).get(MANAGED) == "true"
-        if quota is not own and (current or not managed):
+        if quota is not own and (not managed or (current and not include_managed)):
             continue
         hard, unread = quota_hard_and_unread(quota)
         if hard is None:
