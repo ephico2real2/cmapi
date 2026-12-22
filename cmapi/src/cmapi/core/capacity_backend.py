@@ -107,8 +107,12 @@ class CapacityHold:
     @staticmethod
     def of(namespace: str, deltas: Mapping[str, Decimal], target: Mapping[str, Decimal | None], *,
            recheck_target: bool = False) -> CapacityHold | None:
-        """Only increases need a reservation. Keep a restore's target until submit even if it already matches the live
-        quota, since a watch event can still lower that quota (#1216)."""
+        """The hold of a plan, or None when it raises neither CPU nor memory: a decrease, a delete or a label change holds
+        nothing. `deltas` are the ones the check was asked about, `target` the binding hard values after the change.
+
+        `recheck_target`: the hold of a restore (a revert, a rebuild), whose increase is over the live quota and not over
+        Git's. Submit sizes it again from `target` under the cluster's lock (reserve_check). So it is kept until then even
+        when the increase is 0: a watch event can still lower the live quota (#1216)."""
         cpu, memory = max(deltas.get("cpu", Decimal(0)), Decimal(0)), max(deltas.get("memory", Decimal(0)), Decimal(0))
         if cpu <= 0 and memory <= 0 and not (recheck_target and any(target.values())):
             return None
