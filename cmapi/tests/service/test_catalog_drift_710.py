@@ -79,16 +79,20 @@ def stored_facts(world, request_id: str) -> dict:
 
 
 def capacity_deltas(world, monkeypatch) -> list[tuple[float, float]]:
-    """The (cpu, memory) deltas that each plan hands the capacity check, in cores and bytes. Submit checks the plan's hold again
+    """The (cpu, memory) deltas the first check counts, in cores and bytes. Submit checks the plan's hold again
     under the cluster's lock (`reserve_check`, #62): that check is not a plan's, so it is not recorded."""
     client, ctx, git, kube, validator, keys = world
     capacity = ctx.pipeline.capacity
     asked, check, recheck, in_submit = [], capacity.check, capacity.reserve_check, []
 
     def recording(cluster_id, environment, cpu_delta, memory_delta, **kw):
+        result = check(cluster_id, environment, cpu_delta, memory_delta, **kw)
         if not in_submit:
+            if result.increase is not None:  # A restore passes its target and the check sizes the increase (#1216).
+                cpu_delta += float(result.increase["cpu"])
+                memory_delta += float(result.increase["memory"])
             asked.append((cpu_delta, memory_delta))
-        return check(cluster_id, environment, cpu_delta, memory_delta, **kw)
+        return result
 
     def rechecking(*args, **kw):
         in_submit.append(True)
