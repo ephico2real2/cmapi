@@ -232,7 +232,11 @@ class CapacityReservationRow(Base):
     """Capacity that one request holds on its cluster until its quota is live (#62, migration 0011; docs/02, Placement,
     "Reservations"). The columns are docs/02's, with three added: the namespace, and the namespace's binding quota after the
     change (`target_cpu`, `target_memory`). The capacity check stops counting a hold once the cluster's quota ledger shows
-    that quota ("observed"), so it is never counted twice. `cpu` and `memory` are the increase the plan was checked for."""
+    that quota ("observed"), so it is never counted twice. `cpu` and `memory` are the increase the plan was checked for.
+
+    `restore` (#1221, migration 0022): the hold of a revert or of a request rebuilt from its branch. Such a request raises the
+    quota to the target from whatever is live, so the check counts `max(target - live, 0)` for it at each read, and `cpu`
+    and `memory` only record the increase that submit checked."""
     __tablename__ = "capacity_reservations"
     __table_args__ = (
         CheckConstraint("cpu >= 0 AND memory >= 0 AND pods >= 0", name="ck_resv_amounts"),
@@ -248,6 +252,7 @@ class CapacityReservationRow(Base):
     pods: Mapped[int] = mapped_column(Integer, nullable=False)
     target_cpu: Mapped[Decimal | None] = mapped_column(Numeric(12, 3))
     target_memory: Mapped[int | None] = mapped_column(BigInteger)
+    restore: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

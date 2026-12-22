@@ -241,6 +241,8 @@ A hold is active while `released_at` is null and `expires_at` is ahead. `expires
 
 Migration 0012 (#21) adds what a placement's hold needs before any request exists: `placement_id` (the id that `POST /api/v1/capacity:place` returns, unique where it is set), and `env` and `team`, which the create must match and which count a team's active placements (at most 3 in an environment, docs/01), and `placed_by`, the caller, whose own placements are counted instead on an instance whose metadata keys have no team label. A placement holds the tier's `requests.cpu`, `requests.memory` and `pods` for 15 minutes (placement.yaml `reservation`) with `request_id` and `namespace` null. The create that sends its `placementId` turns the same row into its own: it takes the request, the namespace, the amounts its plan was checked for, the targets and the request's term (`ReservationRepo.claim`). A placement that no create claims stops counting when it expires, and the next hold on its cluster marks it `expired`.
 
+Migration 0022 (#1221) adds `restore`: true for the hold of a revert or of a request rebuilt from its branch, false for every other. Such a request raises the quota to its target from whatever quota is live, and the live quota can change while it waits. So its row is kept even when the increase at submit is 0, and the capacity check counts `target_cpu` and `target_memory` less the namespace's live quota for it, never below 0, at each read (`held`, `core/capacity_backend.py`). Its `cpu` and `memory` record the increase that submit checked, or the estimate kept while the check answered unknown, and are counted only where no ledger is read: the replay of a past placement (`capacity/backtest.py`). The last `:approve` and a `:retry` size the request's own increase again from the target (`confirm`).
+
 ### `webhook_deliveries`
 
 Migration 0015 (#783). One row is one delivery of the Git host's webhook that passed its signature check, kept by `provider` (`github` or `gitea`, CMAPI_GIT_PROVIDER) and `delivery_id` (X-GitHub-Delivery, which "will be the same as in the original delivery" on a redelivery: docs.github.com, "Best practices for using webhooks", read 2026-12-01). `event` is X-GitHub-Event. `outcome` is `queued` when the delivery moved its request's waiting `pr_checks` or `merge_recheck` job to now, else `ignored`; `request_id` is the request whose open pull request has the delivery's branch, when there is one, and `reason` says what was done, or why nothing was. A refused delivery (403, 400, 422) and a delivery while the receiver is off (404) write no row. The daily job `webhook_prune` deletes the rows older than 7 days (`DELIVERY_RETENTION`, `core/webhooks.py`): GitHub can redeliver "webhook deliveries that occurred in the past 3 days" (docs.github.com, "Redelivering webhooks", read 2026-12-01), and a redelivery past the rows only moves a waiting check once more.
@@ -366,10 +368,10 @@ The figure is `docs/diagrams/data-model/source.html`, drawn to diagram-kit's `/v
 
 ## The tables
 
-Written by `scripts/db-schema-doc.py` from the test database of the service suite (PostgreSQL 16 on `127.0.0.1:55432`, macOS, 2026-11-13; written again on 2026-11-23 for migrations `0008` (#592) and `0009` (#603), on 2026-11-26 for `0011` (#62) and `0012` (#21), on 2026-12-01 for `0015` (#783), and on 2026-12-08 for `0019` (#891) and `0020` (#1030)). The test `tests/service/test_data_model_doc.py` fails when this part differs from the database. To write it again: `CMAPI_DATABASE_URL=... python scripts/db-schema-doc.py`, and replace the text between the two marker lines.
+Written by `scripts/db-schema-doc.py` from the test database of the service suite (PostgreSQL 16 on `127.0.0.1:55432`, macOS, 2026-11-13; written again on 2026-11-23 for migrations `0008` (#592) and `0009` (#603), on 2026-11-26 for `0011` (#62) and `0012` (#21), on 2026-12-01 for `0015` (#783), on 2026-12-08 for `0019` (#891) and `0020` (#1030), and on 2026-12-21 for `0022` (#1221)). The test `tests/service/test_data_model_doc.py` fails when this part differs from the database. To write it again: `CMAPI_DATABASE_URL=... python scripts/db-schema-doc.py`, and replace the text between the two marker lines.
 
 <!-- schema:begin -->
-Migration head: `0021`. Tables: 22.
+Migration head: `0022`. Tables: 22.
 
 ### `admin_switches`
 
@@ -517,6 +519,7 @@ Migration head: `0021`. Tables: 22.
 | `env` | varchar(20) | yes |  |
 | `team` | varchar(63) | yes |  |
 | `placed_by` | varchar(100) | yes |  |
+| `restore` | boolean | no | `false` |
 
 | Constraint or index | Kind | Definition |
 |---|---|---|

@@ -265,6 +265,13 @@ server certificate's name is the one the pods will connect to (`verify-full` che
   Reads can continue during the builds. Writes to the indexed tables wait until commit. An image rollback can use the
   indexed schema. `cmapi-migrate 0020 --downgrade` drops both indexes and preserves request and event history.
 
+- **`0022` (#1221)** adds `capacity_reservations.restore`, NOT NULL with the default `false`. PostgreSQL stores a
+  constant default in the table's metadata and does not rewrite the table (ALTER TABLE, Notes,
+  <https://www.postgresql.org/docs/16/sql-altertable.html>, fetched 2026-12-21). The rows already held keep `false` and
+  count as before. A pod of the release before still inserts its holds, which take the default, so an image rollback
+  can use the new schema; until every pod is new, the hold of a revert that an old pod reads or writes counts its
+  stored amount, as before #1221. `cmapi-migrate 0021 --downgrade` drops the column and keeps the rows.
+
 - **Limits to watch.** `max_connections` on the server against the pods' pools (10 each, 12 for an api pod), and the `lock_timeout`: a
   migration queued behind a long transaction gives up after 30 s and the pod restarts, which is the right behaviour.
 

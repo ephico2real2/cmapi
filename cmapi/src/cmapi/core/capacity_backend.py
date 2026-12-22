@@ -14,6 +14,9 @@ committed − reserved"): each request with an increase holds it in capacity_res
 lifecycle's holding states (RequestRepo.move), and a hold stops counting once the ledger shows the namespace's new quota, so
 nothing is counted twice. The hold is taken in the transaction that checks it, under the cluster's lock (`reserve`), so two
 requests cannot both take the last headroom.
+
+The hold of a restore (a revert, a rebuild) is the one exception to a stored amount: its increase is over whatever quota is
+live, so each read counts it from its target, `max(target - live, 0)` (`held`, #1221).
 """
 from __future__ import annotations
 
@@ -102,22 +105,23 @@ class CapacityHold:
     pods: int
     target_cpu: Decimal | None
     target_memory: Decimal | None
-    recheck_target: bool = False
+    restore: bool = False
 
     @staticmethod
     def of(namespace: str, deltas: Mapping[str, Decimal], target: Mapping[str, Decimal | None], *,
-           recheck_target: bool = False) -> CapacityHold | None:
+           restore: bool = False) -> CapacityHold | None:
         """The hold of a plan, or None when it raises neither CPU nor memory: a decrease, a delete or a label change holds
         nothing. `deltas` are the ones the check was asked about, `target` the binding hard values after the change.
 
-        `recheck_target`: the hold of a restore (a revert, a rebuild), whose increase is over the live quota and not over
-        Git's. Submit sizes it again from `target` under the cluster's lock (reserve_check). So it is kept until then even
-        when the increase is 0: a watch event can still lower the live quota (#1216)."""
+        `restore`: the hold of a restore (a revert, a rebuild), whose increase is over the live quota and not over Git's.
+        The live quota can change at any watch event, so the increase is sized from `target` each time it is read: at
+        submit (reserve_check, #1216), by every later check (`held`) and at approval (`confirm`, #1221). So a restore with a
+        target keeps its hold even when the increase is 0 now."""
         cpu, memory = max(deltas.get("cpu", Decimal(0)), Decimal(0)), max(deltas.get("memory", Decimal(0)), Decimal(0))
-        if cpu <= 0 and memory <= 0 and not (recheck_target and any(target.values())):
+        if cpu <= 0 and memory <= 0 and not (restore and any(target.values())):
             return None
         return CapacityHold(namespace, cpu, memory, max(int(deltas.get("pods", 0)), 0), target.get("cpu"), target.get("memory"),
-                            recheck_target)
+                            restore)
 
 
 def _ceil(value: Decimal, places: int) -> Decimal:
@@ -136,15 +140,26 @@ def held(rows: Iterable[CapacityReservationRow], live: Mapping[str, Mapping[str,
     same ledger snapshot as the totals (CapacityLedger.snapshot). A hold whose namespace the ledger already shows at its
     target binds there now (docs/02: "Committed quota counts it from then on, so it is never counted twice"). Each reader
     decides this from its own watch, and nothing is written: another API pod or the worker, whose watch may be behind, still
-    counts the hold until the lifecycle releases it (#725 review)."""
+    counts the hold until the lifecycle releases it (#725 review).
+
+    The hold of a restore (`restore`) adds what the restore would raise now: its target less the live quota, never below 0.
+    Its stored amount was right only at submit: when the live quota drops afterwards, the restore raises more (#1221)."""
     out = {"cpu": Decimal(0), "memory": Decimal(0)}
     for r in rows:
         shown = live.get(r.namespace) if r.namespace else None
         for res, amount, target in (("cpu", Decimal(r.cpu), r.target_cpu), ("memory", Decimal(r.memory), r.target_memory)):
-            if shown is not None and target is not None and shown[res] >= Decimal(target):
-                continue
-            out[res] += amount
+            if shown is None or target is None:
+                out[res] += amount                  # nothing to compare with: a placement, or a quota without this resource
+            elif r.restore:
+                out[res] += max(Decimal(target) - shown[res], Decimal(0))
+            elif shown[res] < Decimal(target):
+                out[res] += amount
     return out
+
+
+def restore_target(hold: CapacityHold | CapacityReservationRow) -> dict[str, Decimal]:
+    """What the namespace commits once a restore is live, for the check's `target`. A resource without a target commits 0."""
+    return {"cpu": Decimal(hold.target_cpu or 0), "memory": Decimal(hold.target_memory or 0)}
 
 
 def cluster_size(st: ClusterState) -> tuple[dict[str, Decimal] | None, str | None]:
@@ -255,10 +270,10 @@ class SimulatedCapacity:
         Placement, "Reservations"). Raises 422 capacity-exceeded when it no longer fits. Returns the check, which the plan
         takes as its own: other holds may have been taken since the plan."""
         ReservationRepo(session).lock_cluster(cluster_id)
-        if hold.recheck_target:
+        if hold.restore:
             # A restore is sized over the live quota in the very snapshot this check sums (#718, #1216).
-            target = {"cpu": hold.target_cpu or Decimal(0), "memory": hold.target_memory or Decimal(0)}
-            cap = self.check(cluster_id, environment, 0, 0, session=session, namespace=hold.namespace, target=target)
+            cap = self.check(cluster_id, environment, 0, 0, session=session, namespace=hold.namespace,
+                             target=restore_target(hold))
         else:
             # A plan keeps its increase over Git (#710). A create claiming a placement replaces the placement's hold.
             cap = self.check(cluster_id, environment, float(hold.cpu), float(hold.memory), session=session,
@@ -282,7 +297,7 @@ class SimulatedCapacity:
             memory=int(_ceil(hold.memory, 0)), pods=hold.pods,
             target_cpu=None if hold.target_cpu is None else _floor(hold.target_cpu, 3),
             target_memory=None if hold.target_memory is None else int(_floor(hold.target_memory, 0)),
-            created_at=now, expires_at=now + term)
+            restore=hold.restore, created_at=now, expires_at=now + term)
         if placement_id is None:
             repo.hold(row)
         elif not repo.claim(placement_id, row):
@@ -293,7 +308,10 @@ class SimulatedCapacity:
         """The check again for a request that enters approved ("The count is met (auto or :approve) and capacity still
         fits", docs/01; "checked again when approved", docs/01, Quota changes): its own hold against the cluster as it is
         now. Raises 422 capacity-exceeded, and the caller's transaction, the approval or the :retry with it, is undone. None
-        when the request holds nothing."""
+        when the request holds nothing.
+
+        A restore is sized again here, as at submit: its increase from the quota that is live now to its target (#1221).
+        One that raises nothing now is not refused, as before #1221, when it held nothing: it adds nothing to the cluster."""
         repo = ReservationRepo(session)
         own = repo.of(request_id)
         if own is None:
@@ -301,9 +319,16 @@ class SimulatedCapacity:
         repo.lock_cluster(cluster_id)
         if read_quotas(self.registry, cluster_id).ledger is None:
             return None                       # not known: a person approved, and only auto-approval waits on a known answer
-        # Its own hold is active (RequestRepo.move took it again if it had lapsed): counted with every other hold, in the
-        # check's one snapshot, and not counted a second time as a delta.
-        cap = self.check(cluster_id, environment, 0, 0, session=session)
+        if own.restore:
+            # As reserve_check: the check leaves out the hold on this namespace and adds the increase to the target instead.
+            cap = self.check(cluster_id, environment, 0, 0, session=session, namespace=own.namespace,
+                             target=restore_target(own))
+            if not any((cap.increase or {}).values()):
+                return cap
+        else:
+            # Its own hold is active (RequestRepo.move took it again if it had lapsed): counted with every other hold, in the
+            # check's one snapshot, and not counted a second time as a delta.
+            cap = self.check(cluster_id, environment, 0, 0, session=session)
         if cap.status == "exceeded":
             raise capacity_exceeded(cap)
         return cap
