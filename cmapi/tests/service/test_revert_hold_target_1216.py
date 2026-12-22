@@ -64,12 +64,17 @@ def test_revert_keeps_warn_and_holds_the_new_increase(world, monkeypatch, live_m
     assert (hold.target_cpu, hold.target_memory) == (32, 64 * GI)
 
 
-def test_revert_holds_nothing_when_the_target_is_already_live_at_submit(world, monkeypatch):
+def test_revert_counts_nothing_while_the_target_is_already_live_at_submit(world, monkeypatch):
+    """The row is kept with no amount (#1221): it counts 0 while the target is live, and the difference if the quota drops."""
     target = {"requests.cpu": "32", "requests.memory": "64Gi"}
     first, after = revert_during_update(world, monkeypatch, other_cpu="80", live_memory="16Gi", next_hard=target)
     assert first == "warn"
-    assert any(e["event"] == "revert_opened" for e in after["events"])
-    assert not holds(world[1])
+    [rid] = [e["note"] for e in after["events"] if e["event"] == "revert_opened"]
+    [hold] = holds(world[1])
+    assert (hold.request_id, hold.restore, hold.cpu, hold.memory) == (rid, True, 0, 0)
+    assert (hold.target_cpu, hold.target_memory) == (32, 64 * GI)
+    cap = world[1].pipeline.capacity.check("CRC", "dev", 0, 0)
+    assert cap.detail["reserved"] == {"cpu": 0.0, "memory": 0} and cap.detail["cpu"] == 112 / 128
 
 
 def test_initial_check_sizes_the_restore_in_its_own_snapshot(world, monkeypatch):
