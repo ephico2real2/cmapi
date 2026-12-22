@@ -262,6 +262,28 @@ try {
     }
   });
 
+  // #1223: the API plans a decrease on a cluster over its limit and keeps `exceeded` for the approval rules. The check passed,
+  // so its capacity line is a warning, not a failure.
+  await check("1223 Q-AP: a passed check on a cluster over its limit shows its capacity as a warning", async () => {
+    const capacity = SAMPLES.operations["capacity_apply_recommendation:dryRun"].response.body.capacity;
+    const recorded = capacity.status;
+    capacity.status = "exceeded";
+    const { context, page, errors } = await fresh();
+    try {
+      await quotas(page);
+      await card(page, "nx-analysis").getByRole("button", { name: "Apply", exact: true }).click();
+      const p = page.locator("#nx-rec-panel");
+      await p.getByRole("button", { name: "Check (dry run)" }).click();
+      await p.getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+      const line = p.locator(".pf-v6-c-list li").filter({ hasText: "Capacity on" });
+      assert.equal((await line.innerText()).replace(/\s+/g, " ").trim(), "! Capacity on CRC exceeded: a decrease frees quota");
+      assert.deepEqual(errors, []);
+    } finally {
+      capacity.status = recorded;
+      await context.close();
+    }
+  });
+
   await check("Q-AP Apply: its confirmation in the card, the dry run with If-Match and no key, Apply recommendation off until a check passes, one POST with the key and the checked etag, the 202 in a live region that takes the focus, and Open at current step", async () => {
     const { context, page, errors } = await fresh();
     await quotas(page);

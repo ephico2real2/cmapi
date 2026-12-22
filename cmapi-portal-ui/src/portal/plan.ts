@@ -19,10 +19,14 @@ export const heldStatus = (confirm: string): string => `This check is waiting fo
 /** The API's reasons, as one sentence: "dev create: 1 from approver-platform; threshold beyondTier: +1 approver-platform." */
 export const sentence = (reasons: string[]): string => (reasons.length ? `${reasons.join("; ")}.` : "");
 
+/**
+ * The capacity line of a plan that passed. A plan on a cluster over its limit passes when it raises no resource that is over
+ * (#1223: a label change, a lowering); a raise that does not fit is refused 422 capacity-exceeded, and never reaches here.
+ */
 export function capacityCheck(plan: Plan): Check {
   const c = plan.capacity;
   if (c.status === "fits") return { s: "pass", mark: MARK.pass, main: "Capacity", note: c.fresh ? "fits on fresh data" : "fits on stale data" };
-  if (c.status === "exceeded") return { s: "fail", mark: MARK.fail, main: "Capacity", note: "capacity-exceeded" };
+  if (c.status === "exceeded") return { s: "warn", mark: MARK.warn, main: "Capacity", note: "Cluster over its limit. This change fits." };
   return { s: "warn", mark: MARK.warn, main: "Capacity", note: c.status };
 }
 
