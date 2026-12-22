@@ -90,6 +90,9 @@ ACTIONS: dict[str, str] = {
                        "`y` or `0o17` that go-yaml reads as another type, a recursive alias or too many, a merge of an alias of "
                        "a sequence, a key written before a merge that sets it too, an explicit tag that go-yaml refuses, or an "
                        "escape such as `\\ud800` that names no character. Write the value or the key as a string, in quotes.",
+    "folder-quota-unreadable": "Correct the ResourceQuota in the Git file listed in `paths`. Its `spec.hard` must be a mapping "
+                               "of resource keys to Kubernetes quantities no greater than 2^63-1. Read the namespace again "
+                               "and retry the change with its new ETag.",
     "several-resource-quotas": "Send the change of labels, annotations or the expiry without `quota`, `tier` or `limitRange`, "
                                "and cmapi keeps each ResourceQuota that `resourceQuotas` lists as Git holds it. To change the "
                                "quota, the tier or the limits, leave one ResourceQuota in the namespace's folder in Git, then "

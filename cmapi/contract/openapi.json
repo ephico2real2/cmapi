@@ -32025,6 +32025,18 @@
                       "type": "https://cmapi.ephico2real.com/problems/folder-not-yaml"
                     }
                   },
+                  "folder-quota-unreadable": {
+                    "value": {
+                      "code": "folder-quota-unreadable",
+                      "detail": "cmapi cannot read requests.cpu of ResourceQuota payments-dev-quota in clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml. Correct it in Git, then send the request again",
+                      "paths": [
+                        "clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml"
+                      ],
+                      "status": 409,
+                      "title": "folder quota unreadable",
+                      "type": "https://cmapi.ephico2real.com/problems/folder-quota-unreadable"
+                    }
+                  },
                   "idempotency-replay": {
                     "value": {
                       "code": "idempotency-replay",
@@ -32058,7 +32070,7 @@
                 }
               }
             },
-            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `namespace-exists`, `namespace-exists-unmanaged`."
+            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`, `namespace-exists`, `namespace-exists-unmanaged`."
           },
           "413": {
             "content": {
@@ -33974,6 +33986,18 @@
                       "type": "https://cmapi.ephico2real.com/problems/folder-not-yaml"
                     }
                   },
+                  "folder-quota-unreadable": {
+                    "value": {
+                      "code": "folder-quota-unreadable",
+                      "detail": "cmapi cannot read requests.cpu of ResourceQuota payments-dev-quota in clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml. Correct it in Git, then send the request again",
+                      "paths": [
+                        "clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml"
+                      ],
+                      "status": 409,
+                      "title": "folder quota unreadable",
+                      "type": "https://cmapi.ephico2real.com/problems/folder-quota-unreadable"
+                    }
+                  },
                   "idempotency-replay": {
                     "value": {
                       "code": "idempotency-replay",
@@ -34003,7 +34027,7 @@
                 }
               }
             },
-            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `several-resource-quotas`."
+            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`, `several-resource-quotas`."
           },
           "412": {
             "content": {
@@ -35826,6 +35850,18 @@
                       "type": "https://cmapi.ephico2real.com/problems/folder-not-yaml"
                     }
                   },
+                  "folder-quota-unreadable": {
+                    "value": {
+                      "code": "folder-quota-unreadable",
+                      "detail": "cmapi cannot read requests.cpu of ResourceQuota payments-dev-quota in clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml. Correct it in Git, then send the request again",
+                      "paths": [
+                        "clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml"
+                      ],
+                      "status": 409,
+                      "title": "folder quota unreadable",
+                      "type": "https://cmapi.ephico2real.com/problems/folder-quota-unreadable"
+                    }
+                  },
                   "idempotency-replay": {
                     "value": {
                       "code": "idempotency-replay",
@@ -35841,7 +35877,7 @@
                 }
               }
             },
-            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`."
+            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`."
           },
           "412": {
             "content": {
@@ -36587,6 +36623,18 @@
                       "type": "https://cmapi.ephico2real.com/problems/folder-not-yaml"
                     }
                   },
+                  "folder-quota-unreadable": {
+                    "value": {
+                      "code": "folder-quota-unreadable",
+                      "detail": "cmapi cannot read requests.cpu of ResourceQuota payments-dev-quota in clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml. Correct it in Git, then send the request again",
+                      "paths": [
+                        "clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml"
+                      ],
+                      "status": 409,
+                      "title": "folder quota unreadable",
+                      "type": "https://cmapi.ephico2real.com/problems/folder-quota-unreadable"
+                    }
+                  },
                   "idempotency-replay": {
                     "value": {
                       "code": "idempotency-replay",
@@ -36602,7 +36650,7 @@
                 }
               }
             },
-            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`."
+            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`."
           },
           "412": {
             "content": {
@@ -37307,6 +37355,18 @@
                       "type": "https://cmapi.ephico2real.com/problems/folder-not-yaml"
                     }
                   },
+                  "folder-quota-unreadable": {
+                    "value": {
+                      "code": "folder-quota-unreadable",
+                      "detail": "cmapi cannot read requests.cpu of ResourceQuota payments-dev-quota in clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml. Correct it in Git, then send the request again",
+                      "paths": [
+                        "clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml"
+                      ],
+                      "status": 409,
+                      "title": "folder quota unreadable",
+                      "type": "https://cmapi.ephico2real.com/problems/folder-quota-unreadable"
+                    }
+                  },
                   "idempotency-replay": {
                     "value": {
                       "code": "idempotency-replay",
@@ -37322,7 +37382,7 @@
                 }
               }
             },
-            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`."
+            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`."
           },
           "412": {
             "content": {
@@ -38490,6 +38550,18 @@
                       "type": "https://cmapi.ephico2real.com/problems/folder-not-yaml"
                     }
                   },
+                  "folder-quota-unreadable": {
+                    "value": {
+                      "code": "folder-quota-unreadable",
+                      "detail": "cmapi cannot read requests.cpu of ResourceQuota payments-dev-quota in clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml. Correct it in Git, then send the request again",
+                      "paths": [
+                        "clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml"
+                      ],
+                      "status": 409,
+                      "title": "folder quota unreadable",
+                      "type": "https://cmapi.ephico2real.com/problems/folder-quota-unreadable"
+                    }
+                  },
                   "idempotency-replay": {
                     "value": {
                       "code": "idempotency-replay",
@@ -38518,7 +38590,7 @@
                 }
               }
             },
-            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `several-resource-quotas`."
+            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`, `several-resource-quotas`."
           },
           "412": {
             "content": {
@@ -39298,6 +39370,18 @@
                       "type": "https://cmapi.ephico2real.com/problems/folder-not-yaml"
                     }
                   },
+                  "folder-quota-unreadable": {
+                    "value": {
+                      "code": "folder-quota-unreadable",
+                      "detail": "cmapi cannot read requests.cpu of ResourceQuota payments-dev-quota in clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml. Correct it in Git, then send the request again",
+                      "paths": [
+                        "clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml"
+                      ],
+                      "status": 409,
+                      "title": "folder quota unreadable",
+                      "type": "https://cmapi.ephico2real.com/problems/folder-quota-unreadable"
+                    }
+                  },
                   "idempotency-replay": {
                     "value": {
                       "code": "idempotency-replay",
@@ -39326,7 +39410,7 @@
                 }
               }
             },
-            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `several-resource-quotas`."
+            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`, `several-resource-quotas`."
           },
           "412": {
             "content": {
@@ -40436,6 +40520,18 @@
                       "type": "https://cmapi.ephico2real.com/problems/folder-not-yaml"
                     }
                   },
+                  "folder-quota-unreadable": {
+                    "value": {
+                      "code": "folder-quota-unreadable",
+                      "detail": "cmapi cannot read requests.cpu of ResourceQuota payments-dev-quota in clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml. Correct it in Git, then send the request again",
+                      "paths": [
+                        "clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml"
+                      ],
+                      "status": 409,
+                      "title": "folder quota unreadable",
+                      "type": "https://cmapi.ephico2real.com/problems/folder-quota-unreadable"
+                    }
+                  },
                   "idempotency-replay": {
                     "value": {
                       "code": "idempotency-replay",
@@ -40464,7 +40560,7 @@
                 }
               }
             },
-            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `several-resource-quotas`."
+            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`, `several-resource-quotas`."
           },
           "412": {
             "content": {
@@ -41191,6 +41287,18 @@
                       "type": "https://cmapi.ephico2real.com/problems/folder-not-yaml"
                     }
                   },
+                  "folder-quota-unreadable": {
+                    "value": {
+                      "code": "folder-quota-unreadable",
+                      "detail": "cmapi cannot read requests.cpu of ResourceQuota payments-dev-quota in clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml. Correct it in Git, then send the request again",
+                      "paths": [
+                        "clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml"
+                      ],
+                      "status": 409,
+                      "title": "folder quota unreadable",
+                      "type": "https://cmapi.ephico2real.com/problems/folder-quota-unreadable"
+                    }
+                  },
                   "idempotency-replay": {
                     "value": {
                       "code": "idempotency-replay",
@@ -41219,7 +41327,7 @@
                 }
               }
             },
-            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `several-resource-quotas`."
+            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`, `several-resource-quotas`."
           },
           "412": {
             "content": {
@@ -42342,6 +42450,18 @@
                       "type": "https://cmapi.ephico2real.com/problems/folder-not-yaml"
                     }
                   },
+                  "folder-quota-unreadable": {
+                    "value": {
+                      "code": "folder-quota-unreadable",
+                      "detail": "cmapi cannot read requests.cpu of ResourceQuota payments-dev-quota in clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml. Correct it in Git, then send the request again",
+                      "paths": [
+                        "clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml"
+                      ],
+                      "status": 409,
+                      "title": "folder quota unreadable",
+                      "type": "https://cmapi.ephico2real.com/problems/folder-quota-unreadable"
+                    }
+                  },
                   "idempotency-replay": {
                     "value": {
                       "code": "idempotency-replay",
@@ -42370,7 +42490,7 @@
                 }
               }
             },
-            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `several-resource-quotas`."
+            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`, `several-resource-quotas`."
           },
           "412": {
             "content": {
@@ -43120,6 +43240,18 @@
                       "type": "https://cmapi.ephico2real.com/problems/folder-not-yaml"
                     }
                   },
+                  "folder-quota-unreadable": {
+                    "value": {
+                      "code": "folder-quota-unreadable",
+                      "detail": "cmapi cannot read requests.cpu of ResourceQuota payments-dev-quota in clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml. Correct it in Git, then send the request again",
+                      "paths": [
+                        "clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml"
+                      ],
+                      "status": 409,
+                      "title": "folder quota unreadable",
+                      "type": "https://cmapi.ephico2real.com/problems/folder-quota-unreadable"
+                    }
+                  },
                   "idempotency-replay": {
                     "value": {
                       "code": "idempotency-replay",
@@ -43148,7 +43280,7 @@
                 }
               }
             },
-            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `several-resource-quotas`."
+            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`, `several-resource-quotas`."
           },
           "412": {
             "content": {
@@ -43919,6 +44051,18 @@
                       "type": "https://cmapi.ephico2real.com/problems/folder-not-yaml"
                     }
                   },
+                  "folder-quota-unreadable": {
+                    "value": {
+                      "code": "folder-quota-unreadable",
+                      "detail": "cmapi cannot read requests.cpu of ResourceQuota payments-dev-quota in clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml. Correct it in Git, then send the request again",
+                      "paths": [
+                        "clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml"
+                      ],
+                      "status": 409,
+                      "title": "folder quota unreadable",
+                      "type": "https://cmapi.ephico2real.com/problems/folder-quota-unreadable"
+                    }
+                  },
                   "idempotency-replay": {
                     "value": {
                       "code": "idempotency-replay",
@@ -43965,7 +44109,7 @@
                 }
               }
             },
-            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `recommendation-not-open`, `recommendation-stale`, `several-resource-quotas`, `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`."
+            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `recommendation-not-open`, `recommendation-stale`, `several-resource-quotas`, `change-pending`, `idempotency-replay`, `folder-not-utf8`, `folder-not-yaml`, `folder-quota-unreadable`."
           },
           "412": {
             "content": {

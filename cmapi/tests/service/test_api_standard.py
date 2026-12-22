@@ -471,7 +471,7 @@ CREATE_ANSWERS = {
     "403": ["forbidden", "environment-forbidden"],
     "404": ["cluster-not-found"],
     "409": ["change-pending", "idempotency-replay", "namespace-exists", "namespace-exists-unmanaged", "folder-not-utf8",
-            "folder-not-yaml"],
+            "folder-not-yaml", "folder-quota-unreadable"],
     "413": ["content-too-large"],
     "429": ["rate-limited"],
     "422": ["cluster-not-writable", "environment-not-served", "plugin-disabled", "validation-failed", "policy-violation",

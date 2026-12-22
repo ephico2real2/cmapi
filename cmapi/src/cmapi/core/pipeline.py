@@ -25,7 +25,8 @@ from cmapi.core.adoption import (ADOPT_PERMISSION, INSTANCE_LABEL, SYNC_OPTIONS_
                                  snapshot_hash, standing, unmanaged_phrase)
 from cmapi.core.approvals import BEYOND_FACTS, ApprovalLedger, Requirement
 from cmapi.core.capacity_backend import CapacityHold, SimulatedCapacity, capacity_exceeded
-from cmapi.core.capacity_ledger import REQUEST_KEYS, binding_hard, is_scoped, nano_units, quota_facts, read_quantity, totals_of
+from cmapi.core.capacity_ledger import (MANAGED, REQUEST_KEYS, binding_hard, is_scoped, nano_units, quota_facts, read_quantity,
+                                        totals_of)
 from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeError, uid_of
 from cmapi.core.config import InstanceConfig, environment_not_served
 from cmapi.core.db.models import ChangeRequestRow
@@ -510,6 +511,7 @@ class Pipeline:
             if sizing:
                 if len(quotas) > 1:
                     raise several_quotas(ns, quotas, kept=quotas_kept(quotas, ns))
+                refuse_unread_quota(prev_files, ns, current=True)       # the sizes merge over Git's quota (#1211)
                 # PUT or PATCH .../quota: the sizable values, the whole set or merged over Git's, decide the tier.
                 # Merged over the bounds that Git's quota enforces: a quota that bounds CPU by `cpu`, alone or tighter than
                 # its `requests.cpu` (an adopted one), keeps that bound when the request names another key (binding_hard).
@@ -528,6 +530,10 @@ class Pipeline:
             # limits that sends none still changes them: it removes every override.
             changes_quota = action == "create" or sizing or bool(quota) or moved or bool(limits) or bool(body.get("replaceLimits"))
             quotas_held = quotas_kept(quotas, ns, changes_quota=changes_quota, existing_custom=custom_before)
+            if not quotas_held:
+                # The change is sized from Git's own quota (old_hard below), so a value that cmapi cannot read refuses it
+                # (#1211). A quota kept as Git holds it is read by nothing here, and refuses no change of a label or expiry.
+                refuse_unread_quota(prev_files, ns, current=True)
             if len(quotas) > 1 and (quota or moved or (quotas_held and (limits or body.get("replaceLimits")))):
                 raise several_quotas(ns, quotas, kept=quotas_held)
             # A change that sends no expiry keeps the date that Git holds, also where expiration is off now (#479).
@@ -564,8 +570,9 @@ class Pipeline:
                 raise TierError("limits-with-named-tier", f"Tier {tier} fixes its container limits", tier=tier)
             # The custom values that Git holds: the sizable keys, and each key that the objects name as beyond the tier.
             # A change merges the request over them, key by key, so a change of one label keeps the approved sizes (#214).
+            # A quota kept as Git holds it is read by nothing (#1211): its overrides are kept with it, not read.
             approved: dict[str, str] = {}
-            if custom_before:
+            if custom_before and not quotas_held:
                 approved = {**{k: v for k, v in held_sizes.items() if k in self.cfg.tiers.sizable},
                             **self.cfg.tiers.rendered_overrides(old_rq, held_limits)}
             if resolved.custom and custom_before:
@@ -1174,6 +1181,7 @@ class Pipeline:
                 raise Problem.unprocessable("validation-failed", f"A delete removes every file of the folder of {ns}, and "
                                                                  "nothing else: the branch does not")
             return
+        refuse_unread_quota(prev, ns, current=True)
         target_ns = namespace_doc(files)
         old, new = metadata_of(prev_ns), metadata_of(target_ns)
         held = {kind: self._kept_metadata(prev_ns, kind) for kind in ("label", "annotation")}
@@ -1418,6 +1426,8 @@ class Pipeline:
             ledger = None
         if ledger is not None:
             return ledger.namespace_committed(ns)
+        # Summed from every managed quota in Git now: one that cmapi cannot read would leave its live bound out (#1211).
+        refuse_unread_quota(current, ns, current=True, include_managed=True)
         return totals_of(f for q in objects_of(current, "ResourceQuota") if (f := quota_facts(q)) is not None).committed
 
     def beyond_view(self, facts: Mapping[str, Any], beyond: Mapping[str, Mapping[str, str | None]]) -> dict[str, Any] | None:
@@ -1482,25 +1492,60 @@ def several_quotas(ns: str, quotas: list[dict[str, Any]], *, kept: bool) -> Prob
                             "leave one ResourceQuota in the folder in Git, then send the request again", resourceQuotas=names)
 
 
-def refuse_unread_quota(restored: Mapping[str, str | None], ns: str) -> None:
-    """Rejects an unread spec.hard value before a restore is sized: one that is not a Kubernetes quantity, or is above
-    2^63-1 (read_quantity). Checks the namespace's own quota and every quota labelled cmapi.net/managed=true, which are the
-    ones that restore_facts reads, and every key. Raises 422 validation-failed with the resource key and the quota's name.
+def quotas_with_paths(files: Mapping[str, str | None]) -> list[tuple[str, dict[str, Any]]]:
+    """Keep the source file of each quota, including those in multi-document manifests."""
+    return [(path, q) for path, text in sorted(files.items()) for q in objects_of({path: text}, "ResourceQuota")]
 
-    A revert reads the saved plan's prev folder on every attempt (jobs/open_pr.py, open_revert). Editing Git does not change
-    that saved folder. :retry resumes the original request, including pruning for a delete."""
-    quotas = objects_of(restored, "ResourceQuota")
+
+def quota_hard_and_unread(quota: Mapping[str, Any]) -> tuple[Mapping[str, Any] | None, list[str]]:
+    """Return the hard limits and all unread keys. None means spec.hard itself is malformed. A null `spec` or `spec.hard`
+    is one left out, as Kubernetes reads JSON null for an omitted field: no hard limits, as _hard read it before #1211."""
+    spec = quota.get("spec")
+    if spec is None:
+        spec = {}
+    if not isinstance(spec, Mapping):
+        return None, []
+    hard = spec.get("hard")
+    if hard is None:
+        hard = {}
+    if not isinstance(hard, Mapping):
+        return None, []
+    return hard, sorted((k for k, v in hard.items() if read_quantity(v) is None), key=str)
+
+
+def refuse_unread_quota(files: Mapping[str, str | None], ns: str, *, current: bool = False,
+                        include_managed: bool = False) -> None:
+    """Refuse a quota that a change is sized from and whose spec.hard is not a mapping or holds a value that read_quantity
+    cannot read, naming the quota and the key.
+
+    `current`: Git's folder now, which a change is sized from by the namespace's own quota alone (old_hard in
+    _plan_namespace and restore_facts). A bad value there is a conflict like folder-not-yaml, 409 folder-quota-unreadable,
+    that an edit of Git resolves (#1211). `include_managed`: each managed quota of the current folder too, where a revert
+    with no ledger estimates the namespace's commitment from them (_live_committed). Otherwise the folder that a revert restores: the own quota and each quota
+    labelled cmapi.net/managed=true, which restore_facts counts (quota_facts), 422 validation-failed (#1199). A revert
+    reads the saved plan's prev folder on every attempt (jobs/open_pr.py, open_revert), and editing Git does not change it."""
+    located = quotas_with_paths(files)
+    quotas = [q for _, q in located]
     own = own_quota(quotas, ns)
-    for quota in quotas:
-        if quota is not own and quota_facts(quota) is None:
-            continue                                    # another's quota: restore_facts reads nothing of it
-        name = (quota.get("metadata") or {}).get("name")
-        for key, value in sorted((_hard(quota) or {}).items()):
-            if read_quantity(value) is None:
-                raise Problem.unprocessable(
-                    "validation-failed",
-                    f"{key} of ResourceQuota {name} is {value[:40]!r}, a quantity that cmapi cannot read (not a Kubernetes "
-                    "quantity, or above 2^63-1): the folder that holds it is not restored")
+    for path, quota in located:
+        meta = quota.get("metadata") or {}
+        managed = (meta.get("labels") or {}).get(MANAGED) == "true"
+        if quota is not own and (not managed or (current and not include_managed)):
+            continue
+        hard, unread = quota_hard_and_unread(quota)
+        if hard is None:
+            key, reason = "spec.hard", "is not a mapping"
+        elif unread:
+            key = unread[0]
+            reason = (f"is {str(hard[key])[:40]!r}, a quantity that cmapi cannot read (not a Kubernetes quantity, "
+                      "or above 2^63-1)")
+        else:
+            continue
+        field = f"{key} of ResourceQuota {meta.get('name')}"
+        if current:
+            raise Problem.conflict("folder-quota-unreadable", f"cmapi cannot read {field} in {path}. Correct it in Git, "
+                                                              "then send the request again", paths=[path])
+        raise Problem.unprocessable("validation-failed", f"{field} {reason}: the folder that holds it is not restored")
 
 
 def not_adoptable(ns: str, where: Standing) -> Problem:
@@ -1600,7 +1645,9 @@ def exposure_raised(old: Mapping[str, str], new: Mapping[str, str]) -> list[str]
 def _hard(doc: Mapping[str, Any] | None) -> dict[str, str] | None:
     if not doc:
         return None
-    return {k: str(v) for k, v in (doc.get("spec", {}).get("hard") or {}).items()}
+    # A spec.hard that is not a mapping reads as none here; a plan that sizes from it refuses it (refuse_unread_quota).
+    hard, _ = quota_hard_and_unread(doc)
+    return {k: str(v) for k, v in (hard or {}).items()}
 
 
 def _merge_limits(approved: Mapping[str, str], asked: Mapping[str, Any] | None) -> dict[str, dict[str, dict[str, str]]] | None:

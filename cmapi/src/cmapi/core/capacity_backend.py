@@ -69,8 +69,8 @@ def uncounted_detail(count: int) -> str:
     """Why the commitment is not known while `count` quotas cannot be counted (LedgerTotals.uncounted, #1175). A quota whose
     CPU or memory cmapi cannot read counts at the namespace's live requests, and these have none that cmapi can read: no
     headroom is shown, ranked or approved over a guess."""
-    return (f"{count} managed ResourceQuota(s) set a CPU or memory hard value that cmapi cannot read and have no readable "
-            "status.used for it: they count at the namespace's live requests once cmapi can read them")
+    return (f"{count} managed ResourceQuota(s) have a spec or spec.hard that is not a mapping, or a CPU or memory hard "
+            "value that cmapi cannot read and no readable status.used for it: capacity is unknown until cmapi can count them")
 
 
 def _read_cached_quotas(cache: WatchCache, ledger: CapacityLedger | None) -> QuotaRead:

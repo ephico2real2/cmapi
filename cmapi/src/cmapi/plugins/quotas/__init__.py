@@ -113,7 +113,13 @@ def _unread_problem(quota: str, keys: tuple[str, ...], at_requests: tuple[str, .
     """The problem of a quota whose quantities of `keys` cmapi cannot read (#1159): capacity_ledger.py, _list_usage. It names
     the quota, as a namespace can hold several and the row shows one (review of PR #1172, F3). `at_requests`: the resources
     that capacity counts at the namespace's live requests instead, as docs/02 says, "with a warning" (#1175). `waiting`:
-    those it cannot count yet, for want of live requests that it can read (QuotaFacts)."""
+    those it cannot count yet, for want of live requests that it can read (QuotaFacts). `keys` of ("spec",) or ("spec.hard",):
+    that field is not a mapping (quota_facts, #1211)."""
+    if keys in (("spec",), ("spec.hard",)):
+        detail = f"cmapi cannot read {keys[0]} of ResourceQuota {quota}: it is not a mapping. `used` leaves it out"
+        if waiting:
+            detail += ". Capacity is unknown until the quota is readable"
+        return {"code": "quantity-unreadable", "detail": detail}
     detail = (f"cmapi cannot read {', '.join(keys)} of ResourceQuota {quota}: a quantity does not parse, or is above "
               "2^63-1. `used` leaves it out")
     if at_requests:
@@ -158,7 +164,11 @@ def quota_rows(c: AppContext, who: Identity) -> list[dict[str, Any]]:
             if labels.get("cmapi.net/managed") != "true":
                 continue
             q = quotas.get(m["name"], {})
-            hard, used = (q.get("spec") or {}).get("hard") or {}, (q.get("status") or {}).get("used") or {}
+            spec = q.get("spec") or {}
+            hard = spec.get("hard") if isinstance(spec, Mapping) else None
+            if not isinstance(hard, Mapping):
+                hard = {}                   # not a mapping: _unread_problem names it (quota_facts)
+            used = (q.get("status") or {}).get("used") or {}
             tier = labels.get("cmapi.net/tier")
             tier_hash = (q.get("metadata", {}).get("annotations") or {}).get("cmapi.net/tier-hash")
             outdated, tier_problem = _tier_outdated(c, env, tier, tier_hash)

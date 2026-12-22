@@ -158,6 +158,8 @@ def _below_use(ctx: Any, plan: Any, cluster_id: str, ns: str) -> list[str]:
     """The sizable keys whose new hard value is below what the namespace's pods request now (the live quota's status.used)."""
     new = own_quota(objects_of(plan.files, "ResourceQuota"), ns)
     old = own_quota(objects_of(plan.prev, "ResourceQuota"), ns)
+    if new == old:
+        return []                    # a quota the plan keeps lowers nothing, and its values may be ones cmapi cannot read
     live = own_quota([q for q in ctx.registry.cache(cluster_id).all("ResourceQuota")
                       if q["metadata"].get("namespace") == ns], ns)
     used = ((live or {}).get("status") or {}).get("used") or {}

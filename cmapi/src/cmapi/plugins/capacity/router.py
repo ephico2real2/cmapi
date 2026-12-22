@@ -904,7 +904,7 @@ APPLY_PROBLEMS = ["recommendation-not-found", "recommendation-not-open", "recomm
                   "cluster-not-found", "cluster-not-writable", "environment-not-served", "environment-forbidden",
                   "plugin-disabled", "validation-failed", "change-pending", "identity-incomplete", "idempotency-key-required",
                   "idempotency-replay", "git-unavailable", "folder-not-utf8", "folder-not-yaml", "cluster-unreachable",
-                  "policy-violation", "capacity-exceeded", "validator-unavailable", "validator-busy"]
+                  "folder-quota-unreadable", "policy-violation", "capacity-exceeded", "validator-unavailable", "validator-busy"]
 
 
 @router.write("/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}:apply", summary="Apply a rightsizing recommendation",
