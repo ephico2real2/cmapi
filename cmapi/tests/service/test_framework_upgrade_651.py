@@ -182,4 +182,6 @@ def test_an_app_that_ends_closes_its_database_connections(test_config, fresh_db,
     with build_world(test_config, keys, monkeypatch) as (client, ctx, *_):
         assert client.get("/readyz").status_code == 200
         assert ctx.db.engine.pool.checkedin() >= 1
+        assert ctx.db.probe_engine.pool.checkedin() >= 1      # /readyz's own pool (#1207)
     assert ctx.db.engine.pool.checkedin() == 0
+    assert ctx.db.probe_engine.pool.checkedin() == 0

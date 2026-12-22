@@ -915,3 +915,15 @@ def test_the_portal_calls_the_api_on_its_own_origin(name):
     instance = yaml.safe_load(config_file(name, "instance.yaml"))["instance"]
     assert (config["issuer"], config["audience"], config["instance"], config["environments"], config["otherInstances"]) == \
         (instance["auth"]["issuer"], instance["auth"]["audience"], instance["name"], instance["allowedEnvironments"], instance["directory"])
+
+
+def test_existing_postgres_role_limit_covers_rollout_and_margin():
+    """docs/12's role limit: an old and a new pod of each of one api and one worker during a rolling update. An api pod
+    holds the pool of 5 and 5 overflow and the probes' 1 and 1 (core/db/__init__.py, #1207); a worker pod the pool only.
+    Five more for the migrators, maintenance and other sessions."""
+    guide = (ROOT / "docs/12-existing-postgresql.md").read_text()
+    match = re.search(r"CREATE ROLE cmapi .* CONNECTION LIMIT (\d+);", guide)
+    assert match
+    api = 5 + 5 + 1 + 1
+    worker = 5 + 5
+    assert int(match.group(1)) >= 2 * api + 2 * worker + 5

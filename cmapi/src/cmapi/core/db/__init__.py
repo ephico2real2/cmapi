@@ -23,9 +23,10 @@ def sqlalchemy_url(url: str) -> str:
     return url
 
 
-def make_engine(url: str, pool_size: int = 5) -> Engine:
-    engine = create_engine(sqlalchemy_url(url), pool_size=pool_size, max_overflow=5, pool_pre_ping=True,
-                           pool_recycle=1800, future=True)
+def make_engine(url: str, pool_size: int = 5, max_overflow: int = 5, pool_timeout: float = 30,
+                connect_args: dict | None = None) -> Engine:
+    engine = create_engine(sqlalchemy_url(url), pool_size=pool_size, max_overflow=max_overflow, pool_timeout=pool_timeout,
+                           pool_pre_ping=True, pool_recycle=1800, connect_args=connect_args or {}, future=True)
 
     @event.listens_for(engine, "connect")
     def _set_tz(dbapi_conn, _record):            # every timestamp read and written in UTC
@@ -35,10 +36,25 @@ def make_engine(url: str, pool_size: int = 5) -> Engine:
     return engine
 
 
+# The probes' own pool (#1207). The kubelet gives /readyz 3 s (timeoutSeconds). With the shared pool, a probe waited
+# behind API requests for a connection, up to SQLAlchemy's pool_timeout of 30 s. A server that does not answer kept a new
+# connection waiting psycopg's default of 130 s; 2 s is psycopg's minimum connect_timeout (psycopg/conninfo.py).
+PROBE_POOL_TIMEOUT_SECONDS = 1
+PROBE_CONNECT_TIMEOUT_SECONDS = 2
+
+
 class Database:
     def __init__(self, url: str, pool_size: int = 5):
         self.engine = make_engine(url, pool_size)
         self._sessions = sessionmaker(self.engine, expire_on_commit=False, future=True)
+        # ping and schema_version use it, with two connections at most: /healthz may ask while a probe runs. When probes
+        # hang on both, the next waits 1 s and answers 503, instead of adding one more thread that hangs.
+        self.probe_engine = make_engine(url, pool_size=1, max_overflow=1, pool_timeout=PROBE_POOL_TIMEOUT_SECONDS,
+                                        connect_args={"connect_timeout": PROBE_CONNECT_TIMEOUT_SECONDS})
+
+    def dispose(self) -> None:
+        self.engine.dispose()
+        self.probe_engine.dispose()
 
     @contextmanager
     def session(self) -> Iterator[Session]:
@@ -54,7 +70,7 @@ class Database:
 
     def ping(self) -> str:
         try:
-            with self.engine.connect() as c:
+            with self.probe_engine.connect() as c:
                 c.exec_driver_sql("SELECT 1")
             return "ok"
         except Exception as exc:                                 # noqa: BLE001
@@ -62,7 +78,7 @@ class Database:
 
     def schema_version(self) -> str | None:
         """The Alembic revision the database is at; None when the version table does not exist yet."""
-        with self.engine.connect() as c:
+        with self.probe_engine.connect() as c:
             try:
                 return c.exec_driver_sql("SELECT version_num FROM alembic_version").scalar()
             except Exception:                                    # noqa: BLE001 - UndefinedTable: never migrated
@@ -125,11 +141,15 @@ def older_than_required(version: str) -> bool:
     four-digit convention with a higher number (a later release migrated; migrations are expand-only, so this
     code runs on it). ValueError for anything else: a known revision on a divergent branch, or garbage, which
     must never read as ready."""
+    # The usual /readyz case needs no ancestry check. Loading every migration on each probe
+    # can take seconds when CPU-bound requests compete for the GIL (#1207).
+    if version == REQUIRED_REVISION:
+        return False
     script = script_directory()
     if known_revision(version):
         ancestors = {r.revision for r in script.iterate_revisions(REQUIRED_REVISION, "base")}
         if version in ancestors:
-            return version != REQUIRED_REVISION
+            return True
         if REQUIRED_REVISION in {r.revision for r in script.iterate_revisions(version, "base")}:
             return False
         raise ValueError(f"schema revision {version} is on a divergent branch")

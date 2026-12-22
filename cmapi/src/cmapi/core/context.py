@@ -105,7 +105,7 @@ class AppContext:
         # app's context outlives its lifespan: the service suite, one app per test in one process, kept a pool open for
         # each until PostgreSQL refused new clients (#654 review). SQLAlchemy, "Engine Disposal": "It's generally not a
         # good idea to rely on Python garbage collection for this to occur".
-        self.db.engine.dispose()
+        self.db.dispose()
 
 
 def _yaml(path: Path) -> dict[str, Any]:

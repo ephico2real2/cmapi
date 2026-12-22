@@ -585,12 +585,16 @@ def test_config(tmp_path_factory) -> Path:
 
 
 @pytest.fixture(scope="session")
-def database() -> Database:
+def database() -> Iterator[Database]:
     os.environ["CMAPI_DATABASE_URL"] = DB_URL
     from cmapi.settings import settings
     settings.cache_clear()
     migrate(["head"])
-    return Database(DB_URL)
+    db = Database(DB_URL)
+    try:
+        yield db
+    finally:
+        db.dispose()        # both pools, the API's and the probes' (#1207)
 
 
 @pytest.fixture

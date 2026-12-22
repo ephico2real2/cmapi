@@ -132,5 +132,6 @@ for f, name in (("20-api.yaml", "cmapi-api"), ("30-worker.yaml", "cmapi-worker")
 row = next((l for l in doc.splitlines() if l.startswith("| TLS |")), "")
 check("a URI's own values win" in row and "does not exist" in row, "section 1: says the URI wins, and that one without sslrootcert refuses")
 limit = int(re.search(r"CONNECTION LIMIT (\d+);", doc).group(1))
-check(limit >= 2 * 2 * 10 + 2, f"section 2: CONNECTION LIMIT {limit} holds both pods' pools through a rolling update (4 x 10) plus two migrators")
+# An api pod: the pool of 5 and 5 overflow and the probes' 1 and 1 (#1207); a worker pod the pool only; five to spare.
+check(limit >= 2 * 12 + 2 * 10 + 5, f"section 2: CONNECTION LIMIT {limit} holds both pods' pools through a rolling update (2 x 12 + 2 x 10) plus five")
 print("doc cases failed:", len(fails)); sys.exit(1 if fails else 0)

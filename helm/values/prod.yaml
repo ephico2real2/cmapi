@@ -25,7 +25,8 @@ database:
   instances: 3
   storage: {size: 20Gi}
   parameters:
-    # 3 api and 2 worker pods with a surge pod each, pools of 5 plus 5 overflow, is 70.
+    # 3 api and 2 worker pods with a surge pod each, pools of 5 plus 5 overflow, is 70; each api pod's 2 probe connections
+    # (#1207) make 78.
     max_connections: "100"
     shared_buffers: 512MB
   resources:
