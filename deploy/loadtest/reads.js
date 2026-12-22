@@ -7,6 +7,7 @@ import { Counter } from 'k6/metrics';
 const tokens = Array.from({length: 20}, (_, i) => open('/users/viewer-' + i).trim());
 const invalid = new Counter('invalid_body');
 const overloaded = new Counter('overloaded');
+const retryAfter = new Counter('retry_after_on_503');
 const base = 'http://cmapi-portal.cmapi.svc:8080/api/v1';
 const routes = ['quotas', 'requests', 'expirations', 'namespaces', 'suggest'];
 const scenarios = {};
@@ -77,4 +78,5 @@ export function read() {
     }
     invalid.add(res.status === 200 && !valid ? 1 : 0);
     overloaded.add(res.status === 503 && res.body.includes('overloaded') ? 1 : 0);
+    if (res.status === 503) retryAfter.add(res.headers['Retry-After'] ? 1 : 0);
 }

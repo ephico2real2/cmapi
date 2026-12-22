@@ -145,8 +145,12 @@ def test_the_database_url_comes_from_the_one_secret_key(name):
 
 
 def test_readiness_is_the_schema_and_liveness_does_no_io():
+    from cmapi.routers.health import READY_DEADLINE_SECONDS
+
     api = workload("cmapi-api")["containers"][0]
-    assert api["readinessProbe"]["httpGet"]["path"] == "/readyz" and api["startupProbe"]["httpGet"]["path"] == "/readyz"
+    for probe in ("readinessProbe", "startupProbe"):
+        assert api[probe]["httpGet"]["path"] == "/readyz"
+        assert api[probe].get("timeoutSeconds", 1) > READY_DEADLINE_SECONDS
     assert api["livenessProbe"]["httpGet"] == {"path": "/livez", "port": "metrics"}
 
 

@@ -157,8 +157,9 @@ case "$1" in
    case "$2" in
      exists) [[ $3 == "$PORTAL_IMAGE" ]];;
      inspect)
+       if [[ $4 == '{{.ID}}' && $5 == -- && $6 == localhost/cmapi:pr ]]; then echo "$LOCAL_ID"; exit; fi
        [[ $3 == --format && $4 == *'.RepoDigests'* ]]
-       if [[ $5 == "$CMAPI_IMAGE" ]]; then grep -Fxq "podman pull $5" "$W/args"; fi
+       if [[ $5 == "${CMAPI_IMAGE:-}" ]]; then grep -Fxq "podman pull $5" "$W/args"; fi
        echo "${5%@*}@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
        if [[ ${WRONG_IMAGE:-0} == 0 ]]; then echo "$5"; fi;;
      *) exit 12;;
@@ -202,8 +203,10 @@ for d in docs:
     if d["kind"] in {"Deployment", "Job"}:
         spec = d["spec"]["template"]["spec"]
         portal = d["metadata"]["name"] == "cmapi-portal"
-        pin = os.environ["PORTAL_IMAGE" if portal else "CMAPI_IMAGE"]
-        repo, digest = pin.split("@sha256:")
+        if not portal and os.environ.get("CMAPI_LOCAL_IMAGE"):
+            repo, digest = "cmapi", os.environ["LOCAL_ID"]
+        else:
+            repo, digest = os.environ["PORTAL_IMAGE" if portal else "CMAPI_IMAGE"].split("@sha256:")
         for c in spec.get("initContainers", []) + spec["containers"]:
             assert c["image"] == "localhost/cmapi-load/" + repo.split("/")[-1] + ":" + digest
             assert c["imagePullPolicy"] == "Never"'
@@ -219,7 +222,7 @@ echo '37237f145d8138256ea25ae830f87759255665ff08f8d552fdd8224a5ec032fb  stub'
 STUB
 chmod +x "$W"/bin/*
 refused() { if "$@" >"$W/out" 2>&1; then echo "unexpected success: $*" >&2; exit 1; fi; }
-unset CMAPI_IMAGE PORTAL_IMAGE
+unset CMAPI_IMAGE CMAPI_LOCAL_IMAGE PORTAL_IMAGE
 refused "$here/up.sh"
 export CMAPI_IMAGE=ghcr.io/ephico2real2/cmapi@sha256:$digest
 export PORTAL_IMAGE=ghcr.io/ephico2real2/cmapi-portal:dev
@@ -282,6 +285,23 @@ refused env WRONG_IMAGE=1 "$here/up.sh"
 grep -Fxq "ERROR: RepoDigests lacks $CMAPI_IMAGE" "$W/out"
 if grep -Eq '^podman (tag|save) |^kind load ' "$W/args"; then exit 1; fi
 rm "$W/run"/{kubeconfig,node.id,cluster.uid,kubeconfig.sha256}
+rmdir "$W/run"
+# A PR's moving tag is resolved once before cluster creation. Only its full ID reaches Podman tag and Helm.
+export LOCAL_ID
+LOCAL_ID=$(printf '%064d' 9)
+refused env CMAPI_LOCAL_IMAGE=localhost/cmapi:pr "$here/up.sh"
+[[ ! -d $W/run ]]
+refused env -u CMAPI_IMAGE CMAPI_LOCAL_IMAGE=localhost/cmapi:pr LOCAL_ID=short "$here/up.sh"
+[[ ! -d $W/run ]]
+: >"$W/args"
+refused env -u CMAPI_IMAGE CMAPI_LOCAL_IMAGE=localhost/cmapi:pr "$here/up.sh"
+tag=localhost/cmapi-load/cmapi:$LOCAL_ID
+grep -Fxq "podman tag $LOCAL_ID $tag" "$W/args"
+grep -Fxq "loaded $tag" "$W/args"
+grep -Fxq "$tag"$'\t'"$LOCAL_ID" "$W/run/images.tsv"
+[[ -f $W/helm && $(grep -Fc "image: $tag" "$W/services") == 3 ]]
+if grep -q '^podman pull ' "$W/args"; then exit 1; fi
+rm "$W/run"/{kubeconfig,node.id,cluster.uid,kubeconfig.sha256,images.tsv} "$W"/{helm,services,repo-created,bot-secret,marker}
 rmdir "$W/run"
 : >"$W/args"
 refused env HELM_KUBEAPISERVER=https://unused.invalid HELM_KUBETOKEN=fixture HELM_KUBECAFILE=/unused \

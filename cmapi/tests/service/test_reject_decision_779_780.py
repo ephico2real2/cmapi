@@ -195,7 +195,7 @@ def test_a_database_at_0013_is_behind_this_code(monkeypatch):
     try:
         assert db.schema_status() == f"behind: at 0013, needs {REQUIRED_REVISION}"   # 0015 since #783
     finally:
-        db.engine.dispose()
+        db.dispose()
 
 
 def test_the_documented_refusals_of_a_rejection_are_the_ledgers_words():

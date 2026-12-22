@@ -1202,6 +1202,11 @@ A duration is a number with `s`, `m` or `h`, or a whole number of seconds (`_sec
 
 The chart and the plain manifests also write `mode` and `targets.<env>.utilisation`. No built code reads them: the worker runs the snapshot job in the embedded mode. The other keys of the reference file (`stepWithinInterval`, `retentionMonths`, `perZone`, `perRole`, `storage`) are designed for the capacity service and not read: the steps are 5 minutes, the rows are kept 13 months, and every snapshot has its zone and role rows. The Capacity tab reads each connected cluster's nodes through cmapi-reader, which needs `get`, `list` and `watch` on `nodes` (`deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml`); without it the cluster's nodes are `forbidden` and the tab shows the commitment against `simulatedCapacity` only. The API process watches the nodes; the worker lists them once each snapshot interval, page by page, for the snapshot (#21).
 
+The plan checks CPU and memory separately. It compares each decimal commitment ratio with the limit of 1 and the
+configured warning threshold before rounding the reported ratios to three decimal places (#1224). A ratio just above
+1 can therefore appear as `1.0` with status `exceeded`. The check refuses a change only if it increases a
+resource that would be over its limit.
+
 ## `placement.yaml`
 
 Optional (#21). The weights of the placement score and the term of a placement's hold (docs/02, "Placement"). Without the file

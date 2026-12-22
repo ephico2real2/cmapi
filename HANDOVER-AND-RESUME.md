@@ -788,10 +788,13 @@ the rulings and merges on green.
 
 ### 4. How to run things here (lessons of 2026-11-23)
 
-- **The idle gate.** Gate a test run on two things: no other suite running (`pgrep -f "[p]ytest.*tests/service"` and
-  `pgrep -f "[n]pm test"` find nothing), and the 1-minute load under **16**. The old limit of 8 sat below the CRC VM's
-  own floor (9 to 12 with no suite running), so three agents waited 50 to 108 minutes. Check each agent at its due time;
-  a gate wait longer than one suite (about 35 minutes) is a stall.
+- **The idle gate.** Start a test run when no other suite is running and the 1-minute load is under **16**.
+  A service suite is running when `pgrep -f 'pytest .*tests/service' | xargs -n1 ps -o comm= -p | grep -qi python`
+  succeeds: the processes whose arguments name the suite, kept only when their program is Python. A Codex prompt that
+  mentions `pytest tests/service` runs in node, so it no longer blocks the run, and a flag before `-m pytest`
+  (`python -W ignore -m pytest`) still counts (#1219). Check the portal with `pgrep -f "[n]pm test"`. The old limit
+  of 8 sat below the CRC VM's own floor (9 to 12 with no suite running), so three agents waited 50 to 108 minutes.
+  Check each agent at its due time; a gate wait longer than one suite (about 35 minutes) is a stall.
 - **The Bash tool is zsh:** `for x in $LIST` and `set -- $b` do not word-split. Use arrays, or a script file run with bash.
 - **Codex jobs.** Look up a job from the folder it started in. The companion script is
   `~/.claude/plugins/cache/*/codex/*/scripts/codex-companion.mjs`, used as `status <job>` and `result <job>`.

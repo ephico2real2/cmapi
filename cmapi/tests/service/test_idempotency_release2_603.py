@@ -227,7 +227,6 @@ def test_rows_that_a_0007_pod_wrote_replay_for_their_caller_after_0009(empty_sch
         _directory(ctx)
         by_service = client.post(URL, json=body, headers=_service(keys, "old-pod-svc")).json()["requestId"]
         own = client.post(URL, json=OTHER, headers=_ola(keys, "old-pod-ola")).json()["requestId"]
-        ctx.db.engine.dispose()
 
     _run(empty_schema, "0008", "--downgrade")
     with psycopg.connect(empty_schema, autocommit=True) as c:
@@ -244,7 +243,6 @@ def test_rows_that_a_0007_pod_wrote_replay_for_their_caller_after_0009(empty_sch
         assert again.status_code == 202 and again.json()["requestId"] == own, again.text
         hers = client.post(URL, json={**OTHER, "namespace": "audit-dev"}, headers=_ola(keys, "old-pod-svc"))
         assert hers.status_code == 202 and hers.json()["requestId"] not in (by_service, own), hers.text
-        ctx.db.engine.dispose()
 
 
 def _plans(statements, url):
@@ -298,7 +296,7 @@ def test_a_database_at_release_1_is_behind_this_code(monkeypatch):
     try:
         assert db.schema_status() == f"behind: at 0008, needs {REQUIRED_REVISION}"
     finally:
-        db.engine.dispose()
+        db.dispose()
 
 
 def test_the_database_refuses_a_keyed_row_with_no_caller(world):

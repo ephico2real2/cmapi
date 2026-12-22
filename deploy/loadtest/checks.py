@@ -168,10 +168,17 @@ def budget_ms(route):
     return 150 if route == "suggest" else 300
 
 
+def retry_after_share(samples, refused):
+    """One 0 or 1 per HTTP 503. No refusals or incomplete evidence means no measured share."""
+    return sum(samples) / refused if refused and len(samples) == refused else None
+
+
 def raw_budget(lines, generator, node):
     times = defaultdict(list)
     failed = Counter()
     overloaded = Counter()
+    refused = Counter()
+    retry_after = defaultdict(list)
     drops = Counter()
     points = Counter()
     for line in lines:
@@ -188,6 +195,9 @@ def raw_budget(lines, generator, node):
         if point["metric"] == "http_req_duration":
             times[route].append(value)
             failed[route] += tags.get("status") != "200"
+            refused[route] += tags.get("status") == "503"
+        elif point["metric"] == "retry_after_on_503":
+            retry_after[route].append(value)
         elif point["metric"] == "invalid_body":
             failed[route] += value
         elif point["metric"] == "overloaded":
@@ -197,6 +207,8 @@ def raw_budget(lines, generator, node):
     times["pages"] = [v for route in ROUTES[:-1] for v in times[route]]
     failed["pages"] = sum(failed[r] for r in ROUTES[:-1])
     overloaded["pages"] = sum(overloaded[r] for r in ROUTES[:-1])
+    refused["pages"] = sum(refused[r] for r in ROUTES[:-1])
+    retry_after["pages"] = [v for r in ROUTES[:-1] for v in retry_after[r]]
     reasons = []
     dropped = sum(drops.values())
     drops["pages"] = sum(drops[r] for r in ROUTES[:-1])
@@ -231,6 +243,7 @@ def raw_budget(lines, generator, node):
             evidence=evidence,
             errors=failed[route],
             overloaded=overloaded[route],
+            retryAfterOn503Share=retry_after_share(retry_after[route], refused[route]),
             dropped=drops[route],
             p95_ms=latency,
             limit_ms=limit,
@@ -248,6 +261,7 @@ def ramp_summary(lines):
     statuses = defaultdict(Counter)
     answered = Counter()
     overloaded = Counter()
+    retry_after = defaultdict(list)
     dropped = Counter()
     for line in lines:
         point = json.loads(line)
@@ -266,6 +280,8 @@ def ramp_summary(lines):
                 latencies[int(step), route].append(value)
         elif point["metric"] == "overloaded":
             overloaded[int(step)] += value
+        elif point["metric"] == "retry_after_on_503":
+            retry_after[int(step)].append(value)
         elif point["metric"] == "dropped_iterations":
             dropped[int(step)] += value
     steps = []
@@ -280,6 +296,7 @@ def ramp_summary(lines):
             errors=sum(n for status, n in statuses[number].items() if status not in ("200", "503")),
             noResponse=[route for route in ROUTES if not answered[number, route]],
             overloaded=overloaded[number],
+            retryAfterOn503Share=retry_after_share(retry_after[number], statuses[number]["503"]),
             dropped=dropped[number],
             p95_ms=latency,
             overBudget=[route for route, ms in latency.items() if ms is not None and ms >= budget_ms(route)],

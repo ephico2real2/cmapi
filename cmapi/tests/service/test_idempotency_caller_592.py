@@ -506,7 +506,6 @@ def test_keys_written_by_this_code_replay_after_a_schema_round_trip(empty_schema
         by_service = client.post(URL, json=body, headers=_service(keys, "svc-before"))
         own = client.post(URL, json=OTHER, headers=_ola(keys, "ola-before"))
         assert by_service.status_code == 202 and own.status_code == 202, (by_service.text, own.text)
-        ctx.db.engine.dispose()
 
     _run(empty_schema, "0007", "--downgrade")
     with psycopg.connect(empty_schema, autocommit=True) as c:
@@ -521,4 +520,3 @@ def test_keys_written_by_this_code_replay_after_a_schema_round_trip(empty_schema
         assert retry.status_code == 202 and retry.json()["requestId"] == by_service.json()["requestId"], retry.text
         again = client.post(URL, json=OTHER, headers=_ola(keys, "ola-before"))
         assert again.status_code == 202 and again.json()["requestId"] == own.json()["requestId"], again.text
-        ctx.db.engine.dispose()

@@ -237,9 +237,8 @@ class SimulatedCapacity:
         ratios = {r: (totals.committed[r] + reserved[r] + deltas[r]) / limit_of(size[r], env.overcommit[r])
                   for r in deltas}
         worst = max(ratios, key=ratios.get)
-        r = float(ratios[worst])                                   # compared as before #302, in floats
-        status = "exceeded" if r > 1 else "warn" if r >= float(env.warn) else "fits"
-        over = tuple(res for res in RESOURCES if float(ratios[res]) > 1)
+        over = tuple(res for res in RESOURCES if ratios[res] > 1)
+        status = "exceeded" if over else "warn" if ratios[worst] >= env.warn else "fits"
         return CapacityResult(status, True, worst, {k: round(float(v), 3) for k, v in ratios.items()} |
                               # Reported rounded up: a restore's hold can be a fraction of a millicore or of a byte, and
                               # a hold that counts is never shown as 0 (the review of #1221, F2). The sum above is exact.
