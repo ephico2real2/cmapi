@@ -115,10 +115,10 @@ from the file. The file also creates the Namespace `cmapi-system` and the Servic
 |---|---|---|---|
 | 1 (`examples/baseline/cmapi-reader-rbac.yaml:31-33`) | core: `namespaces`, `resourcequotas`, `limitranges` | get, list, watch | Namespaces, ResourceQuotas and LimitRanges are the kinds `WatchCache` watches (`cmapi/src/cmapi/core/clients/kube.py:626`), and check 6 lists Namespaces (`cmapi/src/cmapi/core/registry.py:764-766`) |
 | 2 (`examples/baseline/cmapi-reader-rbac.yaml:34-36`) | core: `nodes` | get, list, watch | `NodeCache` watches Nodes (`cmapi/src/cmapi/core/clients/nodes.py:33`, `:114`) |
-| 3 (`examples/baseline/cmapi-reader-rbac.yaml:37-39`) | core: `pods`, `persistentvolumeclaims` | list | The delete thresholds count a namespace's pods and PVCs: `Pipeline.workload_counts` (`cmapi/src/cmapi/core/pipeline.py:337-344`) |
-| 4 (`examples/baseline/cmapi-reader-rbac.yaml:40-42`) | core: `serviceaccounts` | list | The adoption plan lists a namespace's ServiceAccounts to count what stays unmanaged: `Pipeline._unadopted_counts` (`cmapi/src/cmapi/core/pipeline.py:912-922`), over `UNADOPTED_KINDS` (`cmapi/src/cmapi/core/adoption.py:43`) |
+| 3 (`examples/baseline/cmapi-reader-rbac.yaml:37-39`) | core: `pods`, `persistentvolumeclaims` | list | The delete thresholds count a namespace's pods and PVCs: `Pipeline.workload_counts` (`cmapi/src/cmapi/core/pipeline.py:338-345`) |
+| 4 (`examples/baseline/cmapi-reader-rbac.yaml:40-42`) | core: `serviceaccounts` | list | The adoption plan lists a namespace's ServiceAccounts to count what stays unmanaged: `Pipeline._unadopted_counts` (`cmapi/src/cmapi/core/pipeline.py:918-928`), over `UNADOPTED_KINDS` (`cmapi/src/cmapi/core/adoption.py:43`) |
 | 5 (`examples/baseline/cmapi-reader-rbac.yaml:43-45`) | `rbac.authorization.k8s.io`: `roles`, `clusterroles` | get | A ServiceAccount grant reads the role it binds, by name, before it is planned (`cmapi/src/cmapi/core/access_plan.py:239`) |
-| 6 (`examples/baseline/cmapi-reader-rbac.yaml:48-50`) | `rbac.authorization.k8s.io`: `roles`, `rolebindings`, `clusterroles`, `clusterrolebindings` | list, watch | The adoption plan lists a namespace's RoleBindings in the same count (`cmapi/src/cmapi/core/pipeline.py:912-922`). The access cache lists and watches all four kinds (`core/clients/access.py:36-42`, `core/clients/access.py:207-209`) |
+| 6 (`examples/baseline/cmapi-reader-rbac.yaml:48-50`) | `rbac.authorization.k8s.io`: `roles`, `rolebindings`, `clusterroles`, `clusterrolebindings` | list, watch | The adoption plan lists a namespace's RoleBindings in the same count (`cmapi/src/cmapi/core/pipeline.py:918-928`). The access cache lists and watches all four kinds (`core/clients/access.py:36-42`, `core/clients/access.py:207-209`) |
 | 7 (`examples/baseline/cmapi-reader-rbac.yaml:51-53`) | `security.openshift.io`: `securitycontextconstraints` | list, watch | The OpenShift access cache lists and watches SCCs when the API is served (`core/clients/access.py:36-42`, `core/clients/access.py:207-209`). It serves individual SCCs from the cache |
 | 8 (`examples/baseline/cmapi-reader-rbac.yaml:54-56`) | `user.openshift.io`: `users`, `groups` | list, watch | The access cache lists and watches Users and Groups when served (`core/clients/access.py:36-42`, `core/clients/access.py:207-209`). The identity check reads `users/~`, which every authenticated user may read (`cmapi/src/cmapi/core/clients/kube.py:374-379`) |
 | 9 (`examples/baseline/cmapi-reader-rbac.yaml:57-59`) | `wgpolicyk8s.io`: `policyreports`, `clusterpolicyreports` | get, list, watch | The Policies tab's `ReportCache` watches both (`cmapi/src/cmapi/core/clients/policyreports.py:37`) |
@@ -227,7 +227,7 @@ they are kept. While any finding stands, `ThanosQuerier.query` refuses before it
   the user-workload Prometheus and the Thanos Ruler, which CRC reported at 86400 seconds beside the platform's 1296000
   (`docs/reviews/2026-12-01-issue-763/README.md`, D1).
 - **A namespace create never queries Thanos.** Only a quota change on an existing namespace reads usage
-  (`cmapi/src/cmapi/core/pipeline.py:643-650`). A test creates a namespace on PostgreSQL with `usage.source: thanos` and both
+  (`cmapi/src/cmapi/core/pipeline.py:649-656`). A test creates a namespace on PostgreSQL with `usage.source: thanos` and both
   grants missing: it is auto-approved, reaches `synced`, and makes no monitoring call; the quota change after it plans with
   usage `unavailable` (`cmapi/tests/service/test_reader_thanos_grants_724.py:463-505`).
 
