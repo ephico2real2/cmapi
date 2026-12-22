@@ -1511,14 +1511,21 @@ def quota_hard_and_unread(quota: Mapping[str, Any]) -> tuple[Mapping[str, Any] |
 
 
 def refuse_unread_quota(files: Mapping[str, str | None], ns: str, *, current: bool = False) -> None:
-    """Check the namespace's own quota and all managed quotas before sizing a change. A bad value in Git now is a
-    conflict like folder-not-yaml (#1211). A saved folder cannot be fixed in Git and still fails validation (#1199)."""
+    """Refuse a quota that a change is sized from and whose spec.hard is not a mapping or holds a value that read_quantity
+    cannot read, naming the quota and the key.
+
+    `current`: Git's folder now, which a change is sized from by the namespace's own quota alone (old_hard in
+    _plan_namespace and restore_facts). A bad value there is a conflict like folder-not-yaml, 409 folder-quota-unreadable,
+    that an edit of Git resolves (#1211). Otherwise the folder that a revert restores: the own quota and each quota
+    labelled cmapi.net/managed=true, which restore_facts counts (quota_facts), 422 validation-failed (#1199). A revert
+    reads the saved plan's prev folder on every attempt (jobs/open_pr.py, open_revert), and editing Git does not change it."""
     located = quotas_with_paths(files)
     quotas = [q for _, q in located]
     own = own_quota(quotas, ns)
     for path, quota in located:
         meta = quota.get("metadata") or {}
-        if quota is not own and (meta.get("labels") or {}).get(MANAGED) != "true":
+        managed = (meta.get("labels") or {}).get(MANAGED) == "true"
+        if quota is not own and (current or not managed):
             continue
         hard, unread = quota_hard_and_unread(quota)
         if hard is None:

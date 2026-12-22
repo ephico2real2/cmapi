@@ -70,3 +70,21 @@ def test_sizes_merged_over_an_unread_quota_are_refused(world, value):
                             headers={**auth(keys, "ola", **OLA), "If-Match": tag})
     assert response.status_code == 409, response.text
     assert response.json()["code"] == "folder-quota-unreadable"
+
+
+def test_another_managed_quota_that_the_change_does_not_size(world):
+    """The current folder is sized from the namespace's own quota alone: another quota that cmapi manages is kept as Git
+    holds it and counted from the live cluster (capacity_ledger.quota_facts), so its value refuses no change of a label."""
+    client, ctx, git, kube, validator, keys = world
+    created(world)
+    main = git.branches["main"]
+    other = yaml.safe_load(main[QUOTA_FILE])
+    other["metadata"]["name"] = "payments-dev-objects"
+    other["metadata"]["annotations"].pop("cmapi.net/tier-hash")
+    other["spec"]["hard"] = {"requests.cpu": "1e400"}
+    path = QUOTA_FILE.replace(OWN, "payments-dev-objects")
+    main[path] = yaml.safe_dump(other, sort_keys=False)
+    git._sha("main")
+    response = patch(world, LABEL, dry_run=True)
+    assert response.status_code == 200, response.text
+    assert path not in response.json()["changes"]
