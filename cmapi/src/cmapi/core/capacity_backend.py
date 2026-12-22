@@ -240,7 +240,10 @@ class SimulatedCapacity:
         r = float(ratios[worst])                                   # compared as before #302, in floats
         status = "exceeded" if r > 1 else "warn" if r >= float(env.warn) else "fits"
         return CapacityResult(status, True, worst, {k: round(float(v), 3) for k, v in ratios.items()} |
-                              {"reserved": {"cpu": float(reserved["cpu"]), "memory": int(reserved["memory"])},
+                              # Reported rounded up: a restore's hold can be a fraction of a millicore or of a byte, and
+                              # a hold that counts is never shown as 0 (the review of #1221, F2). The sum above is exact.
+                              {"reserved": {"cpu": float(_ceil(reserved["cpu"], 3)),
+                                            "memory": int(_ceil(reserved["memory"], 0))},
                                "source": basis, "clusterId": cluster_id}, increase)
 
     def _holds(self, cluster_id: str, session: Session | None, exclude: str | None,
@@ -285,18 +288,21 @@ class SimulatedCapacity:
     def reserve(self, session: Session, request_id: str, cluster_id: str, hold: CapacityHold, term: timedelta, *,
                 placement_id: str | None = None) -> None:
         """Take the hold of a recorded request, after `reserve_check` in the same transaction. The hold's amounts are rounded up
-        to the columns' scale (millicores, bytes), never down; its targets down, so that the live quota reaches them. With
+        to the columns' scale (millicores, bytes), never down; its targets down, so that the live quota reaches them. A
+        restore's targets are rounded up instead: its increase is read as target less live, and a target rounded down
+        counted less than the restore raises (31.9995 cores stored as 31.999; the review of #1221, F1). With
         `placement_id`, the placement's hold becomes the request's (#21). The plan and the submit are one call, so a placement
         that another create claimed or that lapsed in between refuses this one with 422 placement-not-found, and the caller's
         transaction, the request's row with it, is undone: a placement serves one create."""
         repo = ReservationRepo(session)
         repo.reclaim(cluster_id)
         now = utcnow()
+        round_target = _ceil if hold.restore else _floor
         row = CapacityReservationRow(
             request_id=request_id, cluster_id=cluster_id, namespace=hold.namespace, cpu=_ceil(hold.cpu, 3),
             memory=int(_ceil(hold.memory, 0)), pods=hold.pods,
-            target_cpu=None if hold.target_cpu is None else _floor(hold.target_cpu, 3),
-            target_memory=None if hold.target_memory is None else int(_floor(hold.target_memory, 0)),
+            target_cpu=None if hold.target_cpu is None else round_target(hold.target_cpu, 3),
+            target_memory=None if hold.target_memory is None else int(round_target(hold.target_memory, 0)),
             restore=hold.restore, created_at=now, expires_at=now + term)
         if placement_id is None:
             repo.hold(row)

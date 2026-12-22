@@ -7,19 +7,23 @@ increase: another request was answered `fits`, and the revert was approved, at 1
 
 Now the row says `restore`, and each read counts `max(target - live, 0)` for it. A plan's hold keeps its stored amount.
 The first two tests are the probe of the review of #1216 (workbench notes-1216-r1/test_after_submit_probe_1216.py)."""
+from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
 import psycopg
+import pytest
+import yaml
 
-from cmapi.core.capacity_backend import held
+from cmapi.core.capacity_backend import CapacityHold, held
+from cmapi.core.db.models import ChangeRequestRow
 from cmapi.worker import Worker
 from test_capacity_reservations_62 import holds
-from test_catalog_drift_710 import NAME, OWN, created, patch
-from test_flow import AMY, OPAL, auth
+from test_catalog_drift_710 import NAME, OWN, QUOTA_FILE, created, patch
+from test_flow import AMY, OLA, OPAL, auth
 from test_quota_list_bad_row_1159_1167 import load, seed
 from test_review_h_tools_migrate import empty_schema, migrate  # noqa: F401 (fixture)
-from test_revert_sizing import lowered_then_sync_failed, view
+from test_revert_sizing import lowered_then_sync_failed, revert_once, view
 
 GI = 2**30
 QUOTA = ("ResourceQuota", NAME, OWN)
@@ -151,6 +155,67 @@ def test_the_hold_of_a_plan_is_unchanged_when_the_live_quota_moves(world):
         load(ctx)
         cap = ctx.pipeline.capacity.check("CRC", "dev", 0, 0, namespace="third")
         assert cap.detail["reserved"] == {"cpu": 24.0, "memory": 48 * GI}, (cpu, cap.detail)
+
+
+# ---- fractional quantities (the review of #1221 by Codex gpt-6.3-astra, F1 and F2)
+
+@pytest.mark.parametrize("resource,target,other", [
+    ("requests.cpu", "31.9995", "96.001"),
+    ("requests.memory", "68719476735.5", "274877906945"),
+])
+def test_fractional_restore_cannot_cross_the_limit(world, resource, target, other):
+    """Reviewer 1's test. The restore's target is a fraction of a millicore, or of a byte, under large's. Rounded down as a
+    plan's target is, it read 31.999 cores, and 96.001 + 31.999 was approved as exactly 128 while 128.0005 is committed."""
+    _, ctx, _, kube, _, _ = world
+    low = lowered_then_sync_failed(world)
+    with ctx.db.session() as s:
+        request = s.get(ChangeRequestRow, low)
+        prev = dict(request.plan["prev"])
+        quota = yaml.safe_load(prev[QUOTA_FILE])
+        quota["spec"]["hard"][resource] = target
+        prev[QUOTA_FILE] = yaml.safe_dump(quota, sort_keys=False)
+        request.plan = {**request.plan, "prev": prev}
+    rid = revert_once(world, low)
+    assert rid
+    assert view(world, rid)["status"] == "pending_approval"
+    seed(kube, "other", {resource: other}, {})
+    load(ctx)
+    cap = ctx.pipeline.capacity.check("CRC", "dev", 0, 0, namespace="third")
+    answers = approve_until_decided(world, rid)
+    assert cap.status == "exceeded", cap.detail
+    assert answers[-1][1:] == (422, "capacity-exceeded"), answers
+    assert view(world, rid)["status"] == "pending_approval"
+
+
+def test_a_restore_target_is_stored_rounded_up_and_counts_under_one_unit_once_live(world):
+    """What rounding up costs: with the exact quota live (31.9995 cores, 64Gi less half a byte), the hold still counts the
+    rounding, half a millicore and half a byte, until the request releases it. It never counts less than the restore raises."""
+    _, ctx, _, _, _, _ = world
+    created(world)
+    rid = patch(world, {"labels": {"cmapi.net/cost-center": "cc-9000"}}, dry_run=False).json()["requestId"]
+    cpu, memory = Decimal("31.9995"), Decimal("68719476735.5")
+    with ctx.db.session() as s:
+        ctx.pipeline.capacity.reserve(s, rid, "CRC", CapacityHold("restored", Decimal(0), Decimal(0), 0, cpu, memory, True),
+                                      timedelta(hours=1))
+    [hold] = holds(ctx)
+    assert (hold.target_cpu, hold.target_memory) == (32, 64 * GI)
+    exact = {"restored": {"cpu": cpu, "memory": memory}}
+    assert held([hold], exact) == {"cpu": Decimal("0.0005"), "memory": Decimal("0.5")}
+    assert held([hold], {"restored": {"cpu": Decimal(8), "memory": Decimal(16 * GI)}}) == {"cpu": 24, "memory": 48 * GI}
+
+
+def test_fractional_restore_reservation_is_reported_rounded_up(world):
+    """Reviewer 1's test. The live quota is 0.4 millicores and half a byte under the restore's target: the check counts
+    that, so POST /capacity:check does not report 0 reserved."""
+    client, ctx, _, kube, _, keys = world
+    revert_opened_while_large_is_live(world, then_small_syncs=False)
+    kube.objects[QUOTA] = {**kube.objects[QUOTA],
+                           "spec": {"hard": {"requests.cpu": "31.9996", "requests.memory": "68719476735.5"}}}
+    load(ctx)
+    response = client.post("/api/v1/capacity:check", json={"clusterId": "CRC", "tier": "small"},
+                           headers=auth(keys, "ola", **OLA))
+    assert response.status_code == 200, response.text
+    assert response.json()["reserved"] == {"cpu": 1, "memory": 1}
 
 
 # ---- migration 0022
