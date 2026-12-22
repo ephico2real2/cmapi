@@ -621,10 +621,10 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/metadata.py|1434-1434": [
   "            raise Problem.forbidden(f\"{_operator_only_reason((sources or {}).get('environment'))} Keys: {keys}.\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1126-1126": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1127-1127": [
   "            requirement=requirement_to_json(req), requester=plan.requester.record(), requester_sub=plan.requester.sub,"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1258-1258": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1259-1259": [
   "        self.cfg.roles.require(who, \"namespaces:create\" if action == \"create\" else \"namespaces:write\", env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|206-213": [
@@ -646,10 +646,10 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|455-455": [
   "        operator = self.cfg.roles.is_operator(who, env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|834-834": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|835-835": [
   "        self.cfg.roles.require(who, \"namespaces:write\", env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|957-957": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|958-958": [
   "        self.cfg.roles.require(who, permission, env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|166-166": [
@@ -1866,7 +1866,7 @@
   "            return (len(client.list(\"Pod\", namespace=ns)[\"items\"]),",
   "                    len(client.list(\"PersistentVolumeClaim\", namespace=ns)[\"items\"]))"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|649-656": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|650-657": [
   "        # A quota change on an existing namespace reads its live 14-day usage (docs/01, \"Quota changes on existing namespaces\");",
   "        # nothing else does: \"Never queried while creating a namespace or setting its first quota\" (docs/01, Thanos on onboarding).",
   "        usage_view, usage_facts = None, {}",
@@ -1876,7 +1876,7 @@
   "            if old_hard.keys() != hard.keys() or any(qty(old_hard[k]) != qty(hard[k]) for k in hard):",
   "                usage_view, usage_facts = plan_usage(self.usage.namespace(cluster_id, ns), old_hard, hard)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|918-928": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|919-929": [
   "    def _unadopted_counts(self, cluster_id: str, ns: str) -> dict[str, int | None]:",
   "        \"\"\"D2: how many ServiceAccounts and RoleBindings the namespace has, which the adoption leaves unmanaged. A kind that",
   "        cannot be read is null (not known), never 0.\"\"\"",
@@ -2011,7 +2011,7 @@
   "            app = ArgoCdSignal(reader, ctx.delivery.argocd_namespace,",
   "                               application_name(ctx.delivery.argocd_root_application, row.cluster_id, row.namespace)).status(row.cluster_id)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|349-375": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|351-377": [
   "def _retention(ctx: Any, cid: str, st: Any) -> Checked:",
   "    \"\"\"The Thanos Route answers and the platform Prometheus keeps at least MIN_RETENTION_DAYS (capacity/retention.py), read",
   "    as the usage reads are. An instance that reads no usage (capacity.yaml usage.source none) never reaches Thanos, and its",
@@ -2535,7 +2535,7 @@
   "            return (len(client.list(\"Pod\", namespace=ns)[\"items\"]),",
   "                    len(client.list(\"PersistentVolumeClaim\", namespace=ns)[\"items\"]))"
  ],
- "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/pipeline.py|918-928": [
+ "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/pipeline.py|919-929": [
   "    def _unadopted_counts(self, cluster_id: str, ns: str) -> dict[str, int | None]:",
   "        \"\"\"D2: how many ServiceAccounts and RoleBindings the namespace has, which the adoption leaves unmanaged. A kind that",
   "        cannot be read is null (not known), never 0.\"\"\"",
@@ -3588,7 +3588,7 @@
   "",
   "    s = ctx.settings"
  ],
- "docs/24-cluster-onboarding.md|cmapi/src/cmapi/ops/__init__.py|204-209": [
+ "docs/24-cluster-onboarding.md|cmapi/src/cmapi/ops/__init__.py|206-211": [
   "    files, sha = ctx.pipeline.read_folder(cid, ns)",
   "    if not files:",
   "        return StepResult.skipped(\"the folder holds no manifest\", outcome=\"empty\")",
@@ -3596,7 +3596,7 @@
   "    # ends a request does since #753 B4: a watch that missed an event would report a rebuilt cluster as matching.",
   "    read = read_plan(_live(ctx.registry.cache(cid).client), ns, files, None, **_rules(ctx))"
  ],
- "docs/24-cluster-onboarding.md|cmapi/src/cmapi/ops/__init__.py|395-405": [
+ "docs/24-cluster-onboarding.md|cmapi/src/cmapi/ops/__init__.py|397-407": [
   "    ns, name = d.argocd_namespace, application_name(template, cid, \"\")",
   "    label, facts = f\"root Application {ns}/{name}\", {\"rootApplication\": {\"namespace\": ns, \"name\": name}}",
   "    client = st.client                  # once: the registry clears it when the cluster drops (#402)",
