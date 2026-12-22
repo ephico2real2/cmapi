@@ -159,3 +159,10 @@ def test_revert_that_raises_only_memory_is_opened_while_cpu_is_over(world):
     approve_all(world, rid)
     assert view(world, rid)["status"] == "approved"
 
+
+def test_a_change_over_the_limit_waits_for_a_person(over_limit):
+    """dev's count for a change is 0, so a label change on a cluster that fits needs nobody. Over the limit, the engine adds
+    the approver that `capacity == "warn"` adds near it (approvals.py, _added; #1223)."""
+    response = patch(over_limit, LABEL, dry_run=False)
+    assert response.status_code == 202, response.text
+    assert response.json()["status"] == "pending_approval", response.json()

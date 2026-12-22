@@ -7,7 +7,8 @@ decide(facts) turns a plan's facts into a Requirement, evaluated in this order:
    Skipped for an expiry delete (reason expired).
 3. Thresholds: each `when:` that is true adds approvers (its group, or defaults.group). An adoption (plugin adoption) that
    no rule gives an approver gets one of defaults.group: an unmanaged namespace is never taken over without a person
-   (story #26, the adoption design's D10).
+   (story #26, the adoption design's D10). So does a plan on a cluster over its capacity limit (capacity exceeded) that
+   no rule reading `capacity` answers (#1223).
 4. Auto-approval: when the master switch is on, the kill switch is off, a policy matches and every
    fixed guard and the policy's own guards pass, the request is approved by auto:<policy>. A request with a value
    beyond its tier (fact beyondTier) is covered only by a policy whose match says beyondTier: true.
@@ -205,6 +206,12 @@ class ApprovalRules:
             out.append((Slot(g, 1, "Quota below what pods request"),
                         f"quota below what pods request, and no rule reads quotaBelowRequested: +1 {g}",
                         frozenset({"quotaBelowRequested"})))
+        if facts.get("capacity") == "exceeded" and not any("capacity" in names for _, _, names in out):
+            # Before #1223 a plan on a cluster over its limit was refused, so a file that reads only `capacity == "warn"`
+            # never answered it, and would ask less of such a cluster than of one near its limit. Answered as above.
+            g = self.defaults["group"]
+            out.append((Slot(g, 1, "Cluster over its capacity limit"),
+                        f"cluster over its capacity limit, and no rule answers it: +1 {g}", frozenset({"capacity"})))
         if facts.get("beyondTier") and not any(names & BEYOND_FACTS for _, _, names in out):
             g = self.defaults["group"]
             out.append((Slot(g, 1, "Value beyond the tier"), f"beyond the tier, and no rule reads beyondTier: +1 {g}",
