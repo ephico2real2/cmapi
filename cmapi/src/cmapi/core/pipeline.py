@@ -466,7 +466,6 @@ class Pipeline:
         etag = folder_etag(prev_files)
         if action != "create":
             check_if_match(if_match, etag, "change")
-        quotas = refuse_unread_quota(prev_files, ns, current=True)
         cur_l, cur_a = self._kept_metadata(prev_ns, "label"), self._kept_metadata(prev_ns, "annotation")
         labels, anns = dict(body.get("labels") or {}), dict(body.get("annotations") or {})
         if body.get("replaceMetadata"):
@@ -499,6 +498,7 @@ class Pipeline:
         try:
             old_tier = (prev_ns or {}).get("metadata", {}).get("labels", {}).get("cmapi.net/tier")
             old_exp = (prev_ns or {}).get("metadata", {}).get("annotations", {}).get("cmapi.net/expires-at")
+            quotas = objects_of(prev_files, "ResourceQuota")
             old_rq = own_quota(quotas, ns)
             old_quota = _hard(old_rq)
             custom_before = bool(old_tier) and self.cfg.tiers.resolve(env, old_tier).custom
@@ -511,6 +511,7 @@ class Pipeline:
             if sizing:
                 if len(quotas) > 1:
                     raise several_quotas(ns, quotas, kept=quotas_kept(quotas, ns))
+                refuse_unread_quota(prev_files, ns, current=True)       # the sizes merge over Git's quota (#1211)
                 # PUT or PATCH .../quota: the sizable values, the whole set or merged over Git's, decide the tier.
                 # Merged over the bounds that Git's quota enforces: a quota that bounds CPU by `cpu`, alone or tighter than
                 # its `requests.cpu` (an adopted one), keeps that bound when the request names another key (binding_hard).
@@ -529,6 +530,10 @@ class Pipeline:
             # limits that sends none still changes them: it removes every override.
             changes_quota = action == "create" or sizing or bool(quota) or moved or bool(limits) or bool(body.get("replaceLimits"))
             quotas_held = quotas_kept(quotas, ns, changes_quota=changes_quota, existing_custom=custom_before)
+            if not quotas_held:
+                # The change is sized from Git's own quota (old_hard below), so a value that cmapi cannot read refuses it
+                # (#1211). A quota kept as Git holds it is read by nothing here, and refuses no change of a label or expiry.
+                refuse_unread_quota(prev_files, ns, current=True)
             if len(quotas) > 1 and (quota or moved or (quotas_held and (limits or body.get("replaceLimits")))):
                 raise several_quotas(ns, quotas, kept=quotas_held)
             # A change that sends no expiry keeps the date that Git holds, also where expiration is off now (#479).
@@ -1505,7 +1510,7 @@ def quota_hard_and_unread(quota: Mapping[str, Any]) -> tuple[Mapping[str, Any] |
     return hard, sorted((k for k, v in hard.items() if read_quantity(v) is None), key=str)
 
 
-def refuse_unread_quota(files: Mapping[str, str | None], ns: str, *, current: bool = False) -> list[dict[str, Any]]:
+def refuse_unread_quota(files: Mapping[str, str | None], ns: str, *, current: bool = False) -> None:
     """Check the namespace's own quota and all managed quotas before sizing a change. A bad value in Git now is a
     conflict like folder-not-yaml (#1211). A saved folder cannot be fixed in Git and still fails validation (#1199)."""
     located = quotas_with_paths(files)
@@ -1529,7 +1534,6 @@ def refuse_unread_quota(files: Mapping[str, str | None], ns: str, *, current: bo
             raise Problem.conflict("folder-quota-unreadable", f"cmapi cannot read {field} in {path}. Correct it in Git, "
                                                               "then send the request again", paths=[path])
         raise Problem.unprocessable("validation-failed", f"{field} {reason}: the folder that holds it is not restored")
-    return quotas
 
 
 def not_adoptable(ns: str, where: Standing) -> Problem:
@@ -1629,7 +1633,9 @@ def exposure_raised(old: Mapping[str, str], new: Mapping[str, str]) -> list[str]
 def _hard(doc: Mapping[str, Any] | None) -> dict[str, str] | None:
     if not doc:
         return None
-    return {k: str(v) for k, v in (doc.get("spec", {}).get("hard") or {}).items()}
+    # A spec.hard that is not a mapping reads as none here; a plan that sizes from it refuses it (refuse_unread_quota).
+    hard, _ = quota_hard_and_unread(doc)
+    return {k: str(v) for k, v in (hard or {}).items()}
 
 
 def _merge_limits(approved: Mapping[str, str], asked: Mapping[str, Any] | None) -> dict[str, dict[str, dict[str, str]]] | None:
