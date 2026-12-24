@@ -112,41 +112,103 @@ def test_demo_prints_a_plain_text_http_error(demo, monkeypatch, capsys):
 def test_run_sh_downloads_the_kyverno_that_the_image_pins(ex):
     """run.sh puts its kyverno on PATH for the unit tests, and they require the image's version (test_policygen.py)."""
     pin = re.search(r"^ARG KYVERNO_VERSION=(\S+)$", (ex.parent / "cmapi/Containerfile").read_text(), re.M).group(1)
-    assert f"KYVERNO_VER={pin} " in (ex / "local/run.sh").read_text()
+    assert re.search(rf"\bKYVERNO_VER={re.escape(pin)}(?=\s|$)", (ex / "local/run.sh").read_text())
     install = (ex / "local/INSTALL.md").read_text()
     assert f"| Kyverno CLI | {pin.removeprefix('v')}," in install
     assert f"download/{pin}/kyverno-cli_{pin}_" in install
 
 
-def test_run_sh_runs_keycloak_in_a_container_when_java_does_not_run(ex, tmp_path):
-    """macOS has /usr/bin/java with no JDK installed. That stub fails, so the Keycloak tarball could not start."""
-    stub = tmp_path / "bin/java"
-    stub.parent.mkdir()
-    stub.write_text("#!/bin/sh\necho 'Unable to locate a Java Runtime.' >&2\nexit 1\n")
-    stub.chmod(0o755)
-    env = {"PATH": f"{stub.parent}:/usr/bin:/bin", "HOME": str(tmp_path), "CMAPI_STACK": str(tmp_path / "stack"),
-           "CLUSTER": "kind"}
-    out = subprocess.run(["bash", str(ex / "local/run.sh"), "status"], env=env, capture_output=True, text=True,
-                         timeout=60).stdout
-    assert re.search(r"^keycloak +docker ", out, re.M), out
+def stub(path, body=""):
+    path.write_text(f'#!/bin/sh\necho "{path.name} $*" >> "$CMAPI_STACK/calls.log"\n{body}\n')
+    path.chmod(0o755)
 
 
-def test_run_sh_demo_starts_from_fresh_data(ex, tmp_path):
-    """`./run.sh demo` after `./run.sh` met payments-dev from the last run: 409 namespace-exists at step 4."""
-    stubs, stack, log = tmp_path / "bin", tmp_path / "stack", tmp_path / "calls.log"
-    (stack / "venv/bin").mkdir(parents=True)
-    stubs.mkdir()
-    for name in ("kubectl", "pkill", "curl", "sleep"):
-        (stubs / name).write_text(f'#!/bin/sh\necho "{name} $*" >> {log}\n')
-    (stack / "venv/bin/python").write_text(f'#!/bin/sh\necho "python $*" >> {log}\n')
-    for f in [*stubs.iterdir(), stack / "venv/bin/python"]:
-        f.chmod(0o755)
-    env = {"PATH": f"{stubs}:/usr/bin:/bin", "HOME": str(tmp_path), "CMAPI_STACK": str(stack), "CLUSTER": "kind",
-           "KEYCLOAK": "docker"}
-    script = tmp_path / "local/run.sh"           # a copy, so that run_demo's transcript.txt is written here
-    script.parent.mkdir()
+@pytest.fixture
+def run_sh(ex, tmp_path):
+    # Copy the script so run_demo writes its transcript here.
+    script = tmp_path / "run.sh"
     script.write_text((ex / "local/run.sh").read_text())
-    subprocess.run(["bash", str(script), "demo"], env=env, capture_output=True, text=True, timeout=60, check=True)
-    calls = log.read_text().splitlines()
-    reset = calls.index("kubectl delete ns -l cmapi.net/managed=true --wait=true")
-    assert calls.index("pkill -f uvicorn app:app") < reset < calls.index("python demo.py")
+    (tmp_path / "git").mkdir()
+    (tmp_path / "git/old").touch()
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "venv/bin").mkdir(parents=True)
+    stub(tmp_path / "bin/java", "echo 'Unable to locate a Java Runtime.' >&2\nexit 1")
+    stub(tmp_path / "bin/kyverno", 'test "$1" = version && echo "Version: v1.20.0"')
+    stub(tmp_path / "bin/kubectl")
+    stub(tmp_path / "bin/pkill")
+    stub(tmp_path / "bin/sleep", "exec /bin/sleep 0.1")
+    stub(tmp_path / "bin/curl", 'test -f "$CMAPI_STACK/uvicorn.pid"')
+    stub(tmp_path / "venv/bin/python", """
+if [ "$2" = uvicorn ]; then
+    echo $$ > "$CMAPI_STACK/uvicorn.pid"
+fi
+""")
+
+    def run(command, **options):
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "CMAPI_STACK": str(tmp_path),
+               "CLUSTER": "kind", **options}
+        result = subprocess.run(["bash", str(script), command], env=env, capture_output=True, text=True, timeout=60)
+        return result, (tmp_path / "calls.log").read_text().splitlines()
+
+    return run
+
+
+def test_run_sh_runs_keycloak_in_a_container_when_java_does_not_run(run_sh, tmp_path):
+    """macOS has /usr/bin/java with no JDK installed. That stub fails, so the Keycloak tarball could not start."""
+    stub(tmp_path / "bin/curl", "exit 1")
+    result, _ = run_sh("status")
+    assert result.returncode == 0, result.stderr
+    assert re.search(r"^keycloak +docker ", result.stdout, re.M), result.stdout
+
+
+DELETE = "kubectl delete ns -l cmapi.net/managed=true --wait=true"
+
+
+@pytest.mark.parametrize("cluster,options,delete", [
+    ("kind", {}, True),
+    ("existing", {}, False),
+    ("existing", {"CMAPI_RESET": "yes"}, True),
+])
+def test_run_sh_demo_starts_from_fresh_data(run_sh, tmp_path, cluster, options, delete):
+    """The demo reuses fixed names and the API keeps requests in memory."""
+    result, calls = run_sh("demo", CLUSTER=cluster, **options)
+    assert result.returncode == 0, result.stderr
+    assert not (tmp_path / "git/old").exists()
+    assert not any(call.startswith("pkill ") for call in calls)
+    starts = [i for i, call in enumerate(calls) if call.startswith("python -m uvicorn ")]
+    assert len(starts) == 1
+    assert starts[0] < calls.index("python demo.py")
+    assert (tmp_path / "run/cmapi.pid").read_text() == (tmp_path / "uvicorn.pid").read_text()
+    if delete:
+        assert calls.index(DELETE) < starts[0]
+    else:
+        assert not any(call.startswith("kubectl delete ") for call in calls)
+
+
+def test_run_sh_demo_stops_for_another_api(run_sh, tmp_path):
+    stub(tmp_path / "bin/curl", "exit 0")
+    result, calls = run_sh("demo")
+    assert result.returncode != 0
+    assert "another API is running on :8000; stop it first" in result.stderr
+    assert (tmp_path / "git/old").exists()
+    assert not any(call.startswith(("pkill ", "kubectl delete ", "python ")) for call in calls)
+
+
+def test_run_sh_demo_stops_when_namespace_delete_fails(run_sh, tmp_path):
+    stub(tmp_path / "bin/kubectl", "exit 1")
+    result, calls = run_sh("demo")
+    assert DELETE in calls
+    assert result.returncode != 0
+    assert (tmp_path / "git/old").exists()
+    assert "python demo.py" not in calls
+
+
+@pytest.mark.parametrize("command", ["test", "demo"])
+def test_run_sh_replaces_old_kyverno(run_sh, tmp_path, command):
+    stub(tmp_path / "bin/kyverno", 'echo "Version: v1.16.2"')
+    stub(tmp_path / "bin/curl", "exit 1")
+    result, calls = run_sh(command)
+    assert "kyverno version" in calls
+    assert any("download/v1.20.0/kyverno-cli_v1.20.0_" in call for call in calls)
+    assert result.returncode != 0
+    assert not any(call.startswith("python ") for call in calls)
