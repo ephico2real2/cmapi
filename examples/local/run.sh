@@ -4,7 +4,7 @@
 #
 #   ./run.sh                start everything, run the unit tests and the end-to-end demo
 #   ./run.sh up             start everything, no demo
-#   ./run.sh demo           run demo.py against a running stack (writes transcript.txt)
+#   ./run.sh demo           run demo.py against a running stack, from fresh data (writes transcript.txt)
 #   ./run.sh test           run the unit tests
 #   ./run.sh status         what is running, and where
 #   ./run.sh stop           stop the API, Keycloak and k3s (a kind cluster keeps running)
@@ -14,13 +14,14 @@
 #   CLUSTER=k3s|kind|existing   k3s: Linux, root, no registry needed (the default when root on Linux)
 #                               kind: Docker or Podman, Linux or macOS (the default otherwise)
 #                               existing: the cluster KUBECONFIG / CMAPI_KUBE_CONTEXT point at
-#   KEYCLOAK=tarball|docker     tarball: Java 21 (the default when java is on PATH); docker: the
-#                               quay.io/keycloak/keycloak image
+#   KEYCLOAK=tarball|docker     tarball: needs Java 21 (default when java -version succeeds)
+#                               docker: uses quay.io/keycloak/keycloak otherwise
 #   CMAPI_STACK=<dir>           downloads, logs, Git repositories (/opt/stack as root, else ~/.cmapi-local)
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-KC_VER=26.0.7 K3S_VER=v1.31.4+k3s1 KUBE_VER=v1.31.4 KIND_VER=v0.26.0 KYVERNO_VER=v1.16.2 KUBECONFORM_VER=v0.6.7
+KC_VER=26.0.7 K3S_VER=v1.31.4+k3s1 KUBE_VER=v1.31.4 KIND_VER=v0.26.0 KYVERNO_VER=v1.20.0 KUBECONFORM_VER=v0.6.7
+# KYVERNO_VER is the image's pin (ARG KYVERNO_VERSION in cmapi/Containerfile): the unit tests require that version.
 GH=https://github.com
 
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
@@ -33,10 +34,18 @@ mkdir -p "$BIN" "$LOGS" "$RUN"
 export PATH="$BIN:$PATH"
 
 if [[ -z "${CLUSTER:-}" ]]; then CLUSTER=$([[ $OS == linux && $ROOT == yes ]] && echo k3s || echo kind); fi
-if [[ -z "${KEYCLOAK:-}" ]]; then KEYCLOAK=$(command -v java >/dev/null && echo tarball || echo docker); fi
+# `java -version`, not `command -v java`: macOS has a /usr/bin/java stub that fails when no JDK is installed.
+if [[ -z "${KEYCLOAK:-}" ]]; then
+  if java -version >/dev/null 2>&1; then
+    KEYCLOAK=tarball
+  else
+    KEYCLOAK=docker
+  fi
+fi
 export CMAPI_CLUSTER=$CLUSTER
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
+warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 fetch() { curl -sSfL --retry 3 "$@"; }
 
@@ -53,12 +62,36 @@ case $CLUSTER in
 esac
 
 # ---------------------------------------------------------------- commands
+# Stops the API this script started: the PID in $RUN/cmapi.pid, and only while that PID is still uvicorn
+# (a PID left by a crash may belong to another program by now). Returns 1 with a warning when an API still
+# answers on :8000: reset_data stops there, and stop goes on to Keycloak and k3s.
+stop_cmapi() {
+  local pid command=""
+  if [[ -f $RUN/cmapi.pid ]]; then
+    pid=$(cat "$RUN/cmapi.pid")
+    if [[ $pid =~ ^[1-9][0-9]*$ ]]; then command=$(ps -p "$pid" -o command= 2>/dev/null || true); fi
+    if [[ $command == *"uvicorn app:app"* ]]; then
+      kill "$pid" 2>/dev/null || true
+      for _ in {1..10}; do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 1
+      done
+      if kill -0 "$pid" 2>/dev/null; then warn "cmapi (PID $pid) did not stop within 10 seconds"; return 1; fi
+    fi
+    rm -f "$RUN/cmapi.pid"
+  fi
+  if curl -s --max-time 2 -o /dev/null localhost:8000/healthz; then
+    warn "another API is running on :8000; stop it first"
+    return 1
+  fi
+}
+
 stop() {
-  for svc in cmapi keycloak k3s; do
+  stop_cmapi || true   # it has warned; Keycloak and k3s still stop
+  for svc in keycloak k3s; do
     [[ -f $RUN/$svc.pid ]] && kill "$(cat "$RUN/$svc.pid")" 2>/dev/null || true
     rm -f "$RUN/$svc.pid"
   done
-  pkill -f "uvicorn app:app" 2>/dev/null || true
   [[ $KEYCLOAK == docker ]] && docker rm -f cmapi-keycloak >/dev/null 2>&1 || true
   [[ $CLUSTER == k3s ]] && { pkill -f "k3s server" 2>/dev/null || true; }
   say "stopped"
@@ -84,10 +117,19 @@ esac
 CMD=${1:-all}
 
 # ---------------------------------------------------------------- downloads (once)
+install_kyverno() {
+  # The output is read in full first: grep -q stops at the first match, and kyverno, still writing its
+  # next lines, would die of SIGPIPE and fail the check under pipefail.
+  local have=""
+  if [[ -x $BIN/kyverno ]]; then have=$("$BIN/kyverno" version 2>/dev/null || true); fi
+  if grep -Fxq "Version: $KYVERNO_VER" <<<"$have"; then return; fi
+  local ky_arch=$ARCH
+  [[ $ARCH == amd64 ]] && ky_arch=x86_64
+  fetch "$GH/kyverno/kyverno/releases/download/$KYVERNO_VER/kyverno-cli_${KYVERNO_VER}_${OS}_${ky_arch}.tar.gz" | tar xz -C "$BIN" kyverno
+}
+
 install_tools() {
   say "tools in $BIN"
-  local ky_arch=$([[ $ARCH == amd64 ]] && echo x86_64 || echo arm64)
-  [[ -x $BIN/kyverno ]] || fetch "$GH/kyverno/kyverno/releases/download/$KYVERNO_VER/kyverno-cli_${KYVERNO_VER}_${OS}_${ky_arch}.tar.gz" | tar xz -C "$BIN" kyverno
   [[ -x $BIN/kubeconform ]] || fetch "$GH/yannh/kubeconform/releases/download/$KUBECONFORM_VER/kubeconform-$OS-$ARCH.tar.gz" | tar xz -C "$BIN" kubeconform
   if [[ $CLUSTER == k3s ]]; then
     local k3s_bin=$([[ $ARCH == amd64 ]] && echo k3s || echo k3s-arm64)
@@ -166,21 +208,24 @@ wait_ready() {
 reset_data() {
   # A fresh Git repository each run, and no cmapi-managed namespaces left from the last one. The API
   # keeps its requests in memory, so it restarts too.
-  [[ -f $RUN/cmapi.pid ]] && kill "$(cat "$RUN/cmapi.pid")" 2>/dev/null || true
-  pkill -f "uvicorn app:app" 2>/dev/null || true; sleep 1
-  rm -rf "$STACK/git"
+  stop_cmapi || die "the demo needs a fresh API on :8000"
   if [[ $CLUSTER == existing && "${CMAPI_RESET:-no}" != yes ]]; then
     say "existing cluster: leaving cmapi.net/managed=true namespaces alone (CMAPI_RESET=yes to delete them)"
   else
-    $CMAPI_KUBECTL ${CMAPI_KUBE_CONTEXT:+--context $CMAPI_KUBE_CONTEXT} delete ns -l cmapi.net/managed=true --wait=true >/dev/null 2>&1 || true
+    $CMAPI_KUBECTL ${CMAPI_KUBE_CONTEXT:+--context $CMAPI_KUBE_CONTEXT} delete ns -l cmapi.net/managed=true --wait=true >/dev/null
   fi
+  rm -rf "$STACK/git"
 }
 
 start_cmapi() {
   if curl -sf -o /dev/null localhost:8000/healthz; then say "cmapi already up on :8000"; return; fi
   say "cmapi API on :8000"
-  (cd "$HERE" && PYTHONPATH=../src:. nohup "$STACK/venv/bin/python" -m uvicorn app:app --port 8000 \
-    > "$LOGS/cmapi.log" 2>&1 & echo $! > "$RUN/cmapi.pid")
+  (
+    cd "$HERE"
+    PYTHONPATH=../src:. nohup "$STACK/venv/bin/python" -m uvicorn app:app --port 8000 \
+      > "$LOGS/cmapi.log" 2>&1 &
+    echo $! > "$RUN/cmapi.pid"
+  )
   for _ in $(seq 60); do curl -sf -o /dev/null localhost:8000/healthz && return; sleep 1; done
   die "cmapi did not start; see $LOGS/cmapi.log"
 }
@@ -188,9 +233,10 @@ start_cmapi() {
 run_tests() { say "unit tests"; (cd "$HERE/.." && PYTHONPATH=src:tests "$STACK/venv/bin/python" -m pytest -q -p no:cacheprovider tests | tail -1); }
 run_demo()  { say "end-to-end demo"; (cd "$HERE" && "$STACK/venv/bin/python" demo.py | tee transcript.txt); }
 
+install_kyverno
 case $CMD in
   test) [[ -x $STACK/venv/bin/python ]] || install_tools; run_tests; exit 0 ;;
-  demo) run_demo; exit 0 ;;
+  demo) reset_data; start_cmapi; run_demo; exit 0 ;;   # the demo creates fixed names, so it needs a fresh start too
 esac
 
 install_tools

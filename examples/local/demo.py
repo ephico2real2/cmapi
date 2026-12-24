@@ -9,6 +9,7 @@ import os
 import shlex
 import subprocess
 import time
+from datetime import date, timedelta
 
 import httpx
 
@@ -17,20 +18,49 @@ API = "http://localhost:8000/api/v1"
 CL = "OCP_LOCAL"
 
 
+def print_problem(step: str, r: httpx.Response) -> None:
+    # RFC 9457 §3.1.4 (2026-12-22): detail is "a human-readable explanation specific to this occurrence of the problem".
+    # https://www.rfc-editor.org/rfc/rfc9457.html#section-3.1.4
+    try:
+        problem = r.json()
+    except ValueError:
+        problem = {}
+    if not isinstance(problem, dict):
+        problem = {}
+    code = problem.get("code") or problem.get("error") or r.reason_phrase
+    detail = problem.get("detail") or problem.get("error_description") or r.text
+    print(f"{step} -> {r.status_code} {code}: {detail}")
+    if problem.get("errors"):
+        print(f"   {problem['errors']}")
+
+
+def answer(r: httpx.Response, step: str, *, refusal: str | None = None) -> dict:
+    """Stop before reading success fields unless this step demonstrates a refusal."""
+    if r.is_success:
+        if refusal:
+            print(f"{refusal} -> {r.status_code} (expected a refusal)")
+        return r.json()
+    print_problem(refusal or step, r)
+    if refusal and r.is_client_error:
+        return {}
+    raise SystemExit(1)
+
+
 def token(user: str | None = None) -> str:
     client = "cmapi-automation" if user == "bot-user" else "cmapi-cli"   # local automation accounts sign in apart
     data = ({"grant_type": "password", "client_id": client, "username": user, "password": "demo"} if user else
             {"grant_type": "client_credentials", "client_id": "svc-payments-ci", "client_secret": "svc-secret"})
-    return httpx.post(KC, data=data).json()["access_token"]
+    return answer(httpx.post(KC, data=data), "Keycloak sign-in")["access_token"]
 
 
 T = {"ola": token("ola"), "amy": token("amy"), "opal": token("opal"), "bot": token("bot-user"), "svc": token()}
 
 
-def call(who: str, method: str, path: str, body: dict | None = None, **params) -> tuple[int, dict]:
+def call(who: str, method: str, path: str, body: dict | None = None, *,
+         refusal: str | None = None, **params) -> tuple[int, dict]:
     r = httpx.request(method, API + path, json=body, params=params,
                       headers={"Authorization": f"Bearer {T[who]}"}, timeout=120)
-    return r.status_code, r.json()
+    return r.status_code, answer(r, f"{method} {path}", refusal=refusal)
 
 
 def show(title: str, status: int, body: dict, keys: list[str] | None = None) -> None:
@@ -68,7 +98,7 @@ ZONE = {"network.ephico2real.com/zone": "internal"}
 DL = {"cmapi.net/team-dl": "payments-team@ephico2real.com"}
 
 print("# cmapi local end-to-end run")
-h = httpx.get(API.replace("/api/v1", "/healthz")).json()
+h = answer(httpx.get(API.replace("/api/v1", "/healthz")), "GET /healthz")
 print(f"instance {h['instance']}, cluster {h['cluster']['id']} ({h['cluster']['flavour']}, "
       f"{h['cluster'].get('serverVersion')}), issuer {h['issuer']}")
 s, b = call("ola", "GET", "/me")
@@ -93,18 +123,18 @@ for title, who, body in [
                                               "annotations": DL, "quota": {"requests.cpu": "20"}}),
     ("a system key set by the caller", "ola", {"namespace": "payments-x", "tier": "small",
                                                 "labels": {**NS, "cmapi.net/tier": "large"}, "annotations": DL})]:
-    s, b = call(who, "POST", f"/clusters/{CL}/namespaces", body, dryRun="true")
-    print(f"- {title}: {s} {b.get('code')} {b.get('errors') or b.get('detail')}")
+    call(who, "POST", f"/clusters/{CL}/namespaces", body, dryRun="true", refusal=f"- {title}")
 s, b = call("ola", "POST", f"/clusters/{CL}/namespaces",
             {"namespace": "ledger-dev", "tier": "small", "labels": {**NS, "cmapi.net/team": "ledger"},
              "annotations": {"cmapi.net/team-dl": "ledger-team@ephico2real.com"}}, dryRun="true")
 print(f"- allowed: ola plans ledger-dev for team ledger (no team or prefix gate): {s}, approval {b['approval']['auto']}")
 
+expiry = (date.today() + timedelta(days=30)).isoformat()
 body = {"namespace": "payments-dev", "tier": "medium", "labels": {**NS, **ZONE},
-        "annotations": {**DL, "ops.ephico2real.com/pager": "payments-oncall"}, "expiresAt": "2026-12-15",
+        "annotations": {**DL, "ops.ephico2real.com/pager": "payments-oncall"}, "expiresAt": expiry,
         "justification": "Payments service dev namespace"}
 s, b = call("ola", "POST", f"/clusters/{CL}/namespaces", body, dryRun="true")
-show("4. Dry run: payments-dev, medium, expires 2026-12-15", s,
+show(f"4. Dry run: payments-dev, medium, expires {expiry}", s,
      {"changes": b["changes"], "capacity": b["capacity"], "approval": b["approval"], "planHash": b["planHash"][:16]})
 
 s, b = call("ola", "POST", f"/clusters/{CL}/namespaces", body)
@@ -120,10 +150,8 @@ s, b = call("ola", "POST", f"/clusters/{CL}/namespaces", big)
 print(f"\n### 6. payments-batch, large -> {s} {b['requestId']} {b['status']}; needs {b['approval']['slots']}"
       f"; auto-approval stopped by: {b['approval']['autoFallback']}")
 rid = b["requestId"]
-s, x = call("ola", "POST", f"/requests/{rid}:approve", {})
-print(f"- ola (a requester, no approver role) tries to approve: {s} {x.get('code')}")
-s, x = call("opal", "POST", f"/requests/{rid}:approve", {})
-print(f"- opal (approver, but in platform-operators, not platform-leads): {s} {x.get('code')}")
+call("ola", "POST", f"/requests/{rid}:approve", {}, refusal="- ola (a requester, no approver role) tries to approve")
+call("opal", "POST", f"/requests/{rid}:approve", {}, refusal="- opal (approver in platform-operators) tries to approve")
 s, x = call("amy", "GET", "/requests", status="pending_approval", approver="me")
 print(f"- amy's queue: {[i['requestId'] for i in x['items']]}")
 s, x = call("amy", "POST", f"/requests/{rid}:approve", {"comment": "batch sizing reviewed"})
@@ -154,10 +182,8 @@ print(f"- creates agent-sandbox -> {s} {b['requestId']} {b['status']} ({b['appro
       f"requester {b['requester']['requester']['username']}, automated {b['requester']['automated']}")
 wait(b["requestId"], {"synced", "failed"}, who="bot")
 kubectl("get", "ns", "agent-sandbox", "-L", "cmapi.net/requested-by-user,cmapi.net/team,cmapi.net/tier")
-s, b = call("bot", "PATCH", f"/clusters/{CL}/namespaces/agent-sandbox", {"tier": "large"})
-print(f"- bot-user changes it: {s} {b.get('code')}: {b.get('detail')}")
-s, b = call("bot", "DELETE", f"/clusters/{CL}/namespaces/agent-sandbox")
-print(f"- bot-user deletes it: {s} {b.get('code')}")
+call("bot", "PATCH", f"/clusters/{CL}/namespaces/agent-sandbox", {"tier": "large"}, refusal="- bot-user changes it")
+call("bot", "DELETE", f"/clusters/{CL}/namespaces/agent-sandbox", refusal="- bot-user deletes it")
 
 s, b = call("ola", "PATCH", f"/clusters/{CL}/namespaces/payments-dev", {"tier": "large"}, dryRun="true")
 show("9a. Tier change payments-dev medium -> large (dry run)", s, {"changes": b["changes"], "approval": b["approval"]})
@@ -167,8 +193,8 @@ print(f"9b. submitted {b['requestId']} -> {r['status']}")
 kubectl("get", "resourcequota", "payments-dev-quota", "-n", "payments-dev", "-o",
         "jsonpath={.spec.hard}{\"  tier-hash=\"}{.metadata.annotations.cmapi\\.net/tier-hash}{\"\\n\"}")
 
-s, b = call("ola", "POST", f"/clusters/{CL}/namespaces/payments-dev/expiration:extend", {"days": 40})
-print(f"\n### 10. Extend payments-dev by 40 days -> {s} {b.get('code')}: {b.get('detail')}")
+call("ola", "POST", f"/clusters/{CL}/namespaces/payments-dev/expiration:extend", {"days": 40},
+     refusal="\n### 10. Extend payments-dev by 40 days")
 s, b = call("ola", "POST", f"/clusters/{CL}/namespaces/payments-dev/expiration:extend", {"days": 30})
 r = wait(b["requestId"], {"synced", "failed"})
 print(f"- by 30 days -> {b['requestId']} {r['status']}")

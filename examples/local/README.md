@@ -23,7 +23,7 @@ CLUSTER=existing ./run.sh        # the cluster your kubeconfig points at
 | Tokens | Verified offline against the realm's JWKS, audience `cmapi-nonprod` | Same |
 | Directory | `core/identity/keycloak_admin.py` against the admin API as `cmapi-directory` | Same |
 | Git | A local bare repository; a bot PR is a branch; the bot merges `--no-ff` against the expected head | GitHub or GitLab REST |
-| CI | kubeconform (strict), the Kyverno 1.16 CLI, and the cmapi plan-hash check | Git host CI |
+| CI | kubeconform (strict), the Kyverno 1.20 CLI (the image's version), and the cmapi plan-hash check | Git host CI |
 | Cluster | k3s v1.31, kind (Kubernetes v1.31.4) or any cluster, through `kubectl` and a kubeconfig | OpenShift |
 | Argo CD | A stand-in in the worker: server-side apply of the merged folder, confirmed by a read; deletes wait in `awaiting_prune` until an operator confirms. The prune deletes only the namespace that the plan read, by its UID, and the request is `synced` once that namespace is gone (#1156) | Argo CD, `Prune=confirm` |
 | Capacity | Simulated from `config/clusters.yaml` and `config/capacity.yaml` | cmapi-capacity and Thanos |
