@@ -130,7 +130,7 @@ instance nonprod, cluster OCP_LOCAL (kind, v1.31.4), issuer http://localhost:808
    [{'code': 'reserved_key', 'key': 'cmapi.net/tier'}]
 - allowed: ola plans ledger-dev for team ledger (no team or prefix gate): 200, approval auto:baseline-rnd-namespace
 
-### 4. Dry run: payments-dev, medium, expires 2027-01-21
+### 4. Dry run: payments-dev, medium, expires 2027-01-22
 -> 200
 {
   "changes": {
@@ -155,15 +155,15 @@ instance nonprod, cluster OCP_LOCAL (kind, v1.31.4), issuer http://localhost:808
       "auto-approved by policy baseline-rnd-namespace"
     ]
   },
-  "planHash": "446e6ddc798c2c1f"
+  "planHash": "ce386247ce1eead1"
 }
 
-### 5. Submit payments-dev -> 202 req-20261222-0001 approved (auto:baseline-rnd-namespace)
-   11:43:46  approved          ola             auto:baseline-rnd-namespace
-   11:43:47  pr_open           cmapi-bot       cmapi/OCP_LOCAL/payments-dev/req-20261222-0001
-   11:43:49  pr_open           ci              kubeconform+kyverno: pass; cmapi check: pass
-   11:43:49  merged            cmapi-bot       merged 0f61f809
-   11:43:51  synced            argocd-standin  applied 5 files; confirmed by a read
+### 5. Submit payments-dev -> 202 req-20261223-0001 approved (auto:baseline-rnd-namespace)
+   02:33:41  approved          ola             auto:baseline-rnd-namespace
+   02:33:42  pr_open           cmapi-bot       cmapi/OCP_LOCAL/payments-dev/req-20261223-0001
+   02:33:44  pr_open           ci              kubeconform+kyverno: pass; cmapi check: pass
+   02:33:44  merged            cmapi-bot       merged 10f9f11e
+   02:33:46  synced            argocd-standin  applied 5 files; confirmed by a read
 $ kubectl get ns payments-dev --show-labels
 NAME           STATUS   AGE   LABELS
 payments-dev   Active   1s    app.ephico2real.com/component=api,cmapi.net/cluster-id=OCP_LOCAL,cmapi.net/cost-center=cc-4410,cmapi.net/env=dev,cmapi.net/expiry=managed,cmapi.net/managed=true,cmapi.net/requested-by-user=ola,cmapi.net/team=payments,cmapi.net/tier=medium,kubernetes.io/metadata.name=payments-dev,network.ephico2real.com/zone=internal
@@ -172,23 +172,23 @@ NAME                               AGE   REQUEST                                
 resourcequota/payments-dev-quota   1s    persistentvolumeclaims: 0/30, pods: 0/100, requests.cpu: 0/16, requests.memory: 0/32Gi, requests.storage: 0/500Gi, services.loadbalancers: 0/0, services.nodeports: 0/0   
 
 NAME                                    CREATED AT
-limitrange/payments-dev-limits-cpu      2026-12-22T11:43:51Z
-limitrange/payments-dev-limits-memory   2026-12-22T11:43:51Z
+limitrange/payments-dev-limits-cpu      2026-12-24T02:33:46Z
+limitrange/payments-dev-limits-memory   2026-12-24T02:33:46Z
 
-### 6. payments-batch, large -> 202 req-20261222-0002 pending_approval; needs [{'group': 'platform-leads', 'count': 1, 'reason': 'dev create: 1 from platform-leads'}]; auto-approval stopped by: None
+### 6. payments-batch, large -> 202 req-20261223-0002 pending_approval; needs [{'group': 'platform-leads', 'count': 1, 'reason': 'dev create: 1 from platform-leads'}]; auto-approval stopped by: None
 - ola (a requester, no approver role) tries to approve -> 403 forbidden: Missing permission requests:approve for this environment
 - opal (approver in platform-operators) tries to approve -> 403 not-eligible: Not in an approving group still needed: ['platform-leads']
-- amy's queue: ['req-20261222-0002']
+- amy's queue: ['req-20261223-0002']
 - amy approves: 200 -> approved
-   11:43:53  pending_approval  ola             waiting for [('platform-leads', 1)]
-   11:43:54  pending_approval  amy             batch sizing reviewed
-   11:43:54  approved          amy             approval count met
-   11:43:55  pr_open           cmapi-bot       cmapi/OCP_LOCAL/payments-batch/req-20261222-0002
-   11:43:57  pr_open           ci              kubeconform+kyverno: pass; cmapi check: pass
-   11:43:58  merged            cmapi-bot       merged d374d59c
-   11:44:00  synced            argocd-standin  applied 5 files; confirmed by a read
+   02:33:49  pending_approval  ola             waiting for [('platform-leads', 1)]
+   02:33:49  pending_approval  amy             batch sizing reviewed
+   02:33:49  approved          amy             approval count met
+   02:33:50  pr_open           cmapi-bot       cmapi/OCP_LOCAL/payments-batch/req-20261223-0002
+   02:33:52  pr_open           ci              kubeconform+kyverno: pass; cmapi check: pass
+   02:33:52  merged            cmapi-bot       merged 33399f88
+   02:33:54  synced            argocd-standin  applied 5 files; confirmed by a read
 
-### 7. svc-payments-ci on behalf of employee 1001 -> 202 req-20261222-0003 approved
+### 7. svc-payments-ci on behalf of employee 1001 -> 202 req-20261223-0003 approved
 - recorded requester: ola (1001), submitted by svc-payments-ci
 $ kubectl get ns payments-ci-dev -o jsonpath={.metadata.labels.cmapi\.net/requested-by-user}{"\n"}
 ola
@@ -196,10 +196,10 @@ ola
 
 ### 8. bot-user: a local Keycloak account with the bot role cmapi-automation (an AI agent signs in as it)
 - roles ['cmapi-automation'], employee ID None, permissions ['capacity:read', 'clusters:read', 'namespaces:create', 'objects:read', 'requests:cancel', 'requests:read']
-- creates agent-sandbox -> 202 req-20261222-0004 approved (auto:baseline-rnd-namespace); requester bot-user, automated True
+- creates agent-sandbox -> 202 req-20261223-0004 approved (auto:baseline-rnd-namespace); requester bot-user, automated True
 $ kubectl get ns agent-sandbox -L cmapi.net/requested-by-user,cmapi.net/team,cmapi.net/tier
 NAME            STATUS   AGE   REQUESTED-BY-USER   TEAM          TIER
-agent-sandbox   Active   0s    bot-user            platform-ai   small
+agent-sandbox   Active   2s    bot-user            platform-ai   small
 - bot-user changes it -> 403 forbidden: Missing permission namespaces:write: no role in your token grants it (roles: ['cmapi-automation'])
 - bot-user deletes it -> 403 forbidden: Missing permission namespaces:write: no role in your token grants it (roles: ['cmapi-automation'])
 
@@ -222,14 +222,14 @@ agent-sandbox   Active   0s    bot-user            platform-ai   small
     ]
   }
 }
-9b. submitted req-20261222-0005 -> synced
+9b. submitted req-20261223-0005 -> synced
 $ kubectl get resourcequota payments-dev-quota -n payments-dev -o jsonpath={.spec.hard}{"  tier-hash="}{.metadata.annotations.cmapi\.net/tier-hash}{"\n"}
 {"persistentvolumeclaims":"50","pods":"200","requests.cpu":"32","requests.memory":"64Gi","requests.storage":"1Ti","services.loadbalancers":"0","services.nodeports":"0"}  tier-hash=86ef0ed86a2e
 
 ### 10. Extend payments-dev by 40 days -> 422 expiration-limit: One extension adds at most 30 days
-- by 30 days -> req-20261222-0006 synced
+- by 30 days -> req-20261223-0006 synced
 $ kubectl get ns payments-dev -o jsonpath={.metadata.annotations.cmapi\.net/expires-at}{"\n"}
-2027-02-20
+2027-02-21
 
 ### 11. Sensitive key network.ephico2real.com/zone internal -> dmz -> 202 pending_approval; slots [('platform-leads', 1)]; reasons ['dev change: 0 from platform-leads', 'threshold sensitiveKeyChanged: +1 platform-leads']
 - after amy: synced
@@ -239,57 +239,57 @@ $ kubectl get ns payments-dev -o jsonpath={.metadata.annotations.cmapi\.net/expi
    payments-batch   tier=large  cpu=['0', '32'] memory=['0', '64Gi'] expires=None
    next page: ['payments-ci-dev', 'payments-dev'] (from 3 to 4)
 
-### 13. Delete payments-ci-dev -> 202 req-20261222-0008 pending_approval; slots [{'group': 'platform-leads', 'count': 1, 'reason': 'dev delete: 1 from platform-leads'}]
+### 13. Delete payments-ci-dev -> 202 req-20261223-0008 pending_approval; slots [{'group': 'platform-leads', 'count': 1, 'reason': 'dev delete: 1 from platform-leads'}]
 - merged, then: awaiting_prune (Prune=confirm)
 $ kubectl get ns payments-ci-dev
 NAME              STATUS   AGE
 payments-ci-dev   Active   39s
 - opal confirms the prune -> 200 synced
-   11:44:41  pending_approval  ola             
-   11:44:41  pending_approval  amy             CI namespace no longer used
-   11:44:41  approved          amy             approval count met
-   11:44:42  pr_open           cmapi-bot       cmapi/OCP_LOCAL/payments-ci-dev/req-20261222-0008
-   11:44:43  pr_open           ci              kubeconform+kyverno: pass; cmapi check: pass
-   11:44:44  merged            cmapi-bot       merged a88041dc
-   11:44:45  awaiting_prune    argocd-standin  Prune=confirm: waiting for an operator
-   11:44:52  synced            opal            operator confirmed the prune; the namespace is gone
+   02:34:35  pending_approval  ola             
+   02:34:35  pending_approval  amy             CI namespace no longer used
+   02:34:35  approved          amy             approval count met
+   02:34:37  pr_open           cmapi-bot       cmapi/OCP_LOCAL/payments-ci-dev/req-20261223-0008
+   02:34:38  pr_open           ci              kubeconform+kyverno: pass; cmapi check: pass
+   02:34:38  merged            cmapi-bot       merged 08362062
+   02:34:39  awaiting_prune    argocd-standin  Prune=confirm: waiting for an operator
+   02:34:47  synced            opal            operator confirmed the prune; the namespace is gone
 
 ### 14. cluster-configs-nonprod history (bot PRs, merged --no-ff)
-*   a88041d Merge cmapi/OCP_LOCAL/payments-ci-dev/req-20261222-0008
+*   0836206 Merge cmapi/OCP_LOCAL/payments-ci-dev/req-20261223-0008
 |\  
-| * 1a31356 delete payments-ci-dev (req-20261222-0008)
+| * 4471475 delete payments-ci-dev (req-20261223-0008)
 |/  
-*   5e379bc Merge cmapi/OCP_LOCAL/payments-dev/req-20261222-0007
+*   06b3b1f Merge cmapi/OCP_LOCAL/payments-dev/req-20261223-0007
 |\  
-| * 84aa7a4 update payments-dev (req-20261222-0007)
+| * cc730d6 update payments-dev (req-20261223-0007)
 |/  
-*   49b62e0 Merge cmapi/OCP_LOCAL/payments-dev/req-20261222-0006
+*   ae4545e Merge cmapi/OCP_LOCAL/payments-dev/req-20261223-0006
 |\  
-| * 988dfc0 update payments-dev (req-20261222-0006)
+| * 9644211 update payments-dev (req-20261223-0006)
 |/  
-*   d28e617 Merge cmapi/OCP_LOCAL/payments-dev/req-20261222-0005
+*   c5ba23a Merge cmapi/OCP_LOCAL/payments-dev/req-20261223-0005
 |\  
-| * a504466 update payments-dev (req-20261222-0005)
+| * 01cd6bf update payments-dev (req-20261223-0005)
 |/  
-*   13fb946 Merge cmapi/OCP_LOCAL/agent-sandbox/req-20261222-0004
+*   c12e1b1 Merge cmapi/OCP_LOCAL/agent-sandbox/req-20261223-0004
 |\  
-| * 643d8cd create agent-sandbox (req-20261222-0004)
+| * d43580b create agent-sandbox (req-20261223-0004)
 |/  
-*   4eecb14 Merge cmapi/OCP_LOCAL/payments-ci-dev/req-20261222-0003
+*   495e414 Merge cmapi/OCP_LOCAL/payments-ci-dev/req-20261223-0003
 |\  
-| * 132df6e create payments-ci-dev (req-20261222-0003)
+| * 196b509 create payments-ci-dev (req-20261223-0003)
 |/  
-*   d374d59 Merge cmapi/OCP_LOCAL/payments-batch/req-20261222-0002
+*   33399f8 Merge cmapi/OCP_LOCAL/payments-batch/req-20261223-0002
 |\  
-| * f099a10 create payments-batch (req-20261222-0002)
+| * 8de8c8c create payments-batch (req-20261223-0002)
 |/  
-*   0f61f80 Merge cmapi/OCP_LOCAL/payments-dev/req-20261222-0001
+*   10f9f11 Merge cmapi/OCP_LOCAL/payments-dev/req-20261223-0001
 |\  
-| * dfd1d0d create payments-dev (req-20261222-0001)
+| * a5d83ea create payments-dev (req-20261223-0001)
 |/  
-* 7d897fe cluster-configs: initial layout
+* 8671053 cluster-configs: initial layout
 $ kubectl get ns -l cmapi.net/managed=true -L cmapi.net/tier,cmapi.net/env,cmapi.net/team
 NAME             STATUS   AGE   TIER    ENV   TEAM
 agent-sandbox    Active   38s   small   dev   platform-ai
-payments-batch   Active   54s   large   dev   payments
-payments-dev     Active   62s   large   dev   payments
+payments-batch   Active   53s   large   dev   payments
+payments-dev     Active   61s   large   dev   payments
