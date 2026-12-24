@@ -1,5 +1,6 @@
 """Run the local walk with HTTP replies and kubectl output supplied here. No cluster or Keycloak."""
 import datetime
+import re
 import runpy
 import subprocess
 from datetime import date, timedelta
@@ -106,3 +107,46 @@ def test_demo_prints_a_plain_text_http_error(demo, monkeypatch, capsys):
         demo()
     assert stopped.value.code == 1
     assert "GET /healthz -> 502 Bad Gateway: API offline" in capsys.readouterr().out
+
+
+def test_run_sh_downloads_the_kyverno_that_the_image_pins(ex):
+    """run.sh puts its kyverno on PATH for the unit tests, and they require the image's version (test_policygen.py)."""
+    pin = re.search(r"^ARG KYVERNO_VERSION=(\S+)$", (ex.parent / "cmapi/Containerfile").read_text(), re.M).group(1)
+    assert f"KYVERNO_VER={pin} " in (ex / "local/run.sh").read_text()
+    install = (ex / "local/INSTALL.md").read_text()
+    assert f"| Kyverno CLI | {pin.removeprefix('v')}," in install
+    assert f"download/{pin}/kyverno-cli_{pin}_" in install
+
+
+def test_run_sh_runs_keycloak_in_a_container_when_java_does_not_run(ex, tmp_path):
+    """macOS has /usr/bin/java with no JDK installed. That stub fails, so the Keycloak tarball could not start."""
+    stub = tmp_path / "bin/java"
+    stub.parent.mkdir()
+    stub.write_text("#!/bin/sh\necho 'Unable to locate a Java Runtime.' >&2\nexit 1\n")
+    stub.chmod(0o755)
+    env = {"PATH": f"{stub.parent}:/usr/bin:/bin", "HOME": str(tmp_path), "CMAPI_STACK": str(tmp_path / "stack"),
+           "CLUSTER": "kind"}
+    out = subprocess.run(["bash", str(ex / "local/run.sh"), "status"], env=env, capture_output=True, text=True,
+                         timeout=60).stdout
+    assert re.search(r"^keycloak +docker ", out, re.M), out
+
+
+def test_run_sh_demo_starts_from_fresh_data(ex, tmp_path):
+    """`./run.sh demo` after `./run.sh` met payments-dev from the last run: 409 namespace-exists at step 4."""
+    stubs, stack, log = tmp_path / "bin", tmp_path / "stack", tmp_path / "calls.log"
+    (stack / "venv/bin").mkdir(parents=True)
+    stubs.mkdir()
+    for name in ("kubectl", "pkill", "curl", "sleep"):
+        (stubs / name).write_text(f'#!/bin/sh\necho "{name} $*" >> {log}\n')
+    (stack / "venv/bin/python").write_text(f'#!/bin/sh\necho "python $*" >> {log}\n')
+    for f in [*stubs.iterdir(), stack / "venv/bin/python"]:
+        f.chmod(0o755)
+    env = {"PATH": f"{stubs}:/usr/bin:/bin", "HOME": str(tmp_path), "CMAPI_STACK": str(stack), "CLUSTER": "kind",
+           "KEYCLOAK": "docker"}
+    script = tmp_path / "local/run.sh"           # a copy, so that run_demo's transcript.txt is written here
+    script.parent.mkdir()
+    script.write_text((ex / "local/run.sh").read_text())
+    subprocess.run(["bash", str(script), "demo"], env=env, capture_output=True, text=True, timeout=60, check=True)
+    calls = log.read_text().splitlines()
+    reset = calls.index("kubectl delete ns -l cmapi.net/managed=true --wait=true")
+    assert calls.index("pkill -f uvicorn app:app") < reset < calls.index("python demo.py")

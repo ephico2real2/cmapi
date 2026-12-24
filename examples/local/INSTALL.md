@@ -45,7 +45,7 @@ flowchart LR
 | --- | --- | --- |
 | Keycloak | 26.0.7 | Real OIDC tokens with the cmapi claims (`employee_id`, `middle_name`, `groups`, client roles), and the admin API behind the DirectoryProvider |
 | Kubernetes | k3s v1.31.4+k3s1, or kind v0.26.0 with Kubernetes v1.31.4, or any cluster | Receives the Namespace, ResourceQuota, LimitRange, ServiceAccounts and RoleBindings that cmapi renders |
-| Kyverno CLI | 1.16.2 | The policy check CI runs on every bot PR |
+| Kyverno CLI | 1.20.0, the version in cmapi's image | The policy check CI runs on every bot PR |
 | kubeconform | 0.6.7 | The schema check CI runs on every bot PR |
 | Git | any 2.x | The cluster-configs repository: one bot branch per request, merged `--no-ff` |
 | Python | 3.11 or newer (3.13 tested) | The cmapi reference modules and the API (FastAPI, Starlette, uvicorn, PyJWT, httpx; `requirements.txt` pins each) |
@@ -83,7 +83,7 @@ kind's node image if you use kind, into
 
 1. Starts Keycloak, the cluster and the API.
 2. Builds the realm.
-3. Runs the 120 unit tests.
+3. Runs the unit tests in `examples/tests`.
 4. Runs `demo.py`, which writes `transcript.txt`.
 
 After the downloads, a full run takes a few minutes; Keycloak's first start is most of that.
@@ -98,7 +98,7 @@ When it finishes:
 | http://localhost:8000/docs | cmapi's API docs (Swagger UI). Authorize with a token from section 5 |
 | http://localhost:8000/healthz | Which Keycloak, Git repository and cluster this API is wired to (no token) |
 
-Other commands: `./run.sh up` (start, no demo), `./run.sh demo`, `./run.sh test`, `./run.sh status`,
+Other commands: `./run.sh up` (start, no demo), `./run.sh demo` (fresh data, then the demo), `./run.sh test`, `./run.sh status`,
 `./run.sh stop`, `./run.sh down`.
 
 ## 3. Prerequisites
@@ -118,7 +118,7 @@ Requirements:
 - **Network:** the first run needs github.com, objects.githubusercontent.com and pypi.org. kind also needs docker.io and dl.k8s.io; Keycloak in Docker needs quay.io.
 - **After the first run:** the k3s option needs no network. kubeconform still fetches its schemas each run unless you point it at a local copy (section 8).
 
-Java and Docker are alternatives for Keycloak: `run.sh` uses the tarball when `java` is on PATH and
+Java and Docker are alternatives for Keycloak: `run.sh` uses the tarball when `java -version` runs and
 Docker otherwise. Set `KEYCLOAK=tarball` or `KEYCLOAK=docker` to choose yourself.
 
 ## 4. Install each component by hand
@@ -349,7 +349,7 @@ CI runs both on every bot PR before the bot merges it:
 
 ```bash
 KY_ARCH=$([ $ARCH = amd64 ] && echo x86_64 || echo arm64)
-curl -sSfL https://github.com/kyverno/kyverno/releases/download/v1.16.2/kyverno-cli_v1.16.2_${OS}_${KY_ARCH}.tar.gz | tar xz -C $CMAPI_STACK/bin kyverno
+curl -sSfL https://github.com/kyverno/kyverno/releases/download/v1.20.0/kyverno-cli_v1.20.0_${OS}_${KY_ARCH}.tar.gz | tar xz -C $CMAPI_STACK/bin kyverno
 curl -sSfL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-$OS-$ARCH.tar.gz | tar xz -C $CMAPI_STACK/bin kubeconform
 # or: brew install kyverno kubeconform
 kyverno version && kubeconform -v
@@ -360,8 +360,8 @@ The local policies are in `policies/`:
 - `require-team-metadata.yaml`: team, cost centre and team DL on every namespace.
 - `deny-expiry-in-prod.yaml`: no expiration fields on prod namespaces.
 
-Both use `apiVersion: policies.kyverno.io/v1beta1`, because the 1.16 CLI silently applies **zero
-rules** to a `v1` document. The validator (`LocalValidator`) therefore fails a check whose output
+Both use `apiVersion: policies.kyverno.io/v1beta1`, because the 1.16 CLI silently applied **zero
+rules** to a `v1` document (1.20 reads both). The validator (`LocalValidator`) therefore fails a check whose output
 says `Applying 0 policy rule(s)`. Check a policy yourself:
 
 ![kubeconform and Kyverno on a rendered folder](screenshots/term-06-ci.png)
@@ -439,7 +439,7 @@ token from section 5:
 ### 4.7 Tests and the end-to-end demo
 
 ```bash
-(cd .. && PYTHONPATH=src:tests $CMAPI_STACK/venv/bin/python -m pytest -q tests)   # 120 passed
+(cd .. && PYTHONPATH=src:tests $CMAPI_STACK/venv/bin/python -m pytest -q tests)
 $CMAPI_STACK/venv/bin/python demo.py | tee transcript.txt
 ```
 
@@ -461,7 +461,6 @@ $CMAPI_STACK/venv/bin/python demo.py | tee transcript.txt
 6. A large namespace approved by `amy`, after `ola` and `opal` are refused.
 7. A pipeline request on behalf of employee 1001, and the same client in its own name.
 8. `bot-user` (the bot role `cmapi-automation`) creates `agent-sandbox`. Its attempts to change and delete it are refused.
-   `transcript.txt` was recorded before #841, when `bot-user` held `cmapi-onboarding`; a new run lists `cmapi-automation`.
 9. A tier change.
 10. Expiry extensions: 40 days refused, 30 days accepted.
 11. A sensitive label change that needs platform-leads.
@@ -622,7 +621,7 @@ docker rm -f cmapi-keycloak
 | `503 cluster-unreachable` | `kubectl` failed, or gave an answer that is not the namespace, and `detail` says which. A create, a change or a delete files nothing then. A prune confirmation also gives it when the namespace changed between the read and the delete, and its request stays `awaiting_prune`: confirm again. Check that the cluster answers: `kubectl get namespaces` |
 | A request ends `sync_failed` | The worker reads the namespace before each apply, and the one on the cluster has no label `cmapi.net/managed=true`, for example because someone made it by hand after the plan. That round applies nothing. This app has no retry: the last event says what to do, and it takes a restart, which drops every request the app holds |
 | `422 identity-incomplete` | A person's token has no `employee_id`. Check the `cmapi-identity` client scope; automation accounts are exempt only if they hold a role in `identity.automationRoles` |
-| The demo fails on a second run without a reset | `./run.sh demo` expects a fresh repository and cluster; run `./run.sh` (full) instead |
+| `demo.py` stops on a second run with 409 `namespace-exists` | It creates fixed names. `./run.sh demo` first resets the Git repository, the API and the `cmapi.net/managed=true` namespaces; on `CLUSTER=existing` set `CMAPI_RESET=yes` for the namespaces |
 | Apple Silicon | Everything is arm64-native: the script picks `darwin_arm64` / `linux-arm64` downloads and kind's multi-arch node image |
 
 ## 9. What is real and what is a stand-in

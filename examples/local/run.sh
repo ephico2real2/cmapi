@@ -4,7 +4,7 @@
 #
 #   ./run.sh                start everything, run the unit tests and the end-to-end demo
 #   ./run.sh up             start everything, no demo
-#   ./run.sh demo           run demo.py against a running stack (writes transcript.txt)
+#   ./run.sh demo           run demo.py against a running stack, from fresh data (writes transcript.txt)
 #   ./run.sh test           run the unit tests
 #   ./run.sh status         what is running, and where
 #   ./run.sh stop           stop the API, Keycloak and k3s (a kind cluster keeps running)
@@ -20,7 +20,8 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-KC_VER=26.0.7 K3S_VER=v1.31.4+k3s1 KUBE_VER=v1.31.4 KIND_VER=v0.26.0 KYVERNO_VER=v1.16.2 KUBECONFORM_VER=v0.6.7
+KC_VER=26.0.7 K3S_VER=v1.31.4+k3s1 KUBE_VER=v1.31.4 KIND_VER=v0.26.0 KYVERNO_VER=v1.20.0 KUBECONFORM_VER=v0.6.7
+# KYVERNO_VER is the image's pin (ARG KYVERNO_VERSION in cmapi/Containerfile): the unit tests require that version.
 GH=https://github.com
 
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
@@ -33,7 +34,8 @@ mkdir -p "$BIN" "$LOGS" "$RUN"
 export PATH="$BIN:$PATH"
 
 if [[ -z "${CLUSTER:-}" ]]; then CLUSTER=$([[ $OS == linux && $ROOT == yes ]] && echo k3s || echo kind); fi
-if [[ -z "${KEYCLOAK:-}" ]]; then KEYCLOAK=$(command -v java >/dev/null && echo tarball || echo docker); fi
+# `java -version`, not `command -v java`: macOS has a /usr/bin/java stub that fails when no JDK is installed.
+if [[ -z "${KEYCLOAK:-}" ]]; then KEYCLOAK=$(java -version >/dev/null 2>&1 && echo tarball || echo docker); fi
 export CMAPI_CLUSTER=$CLUSTER
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
@@ -190,7 +192,7 @@ run_demo()  { say "end-to-end demo"; (cd "$HERE" && "$STACK/venv/bin/python" dem
 
 case $CMD in
   test) [[ -x $STACK/venv/bin/python ]] || install_tools; run_tests; exit 0 ;;
-  demo) run_demo; exit 0 ;;
+  demo) reset_data; start_cmapi; run_demo; exit 0 ;;   # the demo creates fixed names, so it needs a fresh start too
 esac
 
 install_tools
