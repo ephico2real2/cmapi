@@ -144,10 +144,10 @@ if [ "$2" = uvicorn ]; then
 fi
 """)
 
-    def run(command, **options):
+    def run(command, timeout=60, **options):
         env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "CMAPI_STACK": str(tmp_path),
                "CLUSTER": "kind", **options}
-        result = subprocess.run(["bash", str(script), command], env=env, capture_output=True, text=True, timeout=60)
+        result = subprocess.run(["bash", str(script), command], env=env, capture_output=True, text=True, timeout=timeout)
         return result, (tmp_path / "calls.log").read_text().splitlines()
 
     return run
@@ -212,3 +212,69 @@ def test_run_sh_replaces_old_kyverno(run_sh, tmp_path, command):
     assert any("download/v1.20.0/kyverno-cli_v1.20.0_" in call for call in calls)
     assert result.returncode != 0
     assert not any(call.startswith("python ") for call in calls)
+
+
+@pytest.fixture
+def sleeper():
+    """A process of this test's own, standing in for Keycloak or an unrelated program."""
+    process = subprocess.Popen(["/bin/sleep", "60"])
+    yield process
+    process.kill()
+    process.wait()
+
+
+@pytest.mark.parametrize("command", ["stop", "down"])
+def test_run_sh_stop_still_stops_keycloak_when_another_api_answers(run_sh, tmp_path, sleeper, command):
+    """An API that run.sh did not start must not stop `./run.sh stop` or `down` halfway."""
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run/keycloak.pid").write_text(f"{sleeper.pid}\n")
+    stub(tmp_path / "bin/curl", "exit 0")
+    stub(tmp_path / "bin/docker")
+    stub(tmp_path / "bin/kind")
+    result, calls = run_sh(command)
+    assert "another API is running on :8000; stop it first" in result.stderr
+    assert sleeper.wait(timeout=10) is not None
+    assert not (tmp_path / "run/keycloak.pid").exists()
+    if command == "down":
+        assert any(call.startswith("kind delete cluster --name cmapi-local") for call in calls), calls
+        assert not (tmp_path / "git").exists()
+
+
+def test_run_sh_stop_does_not_kill_a_reused_pid(run_sh, tmp_path, sleeper):
+    """A PID left by a crash may belong to another program by now."""
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run/cmapi.pid").write_text(f"{sleeper.pid}\n")
+    stub(tmp_path / "bin/curl", "exit 1")
+    stub(tmp_path / "bin/docker")
+    result, _ = run_sh("stop")
+    assert sleeper.poll() is None
+    assert result.returncode == 0, result.stderr
+    assert not (tmp_path / "run/cmapi.pid").exists()
+
+
+def test_run_sh_keeps_a_kyverno_that_writes_after_its_version_line(run_sh, tmp_path):
+    """The real kyverno writes three lines; grep -q stops reading after the first (offline run, no download)."""
+    stub(tmp_path / "bin/kyverno", 'echo "Version: v1.20.0"\n/bin/sleep 0.5\necho "Time: now"')
+    stub(tmp_path / "bin/curl", "exit 1")
+    result, calls = run_sh("test")
+    assert result.returncode == 0, result.stderr
+    assert not any("download/" in call for call in calls)
+
+
+def test_run_sh_demo_does_not_hold_the_callers_pipe(ex, run_sh, tmp_path):
+    """`./run.sh demo | sed` must end when run.sh ends, while the API keeps running."""
+    stub(tmp_path / "venv/bin/python", """
+if [ "$2" = uvicorn ]; then
+    echo $$ > "$CMAPI_STACK/uvicorn.pid"
+    exec /bin/sleep 30
+fi
+""")
+    try:
+        result, _ = run_sh("demo", timeout=10)
+    except subprocess.TimeoutExpired:
+        pytest.fail("run.sh demo returned, but a process it left still holds its stdout")
+    finally:
+        pid = tmp_path / "uvicorn.pid"
+        if pid.exists():
+            subprocess.run(["kill", pid.read_text().strip()])
+    assert result.returncode == 0, result.stderr

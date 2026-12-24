@@ -45,6 +45,7 @@ fi
 export CMAPI_CLUSTER=$CLUSTER
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
+warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 fetch() { curl -sSfL --retry 3 "$@"; }
 
@@ -61,26 +62,32 @@ case $CLUSTER in
 esac
 
 # ---------------------------------------------------------------- commands
+# Stops the API this script started: the PID in $RUN/cmapi.pid, and only while that PID is still uvicorn
+# (a PID left by a crash may belong to another program by now). Returns 1 with a warning when an API still
+# answers on :8000: reset_data stops there, and stop goes on to Keycloak and k3s.
 stop_cmapi() {
-  local pid
+  local pid command=""
   if [[ -f $RUN/cmapi.pid ]]; then
     pid=$(cat "$RUN/cmapi.pid")
-    [[ $pid =~ ^[1-9][0-9]*$ ]] || die "invalid PID in $RUN/cmapi.pid"
-    kill "$pid" 2>/dev/null || true
-    for _ in {1..10}; do
-      kill -0 "$pid" 2>/dev/null || break
-      sleep 1
-    done
-    if ! kill -0 "$pid" 2>/dev/null; then rm -f "$RUN/cmapi.pid"; fi
+    if [[ $pid =~ ^[1-9][0-9]*$ ]]; then command=$(ps -p "$pid" -o command= 2>/dev/null || true); fi
+    if [[ $command == *"uvicorn app:app"* ]]; then
+      kill "$pid" 2>/dev/null || true
+      for _ in {1..10}; do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 1
+      done
+      if kill -0 "$pid" 2>/dev/null; then warn "cmapi (PID $pid) did not stop within 10 seconds"; return 1; fi
+    fi
+    rm -f "$RUN/cmapi.pid"
   fi
   if curl -s --max-time 2 -o /dev/null localhost:8000/healthz; then
-    die "another API is running on :8000; stop it first"
+    warn "another API is running on :8000; stop it first"
+    return 1
   fi
-  [[ ! -f $RUN/cmapi.pid ]] || die "cmapi did not stop within 10 seconds"
 }
 
 stop() {
-  stop_cmapi
+  stop_cmapi || true   # it has warned; Keycloak and k3s still stop
   for svc in keycloak k3s; do
     [[ -f $RUN/$svc.pid ]] && kill "$(cat "$RUN/$svc.pid")" 2>/dev/null || true
     rm -f "$RUN/$svc.pid"
@@ -111,9 +118,11 @@ CMD=${1:-all}
 
 # ---------------------------------------------------------------- downloads (once)
 install_kyverno() {
-  if [[ -x $BIN/kyverno ]] && "$BIN/kyverno" version | grep -Fxq "Version: $KYVERNO_VER"; then
-    return
-  fi
+  # The output is read in full first: grep -q stops at the first match, and kyverno, still writing its
+  # next lines, would die of SIGPIPE and fail the check under pipefail.
+  local have=""
+  if [[ -x $BIN/kyverno ]]; then have=$("$BIN/kyverno" version 2>/dev/null || true); fi
+  if grep -Fxq "Version: $KYVERNO_VER" <<<"$have"; then return; fi
   local ky_arch=$ARCH
   [[ $ARCH == amd64 ]] && ky_arch=x86_64
   fetch "$GH/kyverno/kyverno/releases/download/$KYVERNO_VER/kyverno-cli_${KYVERNO_VER}_${OS}_${ky_arch}.tar.gz" | tar xz -C "$BIN" kyverno
@@ -199,7 +208,7 @@ wait_ready() {
 reset_data() {
   # A fresh Git repository each run, and no cmapi-managed namespaces left from the last one. The API
   # keeps its requests in memory, so it restarts too.
-  stop_cmapi
+  stop_cmapi || die "the demo needs a fresh API on :8000"
   if [[ $CLUSTER == existing && "${CMAPI_RESET:-no}" != yes ]]; then
     say "existing cluster: leaving cmapi.net/managed=true namespaces alone (CMAPI_RESET=yes to delete them)"
   else
